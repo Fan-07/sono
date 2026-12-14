@@ -31,7 +31,22 @@ const status: Status = {
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
 };
-const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: true, bytes: 71, confidence: 0.93 }));
+const locked = q.get("locked") === "1";
+const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: locked, bytes: locked ? 71 : 35, confidence: 0.93 }));
+
+// simple generated album art, so the library has something to show
+function art(id: string): string {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const palettes = [["#f1ece4", "#e4572e", "#f3a712", "#a8201a"], ["#0f1923", "#2e86ab", "#57c4e5", "#f6ae2d"], ["#1b1b1b", "#d1d1d1", "#ff3b30", "#7a7a7a"], ["#e9e4f0", "#5b4b8a", "#a49ad6", "#ef6f6c"]];
+  const p = palettes[h % palettes.length];
+  let circles = "";
+  for (let i = 0; i < 9; i++) {
+    h = (h * 1103515245 + 12345) >>> 0;
+    circles += `<circle cx="${h % 300}" cy="${(h >> 8) % 300}" r="${30 + ((h >> 16) % 110)}" fill="${p[1 + (i % 3)]}" opacity="0.9"/>`;
+  }
+  return "data:image/svg+xml;base64," + btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="${p[0]}"/>${circles}</svg>`);
+}
 const cipher: CipherInfo = { path: "/music/song.sono.wav", name: "song.sono.wav", duration: 30, sample_rate: 48000, max_hz: 24000, found };
 const carrier: CarrierInfo = { path: "/music/Paper Moons.flac", name: "Paper Moons.flac", duration: 30, sample_rate: 48000, capacity: [2010, 2010, 2010], lock_overhead: 56, suggested_out: "/music/Paper Moons.sono.wav" };
 
@@ -39,17 +54,33 @@ function graph(t0: number, t1: number, w: number, h: number, log: boolean) {
   const lv = new Uint8Array(w * h);
   let seed = 7;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (let y = 0; y < h; y++) {
-    const f = 1 - (y + 0.5) / h;
-    const hz = log ? 20 * (24000 / 20) ** f : f * 24000;
-    for (let x = 0; x < w; x++) {
-      const t = t0 + ((x + 0.5) / w) * (t1 - t0);
-      let v = 70 + rnd() * 40 - hz / 400;
-      if (Math.abs(hz - 220) < 40 || Math.abs(hz - 440) < 30 || Math.abs(hz - 1760) < 25) v = 200 + rnd() * 20;
-      if (hz < 300) v += 60;
-      if (hz > 15000 && hz < 18900) {
-        const box = found.find((b) => t >= b.start && t <= b.end);
-        v = box ? (((Math.floor(t * 21.5) * 31 + Math.floor((hz - 15000) / 129)) * 2654435761) >>> 28) & 1 ? 180 : 40 : 4;
+  const bit = (a: number, b: number) => ((Math.imul(a * 7919 + b * 104729 + 17, 2654435761) >>> 13) & 1) === 1;
+  const notes = [220, 247, 196, 262, 220, 175, 196, 247];
+  for (let x = 0; x < w; x++) {
+    const t = t0 + ((x + 0.5) / w) * (t1 - t0);
+    const root = notes[Math.floor(t / 1.875) % notes.length];
+    const beat = (t * 2) % 1;
+    const kick = Math.exp(-beat * 9);
+    const hat = Math.exp(-((t * 4) % 1) * 30);
+    const box = found.find((b) => t >= b.start && t <= b.end);
+    for (let y = 0; y < h; y++) {
+      const f = 1 - (y + 0.5) / h;
+      const hz = log ? 20 * (24000 / 20) ** f : f * 24000;
+      let v = 95 - hz / 260 + rnd() * 30;
+      for (let k = 1; k <= 12; k++) {
+        const d = Math.abs(hz - root * k) / (6 + k * 1.5);
+        if (d < 3) v = Math.max(v, 235 - k * 9 - d * 20 + rnd() * 10);
+      }
+      if (hz < 140) v = Math.max(v, 150 + kick * 90);
+      if (hz > 6000 && hz < 14500) v = Math.max(v, 70 + hat * 110 * (1 - hz / 16000) + rnd() * 25);
+      if (hz >= 15000 && hz <= 18900) {
+        if (box) {
+          const sym = Math.floor((t - box.start) / 0.0464);
+          const carrier = Math.floor((hz - 15000) / 64.6);
+          const pair = carrier >> 1;
+          const on = (carrier & 1) === (bit(sym, pair) ? 1 : 0);
+          v = on ? 185 + rnd() * 20 : 25 + rnd() * 20;
+        } else v = 6 + rnd() * 10;
       }
       lv[y * w + x] = Math.max(0, Math.min(255, v));
     }
@@ -66,7 +97,8 @@ mockIPC(
     switch (cmd) {
       case "status": return status;
       case "library_get": return library;
-      case "cover": return null;
+      case "cover": return art(a.albumId);
+      case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": return null;
       case "toggle": status.playing = !status.playing; return status;
       case "cipher_open": return cipher;
