@@ -52,11 +52,22 @@ impl Prepared {
     }
 }
 
+/// Output devices worth showing a person: hardware and sound servers, not ALSA's internal
+/// plugins, each name once.
 pub fn output_devices() -> Vec<String> {
+    const HIDE: [&str; 5] = ["Discard all samples", "Plugin", "Open Sound System", "upmix", "downmix"];
     let host = cpal::default_host();
-    host.output_devices()
-        .map(|ds| ds.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect())
+    let mut out: Vec<String> = Vec::new();
+    for name in host
+        .output_devices()
+        .map(|ds| ds.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect::<Vec<_>>())
         .unwrap_or_default()
+    {
+        if !HIDE.iter().any(|h| name.contains(h)) && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
 }
 
 impl Engine {

@@ -29,3 +29,4 @@ pub enum Error {
 }
 pub mod engine;
 pub mod library;
+pub mod colormap;

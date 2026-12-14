@@ -348,12 +348,16 @@ pub fn reveal(audio: &Audio, passphrase: Option<&str>) -> Result<Revealed, Error
 }
 
 pub fn reveal_mono(mono: &[f32], sample_rate: u32, passphrase: Option<&str>) -> Result<Revealed, Error> {
-    let found = scan_mono(mono, sample_rate);
+    reveal_found(mono, sample_rate, &scan_mono(mono, sample_rate), passphrase)
+}
+
+/// Read a message from frames already located with [`scan_mono`] (avoids scanning twice).
+pub fn reveal_found(mono: &[f32], sample_rate: u32, found: &[Found], passphrase: Option<&str>) -> Result<Revealed, Error> {
     if found.is_empty() {
         return Err(Error::NotFound);
     }
     let mut last = Error::Damaged;
-    for f in found {
+    for f in found.iter().cloned() {
         let body = match read_body(mono, sample_rate, &f) {
             Ok(b) => b,
             Err(e) => {

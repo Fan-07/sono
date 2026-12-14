@@ -30,7 +30,7 @@ pub struct Ink {
 
 impl Ink {
     pub fn text(text: &str) -> Ink {
-        Ink { content: InkContent::Text(text.into()), low_hz: 8000.0, high_hz: 13500.0, start: 1.0, column_seconds: 0.07, level_db: -30.0 }
+        Ink { content: InkContent::Text(text.into()), low_hz: 8000.0, high_hz: 13500.0, start: 1.0, column_seconds: 0.12, level_db: -30.0 }
     }
 
     pub fn image(content: InkContent) -> Ink {
