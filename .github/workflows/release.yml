@@ -60,6 +60,8 @@ jobs:
         with:
           projectPath: app
           releaseId: ${{ needs.create.outputs.id }}
+          # on Windows, ship the `sono` command inside the installer (it's built by beforeBuildCommand)
+          args: ${{ runner.os == 'Windows' && '--config src-tauri/bundle-windows.conf.json' || '' }}
 
       - name: Attach the terminal tool (Linux)
         if: runner.os == 'Linux'

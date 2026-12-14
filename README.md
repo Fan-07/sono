@@ -95,6 +95,6 @@ npm run tauri dev                             # or run it with live reload while
 | `app/src-tauri` | the desktop app's Rust side |
 | `app/src` | the interface (Svelte). `app/dev/mock.html` runs it in a browser with a fake backend |
 
-`cargo test --workspace` runs the tests, and one of them really does push a message through an MP3 encoder (needs `ffmpeg`).
+On Windows, add `-- --config src-tauri/bundle-windows.conf.json` to the build command if you want the installer to carry the `sono` command too. `cargo test --workspace` runs the tests, and one of them really does push a message through an MP3 encoder (needs `ffmpeg`).
 
 Fonts are [Doto](https://fonts.google.com/specimen/Doto) and [Inter](https://rsms.me/inter/), both under the SIL Open Font License. Sono itself is MIT, so do whatever, just don't blame me.
