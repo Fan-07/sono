@@ -1,0 +1,219 @@
+//! The music library: folders you add are scanned for audio and their tags.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use lofty::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::audio::is_audio_path;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Track {
+    pub id: String,
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_id: String,
+    pub track_no: Option<u32>,
+    pub disc: Option<u32>,
+    pub year: Option<u16>,
+    pub duration: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Album {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<u16>,
+    pub tracks: Vec<String>,
+    pub duration: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Library {
+    pub folders: Vec<PathBuf>,
+    pub tracks: Vec<Track>,
+}
+
+/// Short stable id from a string (FNV-1a).
+pub fn id_of(s: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_default()
+}
+
+/// Read one file's tags. Files without tags still get sensible names from the path.
+pub fn read_track(path: &Path) -> Track {
+    let tagged = lofty::read_from_path(path).ok();
+    let tag = tagged.as_ref().and_then(|t| t.primary_tag().or_else(|| t.first_tag()));
+    let get = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| {
+        tag.and_then(f).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let folder = path.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned());
+    let title = get(|t| t.title()).unwrap_or_else(|| stem(path));
+    let artist = get(|t| t.artist()).unwrap_or_else(|| "Unknown artist".into());
+    let album = get(|t| t.album()).or(folder).unwrap_or_else(|| "Unknown album".into());
+    let album_artist = tag
+        .and_then(|t| t.get_string(lofty::tag::ItemKey::AlbumArtist))
+        .map(str::to_string)
+        .unwrap_or_else(|| artist.clone());
+    let album_id = id_of(&format!("{}\u{1}{}", album.to_lowercase(), album_artist.to_lowercase()));
+    Track {
+        id: id_of(&path.to_string_lossy()),
+        path: path.to_path_buf(),
+        title,
+        artist,
+        album,
+        album_id,
+        track_no: tag.and_then(|t| t.track()),
+        disc: tag.and_then(|t| t.disk()),
+        year: tag.and_then(|t| t.date()).map(|d| d.year),
+        duration: tagged.map(|t| t.properties().duration().as_secs_f64()).unwrap_or(0.0),
+    }
+}
+
+impl Library {
+    /// Rescan every folder.
+    pub fn scan(&mut self) {
+        let mut tracks: Vec<Track> = self
+            .folders
+            .iter()
+            .flat_map(|f| walkdir::WalkDir::new(f).follow_links(true).into_iter().filter_map(Result::ok))
+            .filter(|e| e.file_type().is_file() && is_audio_path(e.path()))
+            .map(|e| read_track(e.path()))
+            .collect();
+        tracks.sort_by(|a, b| {
+            (a.artist.to_lowercase(), a.album.to_lowercase(), a.disc, a.track_no, a.title.to_lowercase())
+                .cmp(&(b.artist.to_lowercase(), b.album.to_lowercase(), b.disc, b.track_no, b.title.to_lowercase()))
+        });
+        tracks.dedup_by(|a, b| a.id == b.id);
+        self.tracks = tracks;
+    }
+
+    pub fn add_folder(&mut self, folder: PathBuf) {
+        if !self.folders.contains(&folder) {
+            self.folders.push(folder);
+        }
+        self.scan();
+    }
+
+    pub fn remove_folder(&mut self, folder: &Path) {
+        self.folders.retain(|f| f != folder);
+        self.scan();
+    }
+
+    pub fn track(&self, id: &str) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+
+    pub fn albums(&self) -> Vec<Album> {
+        let mut map: BTreeMap<String, Album> = BTreeMap::new();
+        for t in &self.tracks {
+            let a = map.entry(t.album_id.clone()).or_insert_with(|| Album {
+                id: t.album_id.clone(),
+                title: t.album.clone(),
+                artist: t.artist.clone(),
+                year: t.year,
+                tracks: vec![],
+                duration: 0.0,
+            });
+            a.tracks.push(t.id.clone());
+            a.duration += t.duration;
+            if a.artist != t.artist && a.tracks.len() > 1 {
+                a.artist = "Various artists".into();
+            }
+        }
+        let mut v: Vec<Album> = map.into_values().collect();
+        v.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase()));
+        v
+    }
+
+    pub fn load(path: &Path) -> Library {
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(path, serde_json::to_vec(self).map_err(std::io::Error::other)?)
+    }
+}
+
+/// Cover art: the embedded picture, else cover/folder/front.{jpg,png} beside the file.
+/// Returns (bytes, mime type).
+pub fn cover(path: &Path) -> Option<(Vec<u8>, &'static str)> {
+    let sniff = |b: &[u8]| if b.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
+    if let Ok(t) = lofty::read_from_path(path) {
+        for tag in t.tags() {
+            if let Some(p) = tag.pictures().first() {
+                return Some((p.data().to_vec(), sniff(p.data())));
+            }
+        }
+    }
+    let dir = path.parent()?;
+    for name in ["cover", "folder", "front", "Cover", "Folder", "Front", "album", "AlbumArt"] {
+        for ext in ["jpg", "jpeg", "png"] {
+            if let Ok(b) = std::fs::read(dir.join(format!("{name}.{ext}"))) {
+                return Some((b.clone(), sniff(&b)));
+            }
+        }
+    }
+    None
+}
+
+/// Cover art scaled down to at most `px` on its longest side, as JPEG. Small enough to
+/// hand to an interface many times over.
+pub fn cover_thumb(path: &Path, px: u32) -> Option<Vec<u8>> {
+    let (bytes, _) = cover(path)?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let img = if img.width().max(img.height()) > px { img.thumbnail(px, px) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scans_folders_and_groups_albums() {
+        let dir = std::env::temp_dir().join(format!("sono-lib-{}", std::process::id()));
+        let album = dir.join("Night Drive");
+        std::fs::create_dir_all(&album).unwrap();
+        let a = crate::audio::Audio::new(8000, 1, vec![0.0; 8000]);
+        crate::audio::write_wav(&album.join("01_first_song.wav"), &a, 16).unwrap();
+        crate::audio::write_wav(&album.join("02_second_song.wav"), &a, 16).unwrap();
+        std::fs::write(album.join("notes.txt"), "not audio").unwrap();
+        std::fs::write(album.join("cover.png"), [0x89, b'P', b'N', b'G', 0, 0]).unwrap();
+
+        let mut lib = Library::default();
+        lib.add_folder(dir.clone());
+        assert_eq!(lib.tracks.len(), 2);
+        assert_eq!(lib.tracks[0].title, "01 first song");
+        assert_eq!(lib.tracks[0].album, "Night Drive");
+        assert!((lib.tracks[0].duration - 1.0).abs() < 0.01);
+        let albums = lib.albums();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].tracks.len(), 2);
+        assert_eq!(cover(&lib.tracks[0].path).unwrap().1, "image/png");
+
+        let saved = dir.join("lib.json");
+        lib.save(&saved).unwrap();
+        assert_eq!(Library::load(&saved).tracks, lib.tracks);
+        lib.remove_folder(&dir);
+        assert!(lib.tracks.is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

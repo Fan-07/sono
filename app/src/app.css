@@ -1,0 +1,207 @@
+/* Sono's look: Nothing's monochrome and dot-matrix type, Pixel's soft shapes and motion.
+   One accent (red), used for one thing at a time. */
+
+@font-face {
+  font-family: "Doto";
+  src: url("/fonts/Doto.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: block;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --dot: "Doto", var(--font);
+  --r-s: 12px;
+  --r-m: 20px;
+  --r-l: 28px;
+  --pill: 999px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --rail: 88px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #121212;
+  --surface-2: #1b1b1b;
+  --surface-3: #262626;
+  --line: #2b2b2b;
+  --ink: #ffffff;
+  --ink-2: #a1a1a1;
+  --ink-3: #5f5f5f;
+  --dot-off: #232323;
+  --red: #ff3b30;
+  --on-ink: #000000;
+  --scrim: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ececec;
+  --surface: #f8f8f8;
+  --surface-2: #ffffff;
+  --surface-3: #e2e2e2;
+  --line: #d6d6d6;
+  --ink: #000000;
+  --ink-2: #5a5a5a;
+  --ink-3: #9b9b9b;
+  --dot-off: #d3d3d3;
+  --red: #d71921;
+  --on-ink: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.25);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01", "tnum";
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app { height: 100%; }
+
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+::selection { background: var(--ink); color: var(--on-ink); }
+
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Dot-matrix display type, used sparingly: titles and numbers. */
+.dot {
+  font-family: var(--dot);
+  font-variation-settings: "ROND" 100;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.muted { color: var(--ink-2); }
+.faint { color: var(--ink-3); }
+
+/* Buttons: filled pill, tonal pill, quiet icon button. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: var(--pill);
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 600;
+  transition: transform 160ms var(--ease), opacity 160ms var(--ease), border-radius 220ms var(--ease);
+  white-space: nowrap;
+}
+.btn:hover { opacity: 0.88; }
+.btn:active { transform: scale(0.97); border-radius: 14px; }
+.btn:disabled { opacity: 0.35; cursor: default; transform: none; }
+.btn.tonal { background: var(--surface-3); color: var(--ink); }
+.btn.small { height: 32px; padding: 0 14px; font-size: 13px; }
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--pill);
+  color: var(--ink-2);
+  transition: background 160ms var(--ease), color 160ms var(--ease);
+}
+.icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+.icon-btn.on { color: var(--ink); background: var(--surface-3); }
+
+/* Segmented control (Pixel style) */
+.seg {
+  display: inline-flex;
+  padding: 4px;
+  gap: 2px;
+  border-radius: var(--pill);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.seg button {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--pill);
+  color: var(--ink-2);
+  font-weight: 500;
+  transition: background 200ms var(--ease), color 200ms var(--ease);
+}
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+
+.field {
+  width: 100%;
+  height: 48px;
+  padding: 0 18px;
+  border-radius: var(--r-m);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  outline: none;
+  transition: border-color 160ms var(--ease);
+}
+.field:focus { border-color: var(--ink); }
+textarea.field { height: auto; min-height: 120px; padding: 14px 18px; resize: vertical; line-height: 1.5; }
+
+.card {
+  background: var(--surface);
+  border-radius: var(--r-l);
+  padding: 20px 24px;
+}
+
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+h1 {
+  font-family: var(--dot);
+  font-variation-settings: "ROND" 100;
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1.1;
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "sono-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "sono"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
+crossterm = "0.29.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+ratatui = "0.30.2"
+rpassword = "7.5.5"
+sono-core = { version = "1.0.0", path = "../sono-core" }

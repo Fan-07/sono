@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/sono-core", "crates/sono-cli", "app/src-tauri"]
+default-members = ["crates/sono-core", "crates/sono-cli", "app/src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Fan-07/sono"
+authors = ["Fan-07"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2   # decoding, FFTs and Argon2 are painfully slow unoptimised, even in tests
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

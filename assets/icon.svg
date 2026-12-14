@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="64" y="64" width="896" height="896" rx="216" fill="#0b0b0b"/>
+  <g fill="#f2f2f2">
+    <circle cx="224" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="224" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="224" cy="608" r="13" fill="#3a3a3a"/>
+    <circle cx="224" cy="512" r="13" fill="#3a3a3a"/>
+    <circle cx="224" cy="416" r="13" fill="#3a3a3a"/>
+    <circle cx="224" cy="320" r="13" fill="#3a3a3a"/>
+    <circle cx="224" cy="224" r="13" fill="#3a3a3a"/>
+    <circle cx="320" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="320" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="320" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="320" cy="512" r="30" fill="#f2f2f2"/>
+    <circle cx="320" cy="416" r="13" fill="#3a3a3a"/>
+    <circle cx="320" cy="320" r="13" fill="#3a3a3a"/>
+    <circle cx="320" cy="224" r="13" fill="#3a3a3a"/>
+    <circle cx="416" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="512" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="416" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="320" r="30" fill="#f2f2f2"/>
+    <circle cx="416" cy="224" r="13" fill="#3a3a3a"/>
+    <circle cx="512" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="512" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="416" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="320" r="30" fill="#f2f2f2"/>
+    <circle cx="512" cy="224" r="30" fill="#ff3b30"/>
+    <circle cx="608" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="608" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="608" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="608" cy="512" r="30" fill="#f2f2f2"/>
+    <circle cx="608" cy="416" r="30" fill="#f2f2f2"/>
+    <circle cx="608" cy="320" r="13" fill="#3a3a3a"/>
+    <circle cx="608" cy="224" r="13" fill="#3a3a3a"/>
+    <circle cx="704" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="704" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="704" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="704" cy="512" r="13" fill="#3a3a3a"/>
+    <circle cx="704" cy="416" r="13" fill="#3a3a3a"/>
+    <circle cx="704" cy="320" r="13" fill="#3a3a3a"/>
+    <circle cx="704" cy="224" r="13" fill="#3a3a3a"/>
+    <circle cx="800" cy="800" r="30" fill="#f2f2f2"/>
+    <circle cx="800" cy="704" r="30" fill="#f2f2f2"/>
+    <circle cx="800" cy="608" r="30" fill="#f2f2f2"/>
+    <circle cx="800" cy="512" r="30" fill="#f2f2f2"/>
+    <circle cx="800" cy="416" r="13" fill="#3a3a3a"/>
+    <circle cx="800" cy="320" r="13" fill="#3a3a3a"/>
+    <circle cx="800" cy="224" r="13" fill="#3a3a3a"/>
+  </g>
+</svg>

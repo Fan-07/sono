@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/sono": "../../target/release/sono"
+        }
+      }
+    },
+    "targets": [
+      "deb",
+      "appimage"
+    ]
+  }
+}

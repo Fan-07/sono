@@ -1,0 +1,135 @@
+<script lang="ts">
+  import { cssVar } from "./theme";
+  // Pixel-style progress: the played part is a gentle wave that moves while music plays
+  // and settles flat when paused. Drag or click anywhere on it to seek.
+  import * as fmt from "./format";
+
+  let {
+    position,
+    duration,
+    playing,
+    onseek,
+  }: { position: number; duration: number; playing: boolean; onseek: (s: number) => void } = $props();
+
+  let canvas: HTMLCanvasElement;
+  let box: HTMLDivElement;
+  let w = $state(0);
+  let dragging = $state<number | null>(null); // fraction while dragging
+  let amp = 0;
+  let phase = 0;
+  let raf = 0;
+  let last = 0;
+  const H = 36;
+
+  const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
+  const shown = $derived(dragging !== null ? dragging * duration : position);
+
+
+  function paint(t: number) {
+    const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
+    last = t;
+    const want = playing && dragging === null ? 3.2 : 0;
+    amp += (want - amp) * Math.min(1, dt * 6);
+    phase -= dt * 5.5;
+    if (canvas && w > 0) {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(H * dpr);
+      const g = canvas.getContext("2d")!;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const mid = H / 2;
+      const pad = 6;
+      const x1 = pad + (w - 2 * pad) * frac;
+      g.lineCap = "round";
+      // the rest of the track
+      g.strokeStyle = cssVar("--surface-3");
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(Math.min(w - pad, x1 + 10), mid);
+      g.lineTo(w - pad, mid);
+      g.stroke();
+      // the played part
+      g.strokeStyle = cssVar("--ink");
+      g.lineWidth = 4;
+      g.beginPath();
+      for (let x = pad; x <= x1 - 6; x += 1) {
+        const y = mid + amp * Math.sin((x / 26) * Math.PI * 2 + phase);
+        if (x === pad) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+      // thumb: a short upright pill
+      g.fillStyle = cssVar("--ink");
+      g.beginPath();
+      g.roundRect(x1 - 2.5, mid - 11, 5, 22, 3);
+      g.fill();
+    }
+    raf = requestAnimationFrame(paint);
+  }
+
+  $effect(() => {
+    raf = requestAnimationFrame(paint);
+    const ro = new ResizeObserver(() => (w = box.clientWidth));
+    ro.observe(box);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  });
+
+  function at(e: PointerEvent) {
+    const r = box.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left - 6) / (r.width - 12)));
+  }
+  function down(e: PointerEvent) {
+    if (duration <= 0) return;
+    box.setPointerCapture(e.pointerId);
+    dragging = at(e);
+  }
+  function move(e: PointerEvent) {
+    if (dragging !== null) dragging = at(e);
+  }
+  function up() {
+    if (dragging === null) return;
+    onseek(dragging * duration);
+    dragging = null;
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === "ArrowRight") onseek(Math.min(duration, position + 5));
+    else if (e.key === "ArrowLeft") onseek(Math.max(0, position - 5));
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+</script>
+
+<div class="row">
+  <span class="t">{fmt.time(shown)}</span>
+  <div
+    class="track"
+    bind:this={box}
+    role="slider"
+    tabindex="0"
+    aria-label="Position"
+    aria-valuemin={0}
+    aria-valuemax={Math.round(duration)}
+    aria-valuenow={Math.round(shown)}
+    aria-valuetext={fmt.time(shown)}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={() => (dragging = null)}
+    onkeydown={key}
+  >
+    <canvas bind:this={canvas} style="width:{w}px;height:{H}px"></canvas>
+  </div>
+  <span class="t right">{fmt.time(duration)}</span>
+</div>
+
+<style>
+  .row { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; gap: 10px; }
+  .track { height: 36px; cursor: pointer; touch-action: none; position: relative; }
+  canvas { display: block; position: absolute; inset: 0; }
+  .t { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .right { text-align: right; }
+</style>
