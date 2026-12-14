@@ -99,7 +99,7 @@ pub fn run(a: GraphArgs) -> Result<()> {
                 .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
                 .filter(|&(w, h)| (400..=8000).contains(&w) && (300..=8000).contains(&h))
                 .context("--size must look like 1600x900 (400–8000 wide, 300–8000 tall)")?;
-            let img = render_png(&mono, audio.sample_rate, &found, &name, w, h, a.log, a.light);
+            let img = render_png(&mono, audio.sample_rate, &found, &name, Png { w, h, log: a.log, light: a.light });
             img.save(out).with_context(|| format!("saving {}", out.display()))?;
             eprintln!("  saved {}", out.display());
             Ok(())
@@ -121,8 +121,11 @@ struct Viewer<'a> {
     duration: f64,
     asking: Option<String>,
     message: Option<String>,
-    cache: Option<((f64, f64, u16, u16, bool), Vec<f32>)>,
+    cache: Option<(ViewKey, Vec<f32>)>,
 }
+
+/// What a cached grid was drawn for: start, end, width, height, log scale.
+type ViewKey = (f64, f64, u16, u16, bool);
 
 fn viewer(mono: &[f32], sr: u32, found: Vec<Found>, name: &str, log: bool) -> Result<()> {
     let duration = mono.len() as f64 / sr as f64;
@@ -258,10 +261,12 @@ impl Viewer<'_> {
             let yb = (row_of(f.low_hz - 80.0, plot.height as f64 * 2.0, max_hz, self.log) / 2.0).ceil() as i32;
             for x in (xa.max(0.0) as usize)..(xb.min(w as f64) as usize) {
                 for yy in [ya, yb] {
-                    if yy >= 0 && (yy as u16) < plot.height && x % 2 == 0 {
-                        if let Some(c) = buf.cell_mut((plot.x + x as u16, plot.y + yy as u16)) {
-                            c.set_char('┄').set_fg(red()).set_bg(ratatui::style::Color::Reset);
-                        }
+                    if yy >= 0
+                        && (yy as u16) < plot.height
+                        && x % 2 == 0
+                        && let Some(c) = buf.cell_mut((plot.x + x as u16, plot.y + yy as u16))
+                    {
+                        c.set_char('┄').set_fg(red()).set_bg(ratatui::style::Color::Reset);
                     }
                 }
             }
@@ -362,7 +367,16 @@ fn text_width(text: &str, scale: i32) -> i32 {
     font::render(text).first().map_or(0, Vec::len) as i32 * scale
 }
 
-pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, w: u32, h: u32, log: bool, light: bool) -> RgbImage {
+/// Size and look of an exported picture.
+pub struct Png {
+    pub w: u32,
+    pub h: u32,
+    pub log: bool,
+    pub light: bool,
+}
+
+pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) -> RgbImage {
+    let Png { w, h, log, light } = png;
     let (bg, fg, muted, line) = if light {
         ([250, 250, 250], [20, 20, 22], [130, 130, 136], [210, 210, 214])
     } else {
