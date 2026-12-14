@@ -220,12 +220,12 @@ fn main_loop(term: &mut DefaultTerminal, s: &mut Session) -> Result<()> {
     }
     let mut last = Instant::now();
     loop {
-        if event::poll(Duration::from_millis(16))? {
-            if let Event::Key(k) = event::read()? {
-                if k.kind != KeyEventKind::Release && !handle_key(term, s, k.code, k.modifiers)? {
-                    return Ok(());
-                }
-            }
+        if event::poll(Duration::from_millis(16))?
+            && let Event::Key(k) = event::read()?
+            && k.kind != KeyEventKind::Release
+            && !handle_key(term, s, k.code, k.modifiers)?
+        {
+            return Ok(());
         }
         if s.engine.is_finished() && !s.next(term, true)? {
             // end of the queue: stay on the last track, paused, and let the user decide
@@ -328,13 +328,13 @@ fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
     let ty = vis.y + vis.height + 1;
 
     // header: a single red dot and the word, Nothing-style
-    put(buf, x0, area.y + 0, '●', red());
+    put(buf, x0, area.y, '●', red());
     buf.set_string(x0 + 2, area.y, "SONO", Style::default().add_modifier(Modifier::BOLD));
-    if let Some((t, at)) = &s.toast {
-        if at.elapsed() < Duration::from_millis(1400) {
-            let x = x0 + w - t.chars().count() as u16;
-            buf.set_string(x, area.y, t, Style::default().fg(dim()));
-        }
+    if let Some((t, at)) = &s.toast
+        && at.elapsed() < Duration::from_millis(1400)
+    {
+        let x = x0 + w - t.chars().count() as u16;
+        buf.set_string(x, area.y, t, Style::default().fg(dim()));
     }
 
     // analysis

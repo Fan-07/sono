@@ -249,7 +249,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 let playing = engine.is_playing();
                 // keep emitting briefly after pausing so the bars can fall
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
-                if idle_frames > 90 && idle_frames % 15 != 0 {
+                if idle_frames > 90 && !idle_frames.is_multiple_of(15) {
                     continue;
                 }
                 if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
