@@ -35,8 +35,8 @@ impl Header {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Header> {
-        let mut buf = bytes.get(..HEADER_BYTES)?.to_vec();
-        let fixed = Decoder::new(HEADER_ECC).correct(&mut buf, None).ok()?;
+        let buf = bytes.get(..HEADER_BYTES)?;
+        let fixed = Decoder::new(HEADER_ECC).correct(buf, None).ok()?;
         let d = fixed.data();
         if d[..2] != MAGIC || d[2] != VERSION {
             return None;
@@ -106,8 +106,8 @@ pub fn decode_body(coded: &[u8], body_len: usize) -> Result<Vec<u8>, Error> {
     }
     let dec = Decoder::new(BLOCK_ECC);
     let mut body = Vec::with_capacity(body_len);
-    for mut w in words {
-        let fixed = dec.correct(&mut w, None).map_err(|_| Error::Damaged)?;
+    for w in words {
+        let fixed = dec.correct(&w, None).map_err(|_| Error::Damaged)?;
         body.extend_from_slice(fixed.data());
     }
     Ok(body)

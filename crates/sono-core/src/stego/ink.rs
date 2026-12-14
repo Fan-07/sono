@@ -82,9 +82,9 @@ impl Ink {
                     let sigma = col * 0.22;
                     let a = (centre - 3.0 * sigma).max(0.0) as usize;
                     let z = ((centre + 3.0 * sigma) as usize).min(out.len());
-                    for n in a..z {
+                    for (n, o) in out.iter_mut().enumerate().take(z).skip(a) {
                         let d = (n as f64 - centre) / sigma;
-                        out[n] += (amp * (-0.5 * d * d).exp() * (wv * n as f64 + phase).sin()) as f32;
+                        *o += (amp * (-0.5 * d * d).exp() * (wv * n as f64 + phase).sin()) as f32;
                     }
                 }
             } else {
@@ -92,14 +92,14 @@ impl Ink {
                 let row_amp = amp / (h as f64).sqrt();
                 let a = start as usize;
                 let z = ((start + w as f64 * col) as usize).min(out.len());
-                for n in a..z {
+                for (n, o) in out.iter_mut().enumerate().take(z).skip(a) {
                     let pos = (n as f64 - start) / col - 0.5;
                     let i0 = pos.floor().clamp(0.0, (w - 1) as f64) as usize;
                     let i1 = (i0 + 1).min(w - 1);
                     let fr = (pos - i0 as f64).clamp(0.0, 1.0);
                     let v = px[y * w + i0] as f64 * (1.0 - fr) + px[y * w + i1] as f64 * fr;
                     if v > 0.0 {
-                        out[n] += (row_amp * v * v * (wv * n as f64 + phase).sin()) as f32;
+                        *o += (row_amp * v * v * (wv * n as f64 + phase).sin()) as f32;
                     }
                 }
             }

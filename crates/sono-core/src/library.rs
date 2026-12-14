@@ -134,7 +134,7 @@ impl Library {
             }
         }
         let mut v: Vec<Album> = map.into_values().collect();
-        v.sort_by(|a, b| (a.artist.to_lowercase(), a.title.to_lowercase()).cmp(&(b.artist.to_lowercase(), b.title.to_lowercase())));
+        v.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase()));
         v
     }
 
@@ -170,6 +170,17 @@ pub fn cover(path: &Path) -> Option<(Vec<u8>, &'static str)> {
         }
     }
     None
+}
+
+/// Cover art scaled down to at most `px` on its longest side, as JPEG. Small enough to
+/// hand to an interface many times over.
+pub fn cover_thumb(path: &Path, px: u32) -> Option<Vec<u8>> {
+    let (bytes, _) = cover(path)?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let img = if img.width().max(img.height()) > px { img.thumbnail(px, px) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
 }
 
 #[cfg(test)]
