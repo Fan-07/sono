@@ -1,0 +1,72 @@
+// Typed wrappers around the backend commands (app/src-tauri/src/commands.rs).
+import { invoke } from "@tauri-apps/api/core";
+
+export type Track = {
+  id: string; path: string; title: string; artist: string; album: string; album_id: string;
+  track_no: number | null; disc: number | null; year: number | null; duration: number;
+};
+export type Album = { id: string; title: string; artist: string; year: number | null; tracks: string[]; duration: number };
+export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] };
+export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number };
+export type Repeat = "off" | "all" | "one";
+export type Status = {
+  track: QItem | null; position: number; duration: number; playing: boolean; volume: number;
+  shuffle: boolean; repeat: Repeat; index: number; count: number; loading: boolean; up_next: QItem[];
+};
+export type Frame = { bands: number[]; peaks: number[]; position: number; playing: boolean };
+export type Found = { start: number; end: number; low_hz: number; high_hz: number; encrypted: boolean; bytes: number; confidence: number };
+export type CipherInfo = { path: string; name: string; duration: number; sample_rate: number; max_hz: number; found: Found[] };
+export type Graph = { width: number; height: number; t0: number; t1: number; levels: string };
+export type RevealView =
+  | { kind: "text"; text: string; found: Found }
+  | { kind: "file"; name: string; size: number; found: Found };
+export type CarrierInfo = {
+  path: string; name: string; duration: number; sample_rate: number;
+  capacity: [number, number, number]; lock_overhead: number; suggested_out: string;
+};
+export type Strength = "subtle" | "balanced" | "strong";
+export type HideRequest = {
+  message: string | null; file: string | null; passphrase: string | null; strength: Strength;
+  band: number; ink_text: string | null; ink_image: string | null; out: string;
+};
+export type HideResult = { out: string; copies: number; message_bytes: number; capacity: number };
+export type CliStatus = { path: string | null; version: string };
+
+/** What the backend sends when something goes wrong. */
+export type Fail = { code: string; message: string };
+
+export function asFail(e: unknown): Fail {
+  if (e && typeof e === "object" && "message" in e) {
+    const f = e as Partial<Fail>;
+    return { code: f.code ?? "error", message: String(f.message) };
+  }
+  return { code: "error", message: String(e) };
+}
+
+export const api = {
+  libraryGet: () => invoke<LibraryView>("library_get"),
+  libraryAddFolder: (path: string) => invoke<LibraryView>("library_add_folder", { path }),
+  libraryRemoveFolder: (path: string) => invoke<LibraryView>("library_remove_folder", { path }),
+  libraryRescan: () => invoke<LibraryView>("library_rescan"),
+  cover: (albumId: string) => invoke<string | null>("cover", { albumId }),
+  playTracks: (ids: string[], start: number) => invoke<Status>("play_tracks", { ids, start }),
+  playFiles: (paths: string[]) => invoke<Status>("play_files", { paths }),
+  playIndex: (index: number) => invoke<Status>("play_index", { index }),
+  toggle: () => invoke<Status>("toggle"),
+  next: () => invoke<Status>("next"),
+  prev: () => invoke<Status>("prev"),
+  seek: (seconds: number) => invoke<void>("seek", { seconds }),
+  setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
+  setShuffle: (on: boolean) => invoke<Status>("set_shuffle", { on }),
+  setRepeat: (repeat: Repeat) => invoke<Status>("set_repeat", { repeat }),
+  status: () => invoke<Status>("status"),
+  cipherOpen: (path: string) => invoke<CipherInfo>("cipher_open", { path }),
+  cipherGraph: (t0: number, t1: number, width: number, height: number, log: boolean) =>
+    invoke<Graph>("cipher_graph", { t0, t1, width, height, log }),
+  cipherReveal: (passphrase: string | null) => invoke<RevealView>("cipher_reveal", { passphrase }),
+  cipherSaveRevealed: (path: string) => invoke<string>("cipher_save_revealed", { path }),
+  carrierOpen: (path: string) => invoke<CarrierInfo>("carrier_open", { path }),
+  hide: (req: HideRequest) => invoke<HideResult>("hide", { req }),
+  cliStatus: () => invoke<CliStatus>("cli_status"),
+  fileInfo: (path: string) => invoke<{ name: string; size: number }>("file_info", { path }),
+};

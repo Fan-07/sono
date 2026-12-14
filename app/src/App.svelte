@@ -1,0 +1,174 @@
+<script lang="ts">
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { app, type Screen } from "./lib/store.svelte";
+  import { api } from "./lib/api";
+  import Icon from "./lib/Icon.svelte";
+  import MiniPlayer from "./lib/MiniPlayer.svelte";
+  import Listen from "./views/Listen.svelte";
+  import Library from "./views/Library.svelte";
+  import Cipher from "./views/Cipher.svelte";
+  import Settings from "./views/Settings.svelte";
+
+  let dropping = $state(false);
+
+  const nav: { id: Screen; label: string; icon: string }[] = [
+    { id: "listen", label: "Listen", icon: "listen" },
+    { id: "library", label: "Library", icon: "library" },
+    { id: "cipher", label: "Cipher", icon: "cipher" },
+  ];
+
+  $effect(() => {
+    document.documentElement.dataset.theme = app.dark ? "dark" : "light";
+  });
+
+  $effect(() => {
+    app.init();
+    let un: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "enter" || p.type === "over") dropping = true;
+        else if (p.type === "leave") dropping = false;
+        else if (p.type === "drop") {
+          dropping = false;
+          if (!p.paths.length) return;
+          if (app.screen === "cipher") {
+            app.cipherRequest = { path: p.paths[0], mode: "auto", id: Date.now() };
+          } else {
+            app.apply(api.playFiles(p.paths));
+            app.screen = "listen";
+          }
+        }
+      })
+      .then((f) => (un = f))
+      .catch(() => {});
+    return () => un?.();
+  });
+
+  function onkey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " " && !t.closest("button, [role=slider]")) {
+      e.preventDefault();
+      if (app.status.track) app.apply(api.toggle());
+    } else if (e.key === "ArrowRight" && app.status.track && app.screen === "listen") {
+      api.seek(app.frame.position + 5);
+    } else if (e.key === "ArrowLeft" && app.status.track && app.screen === "listen") {
+      api.seek(Math.max(0, app.frame.position - 5));
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<div class="shell">
+  <nav class="rail" aria-label="Sections">
+    <div class="brand" title="Sono"><span class="mark"></span></div>
+    {#each nav as n}
+      <button class="dest" aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
+        <span class="pill"><Icon name={n.icon} /></span>
+        <span class="label">{n.label}</span>
+      </button>
+    {/each}
+    <div class="grow"></div>
+    <button class="dest" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}>
+      <span class="pill"><Icon name="settings" /></span>
+      <span class="label">Settings</span>
+    </button>
+  </nav>
+
+  <main>
+    <div class="view">
+      {#if app.screen === "listen"}
+        <Listen />
+      {:else if app.screen === "library"}
+        <Library />
+      {:else if app.screen === "cipher"}
+        <Cipher />
+      {:else}
+        <Settings />
+      {/if}
+    </div>
+    {#if app.screen !== "listen" && app.status.track}
+      <MiniPlayer />
+    {/if}
+  </main>
+</div>
+
+{#if dropping}
+  <div class="drop">
+    <div class="drop-card">
+      <span class="dot">{app.screen === "cipher" ? "Drop to look inside" : "Drop to play"}</span>
+    </div>
+  </div>
+{/if}
+
+{#if app.toast}
+  {#key app.toast.id}
+    <div class="toast" role="status">{app.toast.text}</div>
+  {/key}
+{/if}
+
+<style>
+  .shell { display: grid; grid-template-columns: var(--rail) 1fr; height: 100vh; }
+  .rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 22px 0 18px;
+  }
+  .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
+  .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
+  .grow { flex: 1; }
+  .dest { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 72px; padding: 4px 0 6px; color: var(--ink-2); }
+  .pill {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 32px;
+    border-radius: var(--pill);
+    transition: background 240ms var(--ease), color 240ms var(--ease), width 240ms var(--ease);
+  }
+  .label { font-size: 12px; font-weight: 500; }
+  .dest:hover .pill { background: var(--surface-2); }
+  .dest[aria-current="page"] { color: var(--ink); }
+  .dest[aria-current="page"] .pill { background: var(--ink); color: var(--on-ink); }
+
+  main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--surface);
+    border-radius: var(--r-l) 0 0 var(--r-l);
+    margin: 8px 0 8px 0;
+    overflow: hidden;
+  }
+  .view { flex: 1; min-height: 0; position: relative; }
+
+  .drop { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; }
+  .drop-card {
+    padding: 40px 56px;
+    border-radius: var(--r-l);
+    background: var(--surface-2);
+    border: 2px dashed var(--ink-3);
+    font-size: 28px;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--on-ink);
+    padding: 12px 20px;
+    border-radius: var(--r-s);
+    font-weight: 500;
+    max-width: min(560px, 80vw);
+    z-index: 60;
+    animation: rise 260ms var(--ease-out);
+  }
+  @keyframes rise { from { transform: translate(-50%, 12px); opacity: 0; } }
+</style>

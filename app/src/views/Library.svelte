@@ -1,0 +1,213 @@
+<script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { app } from "../lib/store.svelte";
+  import { api, type Album, type Track } from "../lib/api";
+  import Icon from "../lib/Icon.svelte";
+  import Cover from "../lib/Cover.svelte";
+  import * as fmt from "../lib/format";
+
+  let tab = $state<"albums" | "songs">("albums");
+  let query = $state("");
+  let album = $state<Album | null>(null);
+  let songsBox = $state<HTMLDivElement>();
+  let scrollTop = $state(0);
+  let viewH = $state(600);
+
+  const byId = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
+  const q = $derived(query.trim().toLowerCase());
+  const albums = $derived(
+    q ? app.library.albums.filter((a) => `${a.title} ${a.artist}`.toLowerCase().includes(q)) : app.library.albums,
+  );
+  const songs = $derived.by(() => {
+    const all = [...app.library.tracks].sort(
+      (a, b) =>
+        a.artist.localeCompare(b.artist) ||
+        a.album.localeCompare(b.album) ||
+        (a.disc ?? 0) - (b.disc ?? 0) ||
+        (a.track_no ?? 0) - (b.track_no ?? 0) ||
+        a.title.localeCompare(b.title),
+    );
+    return q ? all.filter((t) => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q)) : all;
+  });
+  const albumTracks = $derived(album ? album.tracks.map((id) => byId.get(id)).filter((t): t is Track => !!t) : []);
+
+  // Songs can number in the thousands: only draw the rows on screen.
+  const ROW = 56;
+  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
+  const visible = $derived(songs.slice(first, first + Math.ceil(viewH / ROW) + 16));
+
+  async function addFolder() {
+    const dir = await open({ directory: true, title: "Add a music folder" });
+    if (typeof dir === "string") await app.withLibrary(api.libraryAddFolder(dir));
+  }
+
+  function playList(list: Track[], start: number) {
+    app.apply(api.playTracks(list.map((t) => t.id), start));
+  }
+  async function shuffleAlbum(list: Track[]) {
+    await api.setShuffle(true);
+    playList(list, Math.floor(Math.random() * list.length));
+  }
+
+  const playingId = $derived(app.status.track?.id);
+</script>
+
+<section class="lib">
+  {#if album}
+    <div class="scroll body">
+      <button class="icon-btn back" onclick={() => (album = null)} aria-label="Back to albums"><Icon name="back" /></button>
+      <header class="ahead">
+        <Cover id={album.id} size="200px" radius="var(--r-l)" />
+        <div class="ainfo">
+          <h1>{album.title}</h1>
+          <div class="aby">{album.artist}</div>
+          <div class="faint">
+            {album.tracks.length} {album.tracks.length === 1 ? "song" : "songs"}, {fmt.length(album.duration)}{album.year ? `, ${album.year}` : ""}
+          </div>
+          <div class="abtns">
+            <button class="btn" onclick={() => playList(albumTracks, 0)}><Icon name="play" size={18} />Play</button>
+            <button class="btn tonal" onclick={() => shuffleAlbum(albumTracks)}><Icon name="shuffle" size={18} />Shuffle</button>
+          </div>
+        </div>
+      </header>
+      <ol class="tracks">
+        {#each albumTracks as t, i (t.id)}
+          <li>
+            <button class="trow" class:current={t.id === playingId} onclick={() => playList(albumTracks, i)}>
+              <span class="no">{#if t.id === playingId}<span class="live"></span>{:else}{t.track_no ?? i + 1}{/if}</span>
+              <span class="tt">{t.title}</span>
+              <span class="td">{fmt.time(t.duration)}</span>
+            </button>
+          </li>
+        {/each}
+      </ol>
+    </div>
+  {:else}
+    <header class="bar">
+      <h1>Library</h1>
+      <div class="tools">
+        {#if app.library.tracks.length}
+          <label class="search">
+            <Icon name="search" size={18} />
+            <input placeholder="Search your music" bind:value={query} spellcheck="false" />
+            {#if query}<button class="clear" onclick={() => (query = "")} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
+          </label>
+        {/if}
+        <button class="btn tonal" onclick={addFolder} disabled={app.libraryBusy}>
+          <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : "Add folder"}
+        </button>
+      </div>
+    </header>
+
+    {#if !app.library.tracks.length}
+      <div class="empty">
+        {#if app.libraryBusy}
+          <h2>Looking for music…</h2>
+          <p class="muted">Reading tags and covers. Big folders take a minute.</p>
+        {:else}
+          <h2>Your library is empty</h2>
+          <p class="muted">Add a folder of music and Sono will sort it into albums. Nothing is copied or moved.</p>
+          <button class="btn" onclick={addFolder}><Icon name="folder" size={18} />Add a music folder</button>
+        {/if}
+      </div>
+    {:else}
+      <div class="seg tabs" role="group" aria-label="Show">
+        <button aria-pressed={tab === "albums"} onclick={() => (tab = "albums")}>Albums</button>
+        <button aria-pressed={tab === "songs"} onclick={() => (tab = "songs")}>Songs</button>
+      </div>
+
+      {#if tab === "albums"}
+        <div class="scroll body">
+          <div class="grid">
+            {#each albums as a (a.id)}
+              <button class="album" onclick={() => (album = a)}>
+                <Cover id={a.id} />
+                <span class="aname">{a.title}</span>
+                <span class="aartist">{a.artist}</span>
+              </button>
+            {:else}
+              <p class="muted">No albums match “{query}”.</p>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <div
+          class="scroll body"
+          bind:this={songsBox}
+          bind:clientHeight={viewH}
+          onscroll={() => (scrollTop = songsBox?.scrollTop ?? 0)}
+        >
+          {#if !songs.length}<p class="muted">No songs match “{query}”.</p>{/if}
+          <div class="vlist" style="height:{songs.length * ROW}px">
+            {#each visible as t, i (t.id)}
+              <button
+                class="srow"
+                class:current={t.id === playingId}
+                style="top:{(first + i) * ROW}px"
+                onclick={() => playList(songs, first + i)}
+              >
+                <Cover id={t.album_id} size="40px" radius="10px" />
+                <span class="stext"><span class="st">{t.title}</span><span class="sa">{t.artist}</span></span>
+                <span class="salb">{t.album}</span>
+                <span class="td">{fmt.time(t.duration)}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .lib { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
+  .tools { display: flex; gap: 10px; align-items: center; }
+  .search {
+    display: flex; align-items: center; gap: 10px; height: 44px; width: 300px;
+    padding: 0 8px 0 16px; border-radius: var(--pill); background: var(--surface-2);
+    border: 1px solid var(--line); color: var(--ink-2);
+  }
+  .search:focus-within { border-color: var(--ink); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); }
+  .clear { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
+  .clear:hover { background: var(--surface-3); }
+  .tabs { margin: 0 36px 16px; align-self: flex-start; }
+  .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
+  .album { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
+  .album :global(.cover) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
+  .album:hover :global(.cover) { border-radius: var(--r-l) !important; }
+  .aname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .aartist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .empty { padding: 40px 36px; max-width: 520px; }
+  .empty h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  .empty p { margin: 0 0 22px; font-size: 15px; }
+
+  .back { margin: -8px 0 8px -10px; }
+  .ahead { display: flex; gap: 32px; align-items: flex-end; margin-bottom: 26px; }
+  .ainfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .ainfo h1 { font-size: 38px; }
+  .aby { font-size: 17px; font-weight: 500; margin-top: 4px; }
+  .abtns { display: flex; gap: 10px; margin-top: 16px; }
+  .tracks { list-style: none; margin: 0; padding: 0; }
+  .trow, .srow {
+    display: flex; align-items: center; gap: 16px; width: 100%;
+    padding: 0 14px; height: 52px; border-radius: 14px; text-align: left;
+  }
+  .trow:hover, .srow:hover { background: var(--surface-3); }
+  .no { width: 24px; color: var(--ink-3); font-variant-numeric: tabular-nums; display: grid; place-items: center; }
+  .live { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .tt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .current .tt, .current .st { font-weight: 700; }
+  .td { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .vlist { position: relative; }
+  .srow { position: absolute; left: 0; right: 0; height: 56px; }
+  .stext { flex: 1.4; min-width: 0; display: flex; flex-direction: column; }
+  .st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .salb { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
