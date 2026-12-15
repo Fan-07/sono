@@ -152,6 +152,8 @@ pub struct AppState {
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
     pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
     pub loading: AtomicBool,
+    /// Whether songs that have been played carry a hidden message (by path + modified time).
+    pub hidden: Mutex<HashMap<String, Option<Hidden>>>,
     /// Bumped by every request to start a track, so a slow decode that's been overtaken
     /// by a newer click doesn't load over it.
     pub generation: AtomicU64,
@@ -172,6 +174,7 @@ impl AppState {
             carrier: Mutex::new(None),
             revealed_file: Mutex::new(None),
             loading: AtomicBool::new(false),
+            hidden: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
         }
     }
@@ -205,6 +208,48 @@ pub struct Status {
     pub count: usize,
     pub loading: bool,
     pub up_next: Vec<QItem>,
+    /// Set when the playing song carries a hidden message.
+    pub hidden: Option<Hidden>,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, PartialEq)]
+pub struct Hidden {
+    pub copies: usize,
+    pub locked: bool,
+}
+
+fn hidden_key(path: &std::path::Path) -> String {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let secs = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    format!("{}|{secs}", path.display())
+}
+
+/// Check, in the background, whether the song now playing carries a hidden message; the
+/// Listen screen shows a hint if it does. Waits a moment first so skipping through songs
+/// doesn't start a scan for each.
+pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let st = app.state::<AppState>();
+        let key = hidden_key(&path);
+        if st.hidden.lock().unwrap().contains_key(&key) {
+            let _ = app.emit("sono://status", status(&st));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let still_playing = || st.queue.lock().unwrap().current().is_some_and(|i| i.path == path);
+        if !still_playing() {
+            return;
+        }
+        let found = sono_core::audio::decode(&path)
+            .map(|a| sono_core::stego::scan_mono(&a.mono(), a.sample_rate))
+            .unwrap_or_default();
+        let hidden = (!found.is_empty()).then(|| Hidden { copies: found.len(), locked: found.iter().any(|f| f.encrypted) });
+        st.hidden.lock().unwrap().insert(key, hidden);
+        if hidden.is_some() && still_playing() {
+            let _ = app.emit("sono://status", status(&st));
+        }
+    });
 }
 
 pub fn status(st: &AppState) -> Status {
@@ -222,6 +267,7 @@ pub fn status(st: &AppState) -> Status {
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed),
         up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&hidden_key(&i.path)).copied().flatten()),
     }
 }
 
@@ -258,6 +304,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             Ok(p) => {
                 engine.load(p, true);
                 let _ = app.emit("sono://status", status(&st));
+                spawn_scan(app, path);
                 return Ok(());
             }
             Err(e) => {
@@ -339,6 +386,7 @@ pub fn restore_session(app: &AppHandle) {
         engine.load(prepared, false);
         engine.seek_to(session.position);
         let _ = app.emit("sono://status", status(&st));
+        spawn_scan(&app, path);
     });
 }
 
