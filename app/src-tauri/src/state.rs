@@ -84,6 +84,48 @@ impl Queue {
         }
     }
 
+    /// Put tracks right after the current one ("Play next"), or at the very end.
+    pub fn add(&mut self, new: Vec<QItem>, next: bool) {
+        let first = self.items.len();
+        let ids = first..first + new.len();
+        self.items.extend(new);
+        if first == 0 {
+            self.order = ids.collect();
+            self.at = 0;
+        } else if next {
+            let at = (self.at + 1).min(self.order.len());
+            self.order.splice(at..at, ids);
+        } else {
+            self.order.extend(ids);
+        }
+    }
+
+    /// Take the track at play position `pos` out of the queue. The playing one stays put.
+    pub fn remove(&mut self, pos: usize) -> bool {
+        if pos >= self.order.len() || pos == self.at {
+            return false;
+        }
+        let gone = self.order.remove(pos);
+        self.items.remove(gone);
+        for i in &mut self.order {
+            if *i > gone {
+                *i -= 1;
+            }
+        }
+        if pos < self.at {
+            self.at -= 1;
+        }
+        true
+    }
+
+    /// Drop everything after the playing track.
+    pub fn clear_upcoming(&mut self) {
+        let keep: Vec<QItem> = self.order.iter().take(self.at + 1).filter_map(|&i| self.items.get(i).cloned()).collect();
+        self.order = (0..keep.len()).collect();
+        self.items = keep;
+        self.at = self.at.min(self.items.len().saturating_sub(1));
+    }
+
     /// What plays when the current track runs out on its own.
     pub fn after_end(&self) -> Option<usize> {
         match self.repeat {
@@ -432,6 +474,75 @@ mod tests {
         // files from an older Sono with missing fields still load
         let old: Session = serde_json::from_str(r#"{"queue":{"items":[]},"position":0}"#).unwrap();
         assert!(old.queue.items.is_empty());
+    }
+
+    fn ids(q: &Queue) -> Vec<String> {
+        q.order.iter().map(|&i| q.items[i].id.clone()).collect()
+    }
+
+    fn extra(names: &[&str]) -> Vec<QItem> {
+        names
+            .iter()
+            .map(|n| QItem {
+                id: n.to_string(),
+                path: PathBuf::from(format!("{n}.mp3")),
+                title: n.to_string(),
+                artist: String::new(),
+                album: String::new(),
+                album_id: String::new(),
+                duration: 1.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn play_next_and_add_to_queue() {
+        let mut q = queue(3);
+        q.at = 1;
+        q.add(extra(&["a", "b"]), true);
+        assert_eq!(ids(&q), ["0", "1", "a", "b", "2"]);
+        q.add(extra(&["z"]), false);
+        assert_eq!(ids(&q), ["0", "1", "a", "b", "2", "z"]);
+        assert_eq!(q.current().unwrap().id, "1", "the playing song doesn't change");
+
+        let mut empty = queue(0);
+        empty.add(extra(&["x", "y"]), true);
+        assert_eq!(ids(&empty), ["x", "y"]);
+        assert_eq!(empty.at, 0);
+    }
+
+    #[test]
+    fn removing_keeps_the_rest_straight() {
+        let mut q = queue(5);
+        q.at = 2;
+        assert!(!q.remove(2), "can't remove the playing song");
+        assert!(!q.remove(9));
+        assert!(q.remove(3));
+        assert_eq!(ids(&q), ["0", "1", "2", "4"]);
+        assert!(q.remove(0));
+        assert_eq!(ids(&q), ["1", "2", "4"]);
+        assert_eq!(q.current().unwrap().id, "2");
+
+        // works on a shuffled order too
+        let mut q = queue(6);
+        q.order = vec![4, 1, 5, 0, 3, 2];
+        q.at = 1;
+        assert!(q.remove(2));
+        assert_eq!(ids(&q), ["4", "1", "0", "3", "2"]);
+        let mut seen = q.order.clone();
+        seen.sort();
+        assert_eq!(seen, (0..5).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn clearing_up_next_keeps_whats_played() {
+        let mut q = queue(5);
+        q.order = vec![3, 1, 4, 0, 2];
+        q.at = 2;
+        q.clear_upcoming();
+        assert_eq!(ids(&q), ["3", "1", "4"]);
+        assert_eq!(q.current().unwrap().id, "4");
+        assert_eq!(q.next_index(), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
   import { app, type Screen } from "./lib/store.svelte";
   import { api } from "./lib/api";
   import Icon from "./lib/Icon.svelte";
+  import TrackMenu from "./lib/TrackMenu.svelte";
   import MiniPlayer from "./lib/MiniPlayer.svelte";
   import Listen from "./views/Listen.svelte";
   import Library from "./views/Library.svelte";
@@ -102,6 +103,8 @@
     </div>
   </div>
 {/if}
+
+<TrackMenu />
 
 {#if app.toast}
   {#key app.toast.id}

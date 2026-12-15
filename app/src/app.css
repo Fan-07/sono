@@ -144,6 +144,7 @@ input, textarea {
 }
 .icon-btn:hover { background: var(--surface-3); color: var(--ink); }
 .icon-btn.on { color: var(--ink); background: var(--surface-3); }
+.icon-btn.tonal { background: var(--surface-3); color: var(--ink); }
 
 /* Segmented control (Pixel style) */
 .seg {

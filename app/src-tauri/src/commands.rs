@@ -174,6 +174,49 @@ pub async fn play_tracks(app: AppHandle, ids: Vec<String>, start: usize) -> Res<
     replace_queue(app, items, start).await
 }
 
+/// "Play next" (`next: true`) or "Add to queue". Starts playing if nothing was queued.
+#[tauri::command]
+pub async fn queue_add(app: AppHandle, ids: Vec<String>, next: bool) -> Res<Status> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let items: Vec<QItem> = {
+            let lib = st.library.lock().unwrap();
+            ids.iter().filter_map(|id| lib.track(id)).map(qitem).collect()
+        };
+        let was_empty = {
+            let mut q = st.queue.lock().unwrap();
+            let was_empty = q.items.is_empty();
+            q.add(items, next);
+            was_empty
+        };
+        if was_empty {
+            state::start(&app, 0).map_err(fail)?;
+        }
+        let s = state::status(&st);
+        let _ = app.emit("sono://status", s.clone());
+        Ok(s)
+    })
+    .await
+}
+
+/// Take a song out of Up next (`index` is its place in the play order).
+#[tauri::command]
+pub fn queue_remove(app: AppHandle, st: State<'_, AppState>, index: usize) -> Res<Status> {
+    st.queue.lock().unwrap().remove(index);
+    let s = state::status(&st);
+    let _ = app.emit("sono://status", s.clone());
+    Ok(s)
+}
+
+/// Empty Up next, keeping the song that's playing.
+#[tauri::command]
+pub fn queue_clear(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
+    st.queue.lock().unwrap().clear_upcoming();
+    let s = state::status(&st);
+    let _ = app.emit("sono://status", s.clone());
+    Ok(s)
+}
+
 /// Play files from anywhere on disk (opened or dropped), folders included.
 #[tauri::command]
 pub async fn play_files(app: AppHandle, paths: Vec<PathBuf>) -> Res<Status> {

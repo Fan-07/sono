@@ -21,6 +21,8 @@ class App {
   theme = $state<ThemeChoice>((localStorage.getItem("sono.theme") as ThemeChoice) ?? "system");
   systemDark = $state(true);
   toast = $state<{ text: string; id: number } | null>(null);
+  /** The "Play next / Add to queue" menu, when it's open. */
+  menu = $state<{ x: number; y: number; ids: string[] } | null>(null);
   /** A file handed to the Cipher screen (from drag and drop, or after hiding). */
   cipherRequest = $state<{ path: string; mode: "reveal" | "hide" | "auto"; id: number } | null>(null);
   cipherMode = $state<"reveal" | "hide">("reveal");
@@ -66,6 +68,29 @@ class App {
   setTheme(t: ThemeChoice) {
     this.theme = t;
     localStorage.setItem("sono.theme", t);
+  }
+
+  openMenu(e: MouseEvent, ids: string[]) {
+    e.preventDefault();
+    e.stopPropagation();
+    // from a keyboard-activated button there's no pointer position; use the button's corner
+    let { clientX: x, clientY: y } = e;
+    if (!x && !y && e.currentTarget instanceof HTMLElement) {
+      const r = e.currentTarget.getBoundingClientRect();
+      x = r.right;
+      y = r.bottom;
+    }
+    this.menu = { x, y, ids };
+  }
+
+  async enqueue(ids: string[], next: boolean) {
+    this.menu = null;
+    if (!ids.length) return;
+    const wasEmpty = !this.status.track;
+    const s = await this.run(api.queueAdd(ids, next));
+    if (!s) return;
+    this.status = s;
+    if (!wasEmpty) this.say(next ? (ids.length === 1 ? "Playing next" : `${ids.length} songs playing next`) : ids.length === 1 ? "Added to queue" : `${ids.length} songs added to queue`);
   }
 
   say(text: string) {
