@@ -82,20 +82,31 @@ pub fn read_track(path: &Path) -> Track {
     }
 }
 
+/// Read tags for many files, spread over the machine's cores. Keeps the input order.
+fn read_all(paths: &[PathBuf]) -> Vec<Track> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    if paths.len() < 64 || threads < 2 {
+        return paths.iter().map(|p| read_track(p)).collect();
+    }
+    let chunk = paths.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = paths.chunks(chunk).map(|part| scope.spawn(move || part.iter().map(|p| read_track(p)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
 impl Library {
-    /// Rescan every folder.
+    /// Rescan every folder. Tags are read on all cores, since that's where the time goes.
     pub fn scan(&mut self) {
-        let mut tracks: Vec<Track> = self
+        let paths: Vec<PathBuf> = self
             .folders
             .iter()
             .flat_map(|f| walkdir::WalkDir::new(f).follow_links(true).into_iter().filter_map(Result::ok))
             .filter(|e| e.file_type().is_file() && is_audio_path(e.path()))
-            .map(|e| read_track(e.path()))
+            .map(|e| e.into_path())
             .collect();
-        tracks.sort_by(|a, b| {
-            (a.artist.to_lowercase(), a.album.to_lowercase(), a.disc, a.track_no, a.title.to_lowercase())
-                .cmp(&(b.artist.to_lowercase(), b.album.to_lowercase(), b.disc, b.track_no, b.title.to_lowercase()))
-        });
+        let mut tracks = read_all(&paths);
+        tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
         tracks.dedup_by(|a, b| a.id == b.id);
         self.tracks = tracks;
     }
@@ -107,13 +118,26 @@ impl Library {
         self.scan();
     }
 
+    /// Forget a folder. Its songs just drop out; nothing needs reading again (unless another
+    /// added folder overlaps it, in which case a rescan sorts it out).
     pub fn remove_folder(&mut self, folder: &Path) {
         self.folders.retain(|f| f != folder);
-        self.scan();
+        let overlaps = self.folders.iter().any(|f| f.starts_with(folder) || folder.starts_with(f));
+        if overlaps {
+            self.scan();
+        } else {
+            self.tracks.retain(|t| !t.path.starts_with(folder));
+        }
     }
 
     pub fn track(&self, id: &str) -> Option<&Track> {
         self.tracks.iter().find(|t| t.id == id)
+    }
+
+    /// Look up many ids at once (in the order given), without a search per id.
+    pub fn tracks_by_ids<'a>(&'a self, ids: &[String]) -> Vec<&'a Track> {
+        let by_id: std::collections::HashMap<&str, &Track> = self.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+        ids.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect()
     }
 
     pub fn albums(&self) -> Vec<Album> {
@@ -215,5 +239,64 @@ mod tests {
         lib.remove_folder(&dir);
         assert!(lib.tracks.is_empty());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn batch_lookup_keeps_order_and_skips_unknown_ids() {
+        let t = |id: &str| Track {
+            id: id.into(),
+            path: PathBuf::from(format!("/m/{id}.mp3")),
+            title: id.into(),
+            artist: String::new(),
+            album: String::new(),
+            album_id: String::new(),
+            track_no: None,
+            disc: None,
+            year: None,
+            duration: 1.0,
+        };
+        let lib = Library { folders: vec![], tracks: vec![t("a"), t("b"), t("c")] };
+        let ids: Vec<String> = ["c", "zzz", "a"].iter().map(|s| s.to_string()).collect();
+        let got: Vec<&str> = lib.tracks_by_ids(&ids).iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(got, ["c", "a"]);
+    }
+
+    #[test]
+    fn removing_a_folder_drops_its_songs_without_rescanning() {
+        let t = |p: &str| Track {
+            id: p.into(),
+            path: PathBuf::from(p),
+            title: p.into(),
+            artist: String::new(),
+            album: String::new(),
+            album_id: String::new(),
+            track_no: None,
+            disc: None,
+            year: None,
+            duration: 1.0,
+        };
+        // folders that don't exist on disk: a rescan would empty the list, a filter won't
+        let mut lib = Library {
+            folders: vec![PathBuf::from("/nope/a"), PathBuf::from("/nope/b")],
+            tracks: vec![t("/nope/a/1.mp3"), t("/nope/b/2.mp3"), t("/nope/ab/3.mp3")],
+        };
+        lib.remove_folder(Path::new("/nope/a"));
+        let left: Vec<&str> = lib.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(left, ["/nope/b/2.mp3", "/nope/ab/3.mp3"], "only songs inside /nope/a go (not /nope/ab)");
+    }
+
+    #[test]
+    fn parallel_tag_reading_keeps_every_file_in_order() {
+        let dir = std::env::temp_dir().join(format!("sono-par-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<PathBuf> = (0..200).map(|i| dir.join(format!("{i:03} song.wav"))).collect();
+        let a = crate::audio::Audio { sample_rate: 8000, channels: 1, samples: vec![0.0; 800] };
+        for p in &paths {
+            crate::audio::write_wav(p, &a, 16).unwrap();
+        }
+        let tracks = read_all(&paths);
+        assert_eq!(tracks.len(), 200);
+        assert!(tracks.iter().zip(&paths).all(|(t, p)| &t.path == p));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
