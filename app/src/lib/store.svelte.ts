@@ -15,7 +15,7 @@ class App {
   screen = $state<Screen>("listen");
   status = $state<Status>(emptyStatus);
   /** Spectrum and position, updated ~60 times a second while playing. */
-  frame = $state<Frame>({ bands: [], peaks: [], position: 0, playing: false });
+  frame = $state.raw<Frame>({ bands: [], peaks: [], position: 0, playing: false });
   library = $state<LibraryView>({ folders: [], albums: [], tracks: [] });
   libraryBusy = $state(false);
   theme = $state<ThemeChoice>((localStorage.getItem("sono.theme") as ThemeChoice) ?? "system");

@@ -35,6 +35,7 @@ pub fn run() {
             commands::next,
             commands::prev,
             commands::seek,
+            commands::set_visuals,
             commands::set_volume,
             commands::set_shuffle,
             commands::set_repeat,

@@ -314,6 +314,12 @@ pub async fn prev(app: AppHandle) -> Res<Status> {
     .await
 }
 
+/// What the interface is showing: 2 = the visualizer, 1 = just a progress bar, 0 = hidden.
+#[tauri::command]
+pub fn set_visuals(st: State<'_, AppState>, mode: u8) {
+    st.visuals.store(mode.min(state::VISUALS_FULL), std::sync::atomic::Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn seek(st: State<'_, AppState>, seconds: f64) -> Res<()> {
     st.engine().map_err(fail)?.seek_to(seconds);

@@ -100,7 +100,7 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
         if st.engine_if_open().is_none() {
             continue;
         }
-        let s = state::status(&st);
+        let s = state::now(&st);
         let id = s.track.as_ref().map(|t| t.id.clone());
 
         if id != shown_track {

@@ -3,6 +3,7 @@
   // Pixel-style progress: the played part is a gentle wave that moves while music plays
   // and settles flat when paused. Drag or click anywhere on it to seek.
   import * as fmt from "./format";
+  import { app } from "./store.svelte";
 
   let {
     position,
@@ -69,11 +70,27 @@
       g.roundRect(x1 - 2.5, mid - 11, 5, 22, 3);
       g.fill();
     }
+    // a flat bar that's already drawn has nothing to animate: let the loop sleep until
+    // something it shows changes (see the effect below)
+    if (still && key === painted) {
+      raf = 0;
+      last = 0;
+      return;
+    }
     raf = requestAnimationFrame(paint);
   }
 
+  // wake the loop up when anything it draws changes
   $effect(() => {
-    raf = requestAnimationFrame(paint);
+    void frac;
+    void playing;
+    void w;
+    void dragging;
+    void app.dark;
+    if (!raf) raf = requestAnimationFrame(paint);
+  });
+
+  $effect(() => {
     const ro = new ResizeObserver(() => (w = box.clientWidth));
     ro.observe(box);
     return () => {
