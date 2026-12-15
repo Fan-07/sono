@@ -301,32 +301,39 @@ pub fn scan(audio: &Audio) -> Vec<Found> {
 }
 
 pub fn scan_mono(mono: &[f32], sample_rate: u32) -> Vec<Found> {
+    // the bands don't depend on each other, so each gets its own thread
+    std::thread::scope(|scope| {
+        let bands: Vec<_> = modem::BAND_PRESETS_HZ
+            .iter()
+            .map(|&hz| Band::from_low_hz(hz))
+            .filter(|band| band.fits(sample_rate))
+            .map(|band| scope.spawn(move || scan_band(mono, sample_rate, band)))
+            .collect();
+        bands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+fn scan_band(mono: &[f32], sample_rate: u32, band: Band) -> Vec<Found> {
     let mut out = Vec::new();
-    for hz in modem::BAND_PRESETS_HZ {
-        let band = Band::from_low_hz(hz);
-        if !band.fits(sample_rate) {
-            continue;
-        }
-        let mut demod = modem::Demod::new(sample_rate, band);
-        for (origin, confidence) in modem::find_frames(mono, sample_rate, band) {
-            let bits: Vec<bool> = (0..header_symbols())
-                .flat_map(|i| demod.bits(mono, modem::symbol_start(origin, PREAMBLE_SYMBOLS + i, sample_rate)))
-                .collect();
-            let Some(h) = Header::decode(&frame::bits_to_bytes(&bits)) else { continue };
-            let secs = frame_symbols(h.body_len as usize) as f64 * modem::SYMBOL_SECONDS;
-            let start = origin as f64 / sample_rate as f64;
-            out.push(Found {
-                start,
-                end: start + secs,
-                low_hz: band.low_hz(),
-                high_hz: band.high_hz(),
-                encrypted: h.encrypted(),
-                bytes: h.body_len as usize,
-                confidence: confidence.clamp(0.0, 1.0),
-                origin,
-                band,
-            });
-        }
+    let mut demod = modem::Demod::new(sample_rate, band);
+    for (origin, confidence) in modem::find_frames(mono, sample_rate, band) {
+        let bits: Vec<bool> = (0..header_symbols())
+            .flat_map(|i| demod.bits(mono, modem::symbol_start(origin, PREAMBLE_SYMBOLS + i, sample_rate)))
+            .collect();
+        let Some(h) = Header::decode(&frame::bits_to_bytes(&bits)) else { continue };
+        let secs = frame_symbols(h.body_len as usize) as f64 * modem::SYMBOL_SECONDS;
+        let start = origin as f64 / sample_rate as f64;
+        out.push(Found {
+            start,
+            end: start + secs,
+            low_hz: band.low_hz(),
+            high_hz: band.high_hz(),
+            encrypted: h.encrypted(),
+            bytes: h.body_len as usize,
+            confidence: confidence.clamp(0.0, 1.0),
+            origin,
+            band,
+        });
     }
     out
 }
