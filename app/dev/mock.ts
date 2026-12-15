@@ -113,7 +113,7 @@ mockIPC(
       case "cipher_open": return cipher;
       case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);
       case "carrier_open": return carrier;
-      case "cli_status": return { path: "/usr/bin/sono", version: "1.1.0" };
+      case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
       case "plugin:window|theme": return q.get("theme") ?? "dark";
       default: return null;
     }
