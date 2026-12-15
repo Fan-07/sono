@@ -68,6 +68,28 @@ impl Queue {
         }
         self.at = cur.and_then(|c| self.order.iter().position(|&i| i == c)).unwrap_or(0);
     }
+
+    /// Where Next goes: the following track, wrapping round unless repeat is off.
+    pub fn next_index(&self) -> Option<usize> {
+        let n = self.items.len();
+        if n == 0 {
+            None
+        } else if self.at + 1 < n {
+            Some(self.at + 1)
+        } else if self.repeat == Repeat::Off {
+            None
+        } else {
+            Some(0)
+        }
+    }
+
+    /// What plays when the current track runs out on its own.
+    pub fn after_end(&self) -> Option<usize> {
+        match self.repeat {
+            Repeat::One if !self.items.is_empty() => Some(self.at),
+            _ => self.next_index(),
+        }
+    }
 }
 
 pub struct Loaded {
@@ -231,15 +253,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 last = Instant::now();
 
                 if engine.is_finished() && !st.loading.load(Ordering::Relaxed) {
-                    let next = {
-                        let q = st.queue.lock().unwrap();
-                        match q.repeat {
-                            Repeat::One => Some(q.at),
-                            _ if q.at + 1 < q.items.len() => Some(q.at + 1),
-                            Repeat::All if !q.items.is_empty() => Some(0),
-                            _ => None,
-                        }
-                    };
+                    let next = st.queue.lock().unwrap().after_end();
                     let one = st.queue.lock().unwrap().repeat == Repeat::One;
                     match next {
                         Some(_) if one => {
@@ -273,4 +287,83 @@ pub fn spawn_ticker(app: AppHandle) {
             }
         })
         .expect("ticker thread");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(n: usize) -> Queue {
+        let items = (0..n)
+            .map(|i| QItem {
+                id: i.to_string(),
+                path: PathBuf::from(format!("{i}.mp3")),
+                title: format!("song {i}"),
+                artist: String::new(),
+                album: String::new(),
+                album_id: String::new(),
+                duration: 60.0,
+            })
+            .collect();
+        let mut q = Queue { items, ..Queue::default() };
+        q.reorder();
+        q
+    }
+
+    #[test]
+    fn empty_queue_goes_nowhere() {
+        let mut q = queue(0);
+        assert_eq!(q.current().map(|i| i.id.clone()), None);
+        for r in [Repeat::Off, Repeat::All, Repeat::One] {
+            q.repeat = r;
+            assert_eq!(q.next_index(), None);
+            assert_eq!(q.after_end(), None);
+        }
+    }
+
+    #[test]
+    fn next_walks_then_stops_or_wraps() {
+        let mut q = queue(3);
+        assert_eq!(q.next_index(), Some(1));
+        q.at = 2;
+        assert_eq!(q.next_index(), None, "repeat off stops at the end");
+        q.repeat = Repeat::All;
+        assert_eq!(q.next_index(), Some(0));
+        q.repeat = Repeat::One;
+        assert_eq!(q.next_index(), Some(0), "the Next button still moves on with repeat one");
+    }
+
+    #[test]
+    fn track_end_respects_repeat() {
+        let mut q = queue(3);
+        q.at = 1;
+        assert_eq!(q.after_end(), Some(2));
+        q.repeat = Repeat::One;
+        assert_eq!(q.after_end(), Some(1));
+        q.at = 2;
+        q.repeat = Repeat::Off;
+        assert_eq!(q.after_end(), None);
+        q.repeat = Repeat::All;
+        assert_eq!(q.after_end(), Some(0));
+    }
+
+    #[test]
+    fn shuffle_keeps_everything_and_the_current_song() {
+        let mut q = queue(50);
+        q.at = 17;
+        let playing = q.current().unwrap().id.clone();
+        q.shuffle = true;
+        q.reorder();
+        assert_eq!(q.at, 0, "the playing song moves to the front");
+        assert_eq!(q.current().unwrap().id, playing);
+        let mut seen = q.order.clone();
+        seen.sort();
+        assert_eq!(seen, (0..50).collect::<Vec<_>>(), "nothing lost or doubled");
+        assert_ne!(q.order, (0..50).collect::<Vec<_>>(), "actually shuffled");
+
+        q.shuffle = false;
+        q.reorder();
+        assert_eq!(q.order, (0..50).collect::<Vec<_>>());
+        assert_eq!(q.current().unwrap().id, playing, "unshuffling keeps the song too");
+    }
 }
