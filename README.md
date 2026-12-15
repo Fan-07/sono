@@ -32,12 +32,14 @@ Four places, all in the rail on the left. Nothing important is hidden in menus.
 
 | screen | what happens there |
 |---|---|
-| **Listen** | what's playing, the visualizer, the wiggly progress bar. drop files anywhere to play them |
-| **Library** | add a music folder once and Sono sorts it into albums (it only reads, nothing gets moved) |
+| **Listen** | what's playing, the visualizer, the wiggly progress bar, Up next. drop files anywhere to play them |
+| **Library** | add a music folder once and Sono sorts it into albums (it only reads, nothing gets moved). right-click a song for **Play next** / **Add to queue** |
 | **Cipher** | **Hide**: pick a song, write a message, save. **Reveal**: open a song and see what's in it |
 | **Settings** | light / dark / follow the system, your music folders, whether `sono` is installed |
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
+
+Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 
 The graph in Cipher is fully poke-able. Scroll to zoom, drag to move around, hover for exact time/pitch/loudness, click a red box to zoom into it, and double-click to see the whole song again. Flip to **Log** if you want the low end spread out like a piano.
 
@@ -97,6 +99,7 @@ npm run tauri dev                             # or run it with live reload while
 | `crates/sono-cli` | the `sono` command |
 | `app/src-tauri` | the desktop app's Rust side |
 | `app/src` | the interface (Svelte). `app/dev/mock.html` runs it in a browser with a fake backend |
+| `packaging/arch` | the PKGBUILD behind the Arch package |
 
 On Windows, add `-- --config src-tauri/bundle-windows.conf.json` to the build command if you want the installer to carry the `sono` command too. `cargo test --workspace` runs the tests, and one of them really does push a message through an MP3 encoder (needs `ffmpeg`).
 
