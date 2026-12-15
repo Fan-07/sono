@@ -543,31 +543,36 @@ pub async fn hide(app: AppHandle, req: HideRequest) -> Res<HideResult> {
     blocking(move || {
         let st = app.state::<AppState>();
         let carrier: Arc<Audio> = st.carrier.lock().unwrap().as_ref().map(|(_, a)| a.clone()).ok_or_else(|| fail("choose a track to hide it in first"))?;
-        let payload = match (&req.file, &req.message) {
-            (Some(f), _) => {
-                let data = std::fs::read(f).map_err(|e| fail(format!("couldn't read {}: {e}", f.display())))?;
-                Payload::File { name: file_name(f), data }
-            }
-            (None, Some(m)) if !m.is_empty() => Payload::Text(m.clone()),
-            _ => return Err(fail("write a message or choose a file to hide")),
-        };
-        let ink = match (&req.ink_image, req.ink_text.as_deref().map(str::trim)) {
-            (Some(img), _) => Some(Ink::image(stego::ink::load_image(img, 48)?)),
-            (None, Some(t)) if !t.is_empty() => Some(Ink::text(t)),
-            _ => None,
-        };
-        let opts = HideOptions {
-            passphrase: req.passphrase.filter(|p| !p.is_empty()),
-            strength: req.strength,
-            band_hz: stego::modem::BAND_PRESETS_HZ[req.band.min(2)],
-            copies: None,
-            ink,
-        };
-        let (out_audio, report) = stego::hide(&carrier, &payload, &opts)?;
-        audio::write_wav(&req.out, &out_audio, 16)?;
-        Ok(HideResult { out: req.out, copies: report.copies.len(), message_bytes: report.message_bytes, capacity: report.capacity })
+        hide_into(&carrier, req)
     })
     .await
+}
+
+/// The work behind Hide: build the payload, hide it in `carrier`, write the WAV.
+fn hide_into(carrier: &Audio, req: HideRequest) -> Res<HideResult> {
+    let payload = match (&req.file, &req.message) {
+        (Some(f), _) => {
+            let data = std::fs::read(f).map_err(|e| fail(format!("couldn't read {}: {e}", f.display())))?;
+            Payload::File { name: file_name(f), data }
+        }
+        (None, Some(m)) if !m.is_empty() => Payload::Text(m.clone()),
+        _ => return Err(fail("write a message or choose a file to hide")),
+    };
+    let ink = match (&req.ink_image, req.ink_text.as_deref().map(str::trim)) {
+        (Some(img), _) => Some(Ink::image(stego::ink::load_image(img, 48)?)),
+        (None, Some(t)) if !t.is_empty() => Some(Ink::text(t)),
+        _ => None,
+    };
+    let opts = HideOptions {
+        passphrase: req.passphrase.filter(|p| !p.is_empty()),
+        strength: req.strength,
+        band_hz: stego::modem::BAND_PRESETS_HZ[req.band.min(2)],
+        copies: None,
+        ink,
+    };
+    let (out_audio, report) = stego::hide(carrier, &payload, &opts)?;
+    audio::write_wav(&req.out, &out_audio, 16)?;
+    Ok(HideResult { out: req.out, copies: report.copies.len(), message_bytes: report.message_bytes, capacity: report.capacity })
 }
 
 #[derive(Serialize)]
@@ -605,4 +610,96 @@ pub fn cli_status() -> CliStatus {
     }
     let path = dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file());
     CliStatus { path, version: env!("CARGO_PKG_VERSION") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 20 s of a quiet chord with a little noise, like a real (if dull) song.
+    fn carrier() -> Audio {
+        let sr = 44_100u32;
+        let mut seed = 1u32;
+        let samples = (0..sr as usize * 20)
+            .flat_map(|i| {
+                let t = i as f32 / sr as f32;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
+                let v = 0.2 * (t * 220.0 * std::f32::consts::TAU).sin() + 0.1 * (t * 330.0 * std::f32::consts::TAU).sin() + 0.02 * noise;
+                [v, v]
+            })
+            .collect();
+        Audio { sample_rate: sr, channels: 2, samples }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sono-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    fn read_back(path: &Path, pass: Option<&str>) -> Result<stego::Revealed, CoreError> {
+        let a = audio::decode(path).unwrap();
+        let mono = a.mono();
+        let found = stego::scan_mono(&mono, a.sample_rate);
+        stego::reveal_found(&mono, a.sample_rate, &found, pass)
+    }
+
+    #[test]
+    fn hide_a_locked_text_the_way_the_interface_asks() {
+        let out = scratch("locked.sono.wav");
+        // exactly the shape Hide.svelte sends
+        let req: HideRequest = serde_json::from_value(serde_json::json!({
+            "message": "meet me where the river bends",
+            "file": null,
+            "passphrase": "tulip",
+            "strength": "balanced",
+            "band": 0,
+            "ink_text": "hi",
+            "ink_image": null,
+            "out": out,
+        }))
+        .unwrap();
+        let r = hide_into(&carrier(), req).unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(r.copies >= 1);
+        assert!(out.is_file());
+
+        match read_back(&out, Some("tulip")).unwrap().payload {
+            Payload::Text(t) => assert_eq!(t, "meet me where the river bends"),
+            other => panic!("expected text, got {other:?}"),
+        }
+        assert!(read_back(&out, Some("wrong")).is_err(), "a wrong passphrase must not open it");
+        assert!(read_back(&out, None).is_err(), "no passphrase must not open it");
+    }
+
+    #[test]
+    fn hide_a_file_on_the_mid_band() {
+        let secret = scratch("plan.txt");
+        std::fs::write(&secret, b"step 1: bring snacks").unwrap();
+        let out = scratch("file.sono.wav");
+        let req: HideRequest = serde_json::from_value(serde_json::json!({
+            "message": null, "file": secret, "passphrase": null, "strength": "strong",
+            "band": 1, "ink_text": null, "ink_image": null, "out": out,
+        }))
+        .unwrap();
+        hide_into(&carrier(), req).unwrap_or_else(|e| panic!("{}", e.message));
+        match read_back(&out, None).unwrap().payload {
+            Payload::File { name, data } => {
+                assert_eq!(name, "plan.txt");
+                assert_eq!(data, b"step 1: bring snacks");
+            }
+            other => panic!("expected a file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hide_explains_whats_missing() {
+        let req: HideRequest = serde_json::from_value(serde_json::json!({
+            "message": "", "file": null, "passphrase": null, "strength": "subtle",
+            "band": 0, "ink_text": null, "ink_image": null, "out": scratch("nothing.wav"),
+        }))
+        .unwrap();
+        let e = hide_into(&carrier(), req).err().expect("an empty message should be refused");
+        assert!(e.message.contains("write a message"), "{}", e.message);
+    }
 }
