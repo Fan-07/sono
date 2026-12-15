@@ -235,15 +235,10 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
 pub async fn next(app: AppHandle) -> Res<Status> {
     blocking(move || {
         let st = app.state::<AppState>();
-        let (at, len, repeat) = {
-            let q = st.queue.lock().unwrap();
-            (q.at, q.items.len(), q.repeat)
-        };
-        if len == 0 {
-            return Ok(state::status(&st));
+        let to = st.queue.lock().unwrap().next_index();
+        if let Some(to) = to {
+            state::start(&app, to).map_err(fail)?;
         }
-        let to = if at + 1 < len { at + 1 } else if repeat == Repeat::Off { return Ok(state::status(&st)) } else { 0 };
-        state::start(&app, to).map_err(fail)?;
         Ok(state::status(&st))
     })
     .await
