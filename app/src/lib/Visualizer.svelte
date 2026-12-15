@@ -69,7 +69,7 @@
       for (let r = 0; r < rows; r++) {
         const i = c * rows + r;
         const target = Math.max(0, Math.min(1, height - r));
-        let k = lit[i] + (target - lit[i]) * 0.55;
+        let k = lit[i] + (target - lit[i]) * 0.8;
         if (Math.abs(target - k) < 0.004) k = target;
         else settled = false;
         lit[i] = k;
@@ -111,16 +111,25 @@
 
   // Frames arrive ~30 times a second; drawing runs on the screen's own clock and eases the
   // dots between frames, then stops once everything has settled.
+  // Capped at ~30 fps: the dots are a low-res display by design, and every repaint costs CPU
+  // in the web view, so twice the frames isn't worth twice the work.
   let raf = 0;
-  function tick() {
+  let lastDraw = -1e9;
+  let pending = false; // a new frame (or theme) is waiting to be drawn
+  function tick(t: number) {
     raf = 0;
-    draw();
-    if (!settled) raf = requestAnimationFrame(tick);
+    if (t - lastDraw >= 31) {
+      lastDraw = t;
+      pending = false;
+      draw();
+    }
+    if (pending || !settled) raf = requestAnimationFrame(tick);
   }
 
   $effect(() => {
     void app.frame;
     void app.dark;
+    pending = true;
     if (!raf) raf = requestAnimationFrame(tick);
   });
 

@@ -20,6 +20,7 @@
   let phase = 0;
   let raf = 0;
   let last = 0;
+  let lastPaint = -1e9;
   let painted = ""; // what's on the canvas now, so a still bar isn't redrawn every frame
   const H = 36;
 
@@ -28,7 +29,14 @@
 
 
   function paint(t: number) {
-    const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
+    // while the wave moves, ~30 fps is plenty (and half the repaint work)
+    if (amp > 0.01 && t - lastPaint < 31) {
+      raf = requestAnimationFrame(paint);
+      return;
+    }
+    lastPaint = t;
+    // first frame after waking: assume one display frame passed, so the wave can start growing
+    const dt = last ? Math.min(0.05, (t - last) / 1000) : 1 / 60;
     last = t;
     const want = playing && dragging === null ? 3.2 : 0;
     amp += (want - amp) * Math.min(1, dt * 6);
