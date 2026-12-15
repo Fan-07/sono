@@ -2,6 +2,7 @@
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
 mod commands;
+mod media;
 mod state;
 
 use tauri::Manager;
@@ -14,6 +15,7 @@ pub fn run() {
             let st = state::AppState::new(data);
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
+            media::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

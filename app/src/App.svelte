@@ -141,8 +141,8 @@
     min-width: 0;
     min-height: 0;
     background: var(--surface);
-    border-radius: var(--r-l) 0 0 var(--r-l);
-    margin: 8px 0 8px 0;
+    border-radius: var(--r-l);
+    margin: 8px 8px 8px 0;
     overflow: hidden;
   }
   .view { flex: 1; min-height: 0; position: relative; }
