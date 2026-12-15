@@ -8,7 +8,7 @@ export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
   track: null, position: 0, duration: 0, playing: false, volume: 0.8,
-  shuffle: false, repeat: "off", index: 0, count: 0, loading: false, up_next: [],
+  shuffle: false, repeat: "off", index: 0, count: 0, loading: false, up_next: [], hidden: null,
 };
 
 class App {
