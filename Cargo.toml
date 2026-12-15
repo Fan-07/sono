@@ -17,6 +17,7 @@ opt-level = 1
 opt-level = 2   # decoding, FFTs and Argon2 are painfully slow unoptimised, even in tests
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+# fat LTO + one codegen unit: ~22% smaller binaries for a slower release build
+lto = "fat"
+codegen-units = 1
 strip = true
