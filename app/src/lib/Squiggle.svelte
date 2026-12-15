@@ -19,6 +19,7 @@
   let phase = 0;
   let raf = 0;
   let last = 0;
+  let painted = ""; // what's on the canvas now, so a still bar isn't redrawn every frame
   const H = 36;
 
   const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
@@ -31,12 +32,16 @@
     const want = playing && dragging === null ? 3.2 : 0;
     amp += (want - amp) * Math.min(1, dt * 6);
     phase -= dt * 5.5;
-    if (canvas && w > 0) {
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(H * dpr);
+    const dpr = window.devicePixelRatio || 1;
+    const key = `${w}|${dpr}|${frac.toFixed(4)}|${document.documentElement.dataset.theme}`;
+    const still = amp < 0.01;
+    if (canvas && w > 0 && !(still && key === painted)) {
+      painted = still ? key : "";
+      if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
+      if (canvas.height !== Math.round(H * dpr)) canvas.height = Math.round(H * dpr);
       const g = canvas.getContext("2d")!;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, H);
       const mid = H / 2;
       const pad = 6;
       const x1 = pad + (w - 2 * pad) * frac;
