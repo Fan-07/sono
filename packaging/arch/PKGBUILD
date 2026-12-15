@@ -1,0 +1,27 @@
+# Arch Linux package for Sono: the desktop app + the `sono` terminal command.
+# Repackages the prebuilt .deb from the GitHub release, so nothing gets compiled.
+#
+#   makepkg -s                              # downloads Sono, installs any missing libraries
+#   sudo pacman -U sono-bin-*.pkg.tar.zst   # installs it
+#
+# Maintainer: Fan-07
+pkgname=sono-bin
+pkgver=1.0.1
+pkgrel=1
+pkgdesc="Music player that hides messages in sound, readable in its spectrogram (app + sono command)"
+arch=('x86_64')
+url="https://github.com/Fan-07/sono"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'hicolor-icon-theme')
+provides=('sono')
+conflicts=('sono')
+options=('!strip' '!debug')
+source=("Sono_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/Sono_${pkgver}_amd64.deb"
+        "LICENSE-$pkgver::https://raw.githubusercontent.com/Fan-07/sono/v$pkgver/LICENSE")
+sha256sums=('fad91e5482d6014c6889d46419330faa4fac2691f8352ba3c79a3932e3e16d0b'
+            '06bf9891b3b4b0a4300c67d91a37bc0172177908e168b638115046a90341cc7d')
+
+package() {
+  bsdtar -xf data.tar.gz -C "$pkgdir"
+  install -Dm644 "LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -18,8 +18,11 @@ Grab the latest from the [releases page](https://github.com/Fan-07/sono/releases
 |---|---|---|
 | Windows 10/11 | `Sono_x.y.z_x64-setup.exe` | run it. you get the app and the `sono` command (open a fresh terminal) |
 | Ubuntu, Debian, Mint, Pop!_OS | `Sono_x.y.z_amd64.deb` | `sudo apt install ./Sono_*_amd64.deb`. app + `sono` command |
+| Arch, Manjaro, EndeavourOS | `sono-bin-x.y.z-1-x86_64.pkg.tar.zst` | `sudo pacman -U` + the file (or paste its link straight in). pacman grabs the libraries. app + `sono` command |
 | any other Linux | `Sono_x.y.z_amd64.AppImage` | `chmod +x` it and double-click. grab `sono-cli-…-linux-x86_64.tar.gz` too if you want the command |
 | just the terminal | `sono-cli-…` zip / tar.gz | put `sono` (or `sono.exe`) somewhere on your PATH |
+
+On Arch you can also build the package yourself from a clone: `cd packaging/arch && makepkg -si`. it doesn't compile anything, it just repacks the release, so it takes seconds.
 
 Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money). Click "More info" and then "Run anyway".
 
