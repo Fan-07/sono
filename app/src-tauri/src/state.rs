@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -152,8 +152,11 @@ pub struct AppState {
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
     pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
     pub loading: AtomicBool,
-    /// Whether songs that have been played carry a hidden message (by path + modified time).
-    pub hidden: Mutex<HashMap<String, Option<Hidden>>>,
+    /// Whether songs that have been played carry a hidden message, by path (with the file's
+    /// modified time, so an edited file gets scanned again).
+    pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
+    /// What the interface needs from the ticker: see `VISUALS_*`.
+    pub visuals: AtomicU8,
     /// Bumped by every request to start a track, so a slow decode that's been overtaken
     /// by a newer click doesn't load over it.
     pub generation: AtomicU64,
@@ -175,6 +178,7 @@ impl AppState {
             revealed_file: Mutex::new(None),
             loading: AtomicBool::new(false),
             hidden: Mutex::new(HashMap::new()),
+            visuals: AtomicU8::new(VISUALS_FULL),
             generation: AtomicU64::new(0),
         }
     }
@@ -218,10 +222,15 @@ pub struct Hidden {
     pub locked: bool,
 }
 
-fn hidden_key(path: &std::path::Path) -> String {
+/// Nothing to draw: the window is hidden.
+pub const VISUALS_OFF: u8 = 0;
+// (anything in between: only the playback position, for the mini player's progress bar)
+/// The full visualizer.
+pub const VISUALS_FULL: u8 = 2;
+
+fn modified_secs(path: &std::path::Path) -> u64 {
     let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let secs = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    format!("{}|{secs}", path.display())
+    modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
 /// Check, in the background, whether the song now playing carries a hidden message; the
@@ -231,8 +240,8 @@ pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
     let app = app.clone();
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
-        let key = hidden_key(&path);
-        if st.hidden.lock().unwrap().contains_key(&key) {
+        let modified = modified_secs(&path);
+        if st.hidden.lock().unwrap().get(&path).is_some_and(|(m, _)| *m == modified) {
             let _ = app.emit("sono://status", status(&st));
             return;
         }
@@ -245,7 +254,7 @@ pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
             .map(|a| sono_core::stego::scan_mono(&a.mono(), a.sample_rate))
             .unwrap_or_default();
         let hidden = (!found.is_empty()).then(|| Hidden { copies: found.len(), locked: found.iter().any(|f| f.encrypted) });
-        st.hidden.lock().unwrap().insert(key, hidden);
+        st.hidden.lock().unwrap().insert(path.clone(), (modified, hidden));
         if hidden.is_some() && still_playing() {
             let _ = app.emit("sono://status", status(&st));
         }
@@ -267,7 +276,26 @@ pub fn status(st: &AppState) -> Status {
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed),
         up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
-        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&hidden_key(&i.path)).copied().flatten()),
+        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
+    }
+}
+
+/// Just what's playing and where: cheaper than `status` for things that poll.
+pub struct Now {
+    pub track: Option<QItem>,
+    pub position: f64,
+    pub duration: f64,
+    pub playing: bool,
+}
+
+pub fn now(st: &AppState) -> Now {
+    let track = st.queue.lock().unwrap().current().cloned();
+    let e = st.engine_if_open();
+    Now {
+        track,
+        position: e.as_ref().map_or(0.0, |e| e.position()),
+        duration: e.as_ref().map_or(0.0, |e| e.duration()),
+        playing: e.as_ref().is_some_and(|e| e.is_playing()),
     }
 }
 
@@ -411,8 +439,13 @@ pub fn spawn_ticker(app: AppHandle) {
             let mut idle_frames = 0u32;
             let mut saved: Option<(Option<String>, usize, usize, bool, Repeat, bool)> = None;
             let mut saved_at = Instant::now();
+            // ~60 Hz while there's motion to show; a relaxed 10 Hz otherwise
+            let mut nap = Duration::from_millis(100);
+            let mut sent_position = f64::NAN;
+            let mut sent_at = Instant::now();
             loop {
-                std::thread::sleep(Duration::from_millis(16));
+                std::thread::sleep(nap);
+                nap = Duration::from_millis(100);
                 let st = app.state::<AppState>();
                 let Some(engine) = st.engine_if_open() else { continue };
                 let dt = last.elapsed().as_secs_f32();
@@ -451,18 +484,36 @@ pub fn spawn_ticker(app: AppHandle) {
                 }
 
                 let playing = engine.is_playing();
-                // keep emitting briefly after pausing so the bars can fall
+                // keep animating briefly after pausing so the bars can fall
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
-                if idle_frames > 90 && !idle_frames.is_multiple_of(15) {
-                    continue;
+                let falling = idle_frames <= 90;
+                let visuals = st.visuals.load(Ordering::Relaxed);
+                let position = engine.position();
+                let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect::<Vec<u8>>();
+
+                if visuals == VISUALS_FULL && (playing || falling) {
+                    nap = Duration::from_millis(16);
+                    if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
+                        mapper = Some(BandMapper::new(4096, engine.sample_rate, 35.0, 16000.0, BANDS));
+                    }
+                    let target = if playing { mapper.as_mut().unwrap().magnitudes(&engine.window(4096), -70.0) } else { vec![0.0; BANDS] };
+                    smoother.update(&target, dt);
+                    let _ = app.emit("sono://frame", Frame { bands: q8(&smoother.values), peaks: q8(&smoother.peaks), position, playing });
+                    sent_position = position;
+                    sent_at = Instant::now();
+                } else if visuals != VISUALS_OFF {
+                    // nothing to animate: only tell the interface when the position moves (it's
+                    // playing, or someone seeked), at most ~10 times a second
+                    if playing {
+                        nap = Duration::from_millis(33);
+                    }
+                    if position != sent_position && sent_at.elapsed() >= Duration::from_millis(95) {
+                        let (bands, peaks) = if visuals == VISUALS_FULL { (q8(&smoother.values), q8(&smoother.peaks)) } else { (Vec::new(), Vec::new()) };
+                        let _ = app.emit("sono://frame", Frame { bands, peaks, position, playing });
+                        sent_position = position;
+                        sent_at = Instant::now();
+                    }
                 }
-                if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
-                    mapper = Some(BandMapper::new(4096, engine.sample_rate, 35.0, 16000.0, BANDS));
-                }
-                let target = if playing { mapper.as_mut().unwrap().magnitudes(&engine.window(4096), -70.0) } else { vec![0.0; BANDS] };
-                smoother.update(&target, dt);
-                let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect();
-                let _ = app.emit("sono://frame", Frame { bands: q8(&smoother.values), peaks: q8(&smoother.peaks), position: engine.position(), playing });
             }
         })
         .expect("ticker thread");

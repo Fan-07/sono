@@ -60,6 +60,8 @@ export const api = {
   toggle: () => invoke<Status>("toggle"),
   next: () => invoke<Status>("next"),
   prev: () => invoke<Status>("prev"),
+  /** 2 = the visualizer is on screen, 1 = only a progress bar, 0 = window hidden. */
+  setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setShuffle: (on: boolean) => invoke<Status>("set_shuffle", { on }),

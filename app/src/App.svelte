@@ -10,6 +10,14 @@
   import Cipher from "./views/Cipher.svelte";
   import Settings from "./views/Settings.svelte";
 
+  // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
+  // elsewhere, nothing while the window is hidden
+  let pageHidden = $state(document.hidden);
+  $effect(() => {
+    const mode = pageHidden ? 0 : app.screen === "listen" ? 2 : 1;
+    api.setVisuals(mode).catch(() => {});
+  });
+
   let dropping = $state(false);
 
   const nav: { id: Screen; label: string; icon: string }[] = [
@@ -61,6 +69,7 @@
 </script>
 
 <svelte:window onkeydown={onkey} />
+<svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
 <div class="shell">
   <nav class="rail" aria-label="Sections">

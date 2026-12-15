@@ -100,7 +100,7 @@ mockIPC(
       case "library_get": return library;
       case "cover": return art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
-      case "set_volume": case "seek": return null;
+      case "set_volume": case "seek": case "set_visuals": return null;
       case "toggle": status.playing = !status.playing; return status;
       case "queue_add": {
         const add = (a.ids as string[]).map((id) => library.tracks.find((t: any) => t.id === id)).filter(Boolean);
