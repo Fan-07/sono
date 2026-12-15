@@ -114,18 +114,24 @@
     <aside class="queue">
       <div class="qhead">
         <span class="qtitle">Up next</span>
-        <button class="icon-btn" onclick={() => (queueOpen = false)} aria-label="Close"><Icon name="close" size={20} /></button>
+        <span class="qtools">
+          {#if s.up_next.length}<button class="btn tonal small" onclick={() => app.apply(api.queueClear())}>Clear</button>{/if}
+          <button class="icon-btn" onclick={() => (queueOpen = false)} aria-label="Close"><Icon name="close" size={20} /></button>
+        </span>
       </div>
       <div class="scroll qlist">
         {#each s.up_next as item, i (item.id + i)}
-          <button class="qrow" onclick={() => app.apply(api.playIndex(s.index + 1 + i))}>
-            <Cover id={item.album_id} size="40px" radius="10px" />
-            <span class="qtext">
-              <span class="qt">{item.title}</span>
-              <span class="qa">{item.artist}</span>
-            </span>
-            <span class="qd">{fmt.time(item.duration)}</span>
-          </button>
+          <div class="qitem">
+            <button class="qrow" onclick={() => app.apply(api.playIndex(s.index + 1 + i))}>
+              <Cover id={item.album_id} size="40px" radius="10px" />
+              <span class="qtext">
+                <span class="qt">{item.title}</span>
+                <span class="qa">{item.artist}</span>
+              </span>
+              <span class="qd">{fmt.time(item.duration)}</span>
+            </button>
+            <button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>
+          </div>
         {:else}
           <p class="muted qempty">This is the last song in the queue.</p>
         {/each}
@@ -207,6 +213,17 @@
   .qhead { display: flex; justify-content: space-between; align-items: center; padding: 14px 12px 6px 22px; }
   .qtitle { font-weight: 600; font-size: 16px; }
   .qlist { padding: 0 8px 12px; flex: 1; }
+  .qtools { display: flex; align-items: center; gap: 4px; }
+  .qitem { position: relative; }
+  .qx {
+    position: absolute; right: 6px; top: 50%; translate: 0 -50%;
+    width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
+    background: var(--surface-3); color: var(--ink-2); opacity: 0; transition: opacity 120ms var(--ease);
+  }
+  .qx:hover { color: var(--ink); }
+  .qitem:hover .qx, .qx:focus-visible { opacity: 1; }
+  .qitem:hover .qd { visibility: hidden; }
+  @media (hover: none) { .qx { opacity: 1; } }
   .qrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 14px; text-align: left; }
   .qrow:hover { background: var(--surface-3); }
   .qtext { flex: 1; min-width: 0; display: flex; flex-direction: column; }

@@ -67,17 +67,19 @@
           <div class="abtns">
             <button class="btn" onclick={() => playList(albumTracks, 0)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => shuffleAlbum(albumTracks)}><Icon name="shuffle" size={18} />Shuffle</button>
+            <button class="icon-btn tonal" onclick={(e) => app.openMenu(e, albumTracks.map((t) => t.id))} aria-label="Queue album" title="Play next or add to queue"><Icon name="more" /></button>
           </div>
         </div>
       </header>
       <ol class="tracks">
         {#each albumTracks as t, i (t.id)}
-          <li>
-            <button class="trow" class:current={t.id === playingId} onclick={() => playList(albumTracks, i)}>
+          <li class="hasmore">
+            <button class="trow" class:current={t.id === playingId} onclick={() => playList(albumTracks, i)} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
               <span class="no">{#if t.id === playingId}<span class="live"></span>{:else}{t.track_no ?? i + 1}{/if}</span>
               <span class="tt">{t.title}</span>
               <span class="td">{fmt.time(t.duration)}</span>
             </button>
+            <button class="more" onclick={(e) => app.openMenu(e, [t.id])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
           </li>
         {/each}
       </ol>
@@ -145,12 +147,14 @@
                 class:current={t.id === playingId}
                 style="top:{(first + i) * ROW}px"
                 onclick={() => playList(songs, first + i)}
+                oncontextmenu={(e) => app.openMenu(e, [t.id])}
               >
                 <Cover id={t.album_id} size="40px" radius="10px" />
                 <span class="stext"><span class="st">{t.title}</span><span class="sa">{t.artist}</span></span>
                 <span class="salb">{t.album}</span>
                 <span class="td">{fmt.time(t.duration)}</span>
               </button>
+              <button class="more" style="top:{(first + i) * ROW + (ROW - 40) / 2}px" onclick={(e) => app.openMenu(e, [t.id])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
             {/each}
           </div>
         </div>
@@ -202,6 +206,25 @@
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
   .tt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
   .current .tt, .current .st { font-weight: 700; }
+  /* the ⋯ button: shows on hover/focus, sits where the row leaves room for it */
+  .trow, .srow { padding-right: 52px; }
+  .hasmore { position: relative; }
+  .more {
+    position: absolute;
+    right: 8px;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--ink-2);
+    opacity: 0;
+    transition: opacity 120ms var(--ease);
+  }
+  .hasmore .more { top: 50%; translate: 0 -50%; }
+  .more:hover { background: var(--surface-2); color: var(--ink); }
+  .hasmore:hover .more, .srow:hover + .more, .more:hover, .more:focus-visible { opacity: 1; }
+  @media (hover: none) { .more { opacity: 1; } }
   .td { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 
   .vlist { position: relative; }

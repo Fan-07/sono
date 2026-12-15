@@ -101,6 +101,14 @@ mockIPC(
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": return null;
       case "toggle": status.playing = !status.playing; return status;
+      case "queue_add": {
+        const add = (a.ids as string[]).map((id) => library.tracks.find((t: any) => t.id === id)).filter(Boolean);
+        status.up_next = a.next ? [...add, ...status.up_next] : [...status.up_next, ...add];
+        status.count = status.up_next.length + 1;
+        return status;
+      }
+      case "queue_remove": status.up_next = status.up_next.filter((_: any, i: number) => i !== a.index - status.index - 1); return status;
+      case "queue_clear": status.up_next = []; return status;
       case "cipher_open": return cipher;
       case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);
       case "carrier_open": return carrier;

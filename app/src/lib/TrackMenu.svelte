@@ -1,0 +1,83 @@
+<script lang="ts">
+  // The little menu behind right-click (or the ⋯ button) on a song: Play next / Add to queue.
+  import { tick } from "svelte";
+  import { app } from "./store.svelte";
+  import Icon from "./Icon.svelte";
+
+  let el = $state<HTMLDivElement>();
+  let pos = $state({ left: 0, top: 0 });
+
+  $effect(() => {
+    const m = app.menu;
+    if (!m) return;
+    pos = { left: m.x, top: m.y };
+    // keep it inside the window, then focus the first item for keyboard users
+    tick().then(() => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      pos = {
+        left: Math.min(m.x, window.innerWidth - r.width - 8),
+        top: m.y + r.height > window.innerHeight - 8 ? Math.max(8, m.y - r.height) : m.y,
+      };
+      el.querySelector("button")?.focus();
+    });
+  });
+
+  function close() {
+    app.menu = null;
+  }
+
+  function key(e: KeyboardEvent) {
+    if (!app.menu) return;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = [...(el?.querySelectorAll("button") ?? [])];
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    }
+  }
+</script>
+
+<svelte:window onkeydowncapture={key} onresize={close} />
+
+{#if app.menu}
+  {@const ids = app.menu.ids}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div class="catcher" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
+  <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
+    <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
+    <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
+  </div>
+{/if}
+
+<style>
+  .catcher { position: fixed; inset: 0; z-index: 60; }
+  .menu {
+    position: fixed;
+    z-index: 61;
+    min-width: 200px;
+    padding: 6px;
+    border-radius: var(--r-m);
+    background: var(--surface-2);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(0 0 0 / 0.28);
+    animation: pop 160ms var(--ease);
+    transform-origin: top left;
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-weight: 500;
+    text-align: left;
+  }
+  .menu button:hover,
+  .menu button:focus-visible { background: var(--surface-3); outline: none; }
+  @keyframes pop { from { opacity: 0; transform: scale(0.94); } }
+  @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
+</style>
