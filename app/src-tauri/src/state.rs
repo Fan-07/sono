@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -86,6 +86,9 @@ pub struct AppState {
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
     pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
     pub loading: AtomicBool,
+    /// Bumped by every request to start a track, so a slow decode that's been overtaken
+    /// by a newer click doesn't load over it.
+    pub generation: AtomicU64,
 }
 
 impl AppState {
@@ -101,6 +104,7 @@ impl AppState {
             carrier: Mutex::new(None),
             revealed_file: Mutex::new(None),
             loading: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
         }
     }
 
@@ -157,6 +161,8 @@ pub fn status(st: &AppState) -> Status {
 pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let st = app.state::<AppState>();
     let engine = st.engine()?;
+    let generation = st.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let current = || st.generation.load(Ordering::SeqCst) == generation;
     let n = st.queue.lock().unwrap().items.len();
     let mut at = at;
     let mut last_err = String::from("nothing to play");
@@ -175,6 +181,10 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         st.loading.store(true, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
         let prepared = engine.prepare(&path);
+        if !current() {
+            // someone asked for a different track while this one was decoding
+            return Ok(());
+        }
         st.loading.store(false, Ordering::Relaxed);
         match prepared {
             Ok(p) => {
@@ -189,6 +199,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             }
         }
     }
+    st.loading.store(false, Ordering::Relaxed);
     let _ = app.emit("sono://status", status(&st));
     Err(last_err)
 }
