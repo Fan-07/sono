@@ -84,13 +84,15 @@ fn nudge(position: f64, dir: SeekDirection, by: f64) -> f64 {
 }
 
 /// Keep the OS told what's playing: metadata when the track changes, playback state when it's
-/// paused/resumed or the position jumps (the OS counts the seconds up by itself in between).
+/// paused/resumed or the position jumps, and the position once a second while playing (Linux
+/// widgets ask for it rather than counting along).
 fn run(app: &AppHandle, controls: &mut MediaControls) {
     let covers = app.path().app_cache_dir().ok().map(|d| d.join("now-playing"));
     let mut shown_track: Option<String> = None;
     let mut shown_cover: Option<PathBuf> = None;
     let mut shown_playing: Option<bool> = None;
     let mut expected = 0.0f64;
+    let mut ticks = 0u32;
     let tick = Duration::from_millis(250);
     loop {
         std::thread::sleep(tick);
@@ -125,8 +127,10 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
             shown_playing = None; // resend the playback state for the new track
         }
 
+        ticks = ticks.wrapping_add(1);
         let jumped = s.playing && (s.position - expected).abs() > 1.0;
-        if shown_playing != Some(s.playing) || jumped {
+        let refresh = s.playing && ticks.is_multiple_of(4);
+        if shown_playing != Some(s.playing) || jumped || refresh {
             shown_playing = Some(s.playing);
             let progress = Some(MediaPosition(Duration::from_secs_f64(s.position.max(0.0))));
             let playback = match (&s.track, s.playing) {

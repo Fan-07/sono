@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sono_core::audio::Audio;
 use sono_core::dsp::{BandMapper, Smoother};
 use sono_core::engine::Engine;
@@ -14,7 +14,7 @@ use sono_core::library::Library;
 use sono_core::stego::Found;
 use tauri::{AppHandle, Emitter, Manager};
 
-#[derive(Clone, Serialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct QItem {
     pub id: String,
     pub path: PathBuf,
@@ -34,7 +34,8 @@ pub enum Repeat {
     One,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Queue {
     pub items: Vec<QItem>,
     pub order: Vec<usize>,
@@ -103,6 +104,7 @@ pub struct AppState {
     pub queue: Mutex<Queue>,
     pub library: Mutex<Library>,
     pub lib_path: PathBuf,
+    pub session_path: PathBuf,
     pub covers: Mutex<HashMap<String, Option<String>>>,
     pub cipher: Mutex<Option<Loaded>>,
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
@@ -116,11 +118,13 @@ pub struct AppState {
 impl AppState {
     pub fn new(data_dir: PathBuf) -> AppState {
         let lib_path = data_dir.join("library.json");
+        let data_dir = &data_dir;
         AppState {
             engine: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
             library: Mutex::new(Library::load(&lib_path)),
             lib_path,
+            session_path: data_dir.join("session.json"),
             covers: Mutex::new(HashMap::new()),
             cipher: Mutex::new(None),
             carrier: Mutex::new(None),
@@ -226,6 +230,76 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     Err(last_err)
 }
 
+// ---------------------------------------------------------------- session
+
+/// What's remembered between launches: the queue and where you were in it.
+#[derive(Serialize, Deserialize)]
+struct Session {
+    queue: Queue,
+    position: f64,
+}
+
+impl Queue {
+    /// Repair a queue read from disk, so a damaged file can't point past the end.
+    fn sanitize(&mut self) {
+        let n = self.items.len();
+        let mut seen = vec![false; n];
+        let ok = self.order.len() == n && self.order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+        if !ok {
+            self.order = (0..n).collect();
+        }
+        if self.at >= n {
+            self.at = 0;
+        }
+    }
+}
+
+/// Write the session file (whole queue + position). Written to a temp file first so a crash
+/// mid-write can't leave a broken one behind.
+pub fn save_session(st: &AppState) {
+    let position = st.engine_if_open().map_or(0.0, |e| e.position());
+    let json = {
+        let q = st.queue.lock().unwrap();
+        serde_json::to_vec(&serde_json::json!({ "queue": &*q, "position": position }))
+    };
+    let Ok(json) = json else { return };
+    let tmp = st.session_path.with_extension("json.tmp");
+    if let Some(dir) = st.session_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, &st.session_path);
+    }
+}
+
+/// Put back the last session's queue, with its song loaded (paused) where it was left.
+pub fn restore_session(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let Some(session) = std::fs::read(&st.session_path).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) else {
+        return;
+    };
+    let mut queue = session.queue;
+    queue.sanitize();
+    let Some(path) = queue.current().map(|i| i.path.clone()) else { return };
+    *st.queue.lock().unwrap() = queue;
+    let _ = app.emit("sono://status", status(&st));
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let st = app.state::<AppState>();
+        let Ok(engine) = st.engine() else { return };
+        let generation = st.generation.load(Ordering::SeqCst);
+        let Ok(prepared) = engine.prepare(&path) else { return };
+        // if a song was picked while this one decoded, that one wins
+        if st.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        engine.load(prepared, false);
+        engine.seek_to(session.position);
+        let _ = app.emit("sono://status", status(&st));
+    });
+}
+
 #[derive(Clone, Serialize)]
 struct Frame {
     bands: Vec<u8>,
@@ -245,12 +319,27 @@ pub fn spawn_ticker(app: AppHandle) {
             let mut smoother = Smoother::new(BANDS);
             let mut last = Instant::now();
             let mut idle_frames = 0u32;
+            let mut saved: Option<(Option<String>, usize, usize, bool, Repeat, bool)> = None;
+            let mut saved_at = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(16));
                 let st = app.state::<AppState>();
                 let Some(engine) = st.engine_if_open() else { continue };
                 let dt = last.elapsed().as_secs_f32();
                 last = Instant::now();
+
+                // remember the session: right away when the queue changes or playback pauses/resumes,
+                // and every 15 s while playing
+                let key = {
+                    let q = st.queue.lock().unwrap();
+                    (q.current().map(|i| i.id.clone()), q.items.len(), q.at, q.shuffle, q.repeat, engine.is_playing())
+                };
+                let due = engine.is_playing() && saved_at.elapsed() > Duration::from_secs(15);
+                if (saved.as_ref() != Some(&key) || due) && key.0.is_some() {
+                    save_session(&st);
+                    saved = Some(key);
+                    saved_at = Instant::now();
+                }
 
                 if engine.is_finished() && !st.loading.load(Ordering::Relaxed) {
                     let next = st.queue.lock().unwrap().after_end();
@@ -308,6 +397,41 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn damaged_session_queues_are_repaired() {
+        let mut q = queue(3);
+        q.order = vec![0, 0, 9];
+        q.at = 7;
+        q.sanitize();
+        assert_eq!(q.order, vec![0, 1, 2]);
+        assert_eq!(q.at, 0);
+
+        let mut q = queue(3);
+        q.order = vec![2, 0, 1];
+        q.at = 1;
+        q.sanitize();
+        assert_eq!(q.order, vec![2, 0, 1], "a good shuffled order is kept");
+        assert_eq!(q.at, 1);
+    }
+
+    #[test]
+    fn sessions_round_trip_through_json() {
+        let mut q = queue(4);
+        q.shuffle = true;
+        q.repeat = Repeat::All;
+        q.at = 2;
+        let json = serde_json::json!({ "queue": &q, "position": 42.5 }).to_string();
+        let back: Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.queue.items.len(), 4);
+        assert_eq!(back.queue.at, 2);
+        assert!(back.queue.shuffle);
+        assert_eq!(back.queue.repeat, Repeat::All);
+        assert_eq!(back.position, 42.5);
+        // files from an older Sono with missing fields still load
+        let old: Session = serde_json::from_str(r#"{"queue":{"items":[]},"position":0}"#).unwrap();
+        assert!(old.queue.items.is_empty());
     }
 
     #[test]

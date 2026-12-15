@@ -5,7 +5,7 @@ mod commands;
 mod media;
 mod state;
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -16,6 +16,7 @@ pub fn run() {
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
             media::spawn(app.handle().clone());
+            state::restore_session(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +45,11 @@ pub fn run() {
             commands::cli_status,
             commands::file_info,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Sono");
+        .build(tauri::generate_context!())
+        .expect("error while starting Sono")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                state::save_session(&app.state::<state::AppState>());
+            }
+        });
 }
