@@ -1,0 +1,6 @@
+# makepkg leftovers
+src/
+pkg/
+*.deb
+LICENSE-*
+*.pkg.tar.zst

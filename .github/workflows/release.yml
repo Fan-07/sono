@@ -80,3 +80,23 @@ jobs:
           $name = "sono-cli-$env:GITHUB_REF_NAME-windows-x86_64.zip"
           Compress-Archive -Path target/release/sono.exe -DestinationPath $name
           gh release upload "$env:GITHUB_REF_NAME" $name --clobber
+
+  # Arch: repackage the .deb from this release so it installs with `sudo pacman -U <link>`.
+  arch:
+    needs: build
+    name: Build (arch)
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and attach the Arch package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pacman -Syu --noconfirm --needed github-cli
+          useradd -m builder
+          cp -r packaging/arch /home/builder/arch
+          chown -R builder /home/builder/arch
+          su builder -c "/home/builder/arch/build-release.sh $TAG"
+          gh release upload "$TAG" /home/builder/arch/sono-bin-*.pkg.tar.zst --clobber -R "$GITHUB_REPOSITORY"
