@@ -231,32 +231,42 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
     Ok(s)
 }
 
+/// Skip to the next track (wrapping round unless repeat is off). Shared with the media keys.
+pub fn go_next(app: &AppHandle) -> Result<(), String> {
+    let to = app.state::<AppState>().queue.lock().unwrap().next_index();
+    match to {
+        Some(to) => state::start(app, to),
+        None => Ok(()),
+    }
+}
+
+/// Back to the start of the track, or to the previous one if we're near the start already.
+pub fn go_prev(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let at = st.queue.lock().unwrap().at;
+    let e = st.engine()?;
+    if e.position() > 3.0 || at == 0 {
+        e.seek_to(0.0);
+        Ok(())
+    } else {
+        state::start(app, at - 1)
+    }
+}
+
 #[tauri::command]
 pub async fn next(app: AppHandle) -> Res<Status> {
     blocking(move || {
-        let st = app.state::<AppState>();
-        let to = st.queue.lock().unwrap().next_index();
-        if let Some(to) = to {
-            state::start(&app, to).map_err(fail)?;
-        }
-        Ok(state::status(&st))
+        go_next(&app).map_err(fail)?;
+        Ok(state::status(&app.state::<AppState>()))
     })
     .await
 }
 
-/// Back to the start of the track, or to the previous one if we're near the start already.
 #[tauri::command]
 pub async fn prev(app: AppHandle) -> Res<Status> {
     blocking(move || {
-        let st = app.state::<AppState>();
-        let at = st.queue.lock().unwrap().at;
-        let e = st.engine().map_err(fail)?;
-        if e.position() > 3.0 || at == 0 {
-            e.seek_to(0.0);
-        } else {
-            state::start(&app, at - 1).map_err(fail)?;
-        }
-        Ok(state::status(&st))
+        go_prev(&app).map_err(fail)?;
+        Ok(state::status(&app.state::<AppState>()))
     })
     .await
 }
