@@ -168,8 +168,8 @@ async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usize) -> Res<S
 #[tauri::command]
 pub async fn play_tracks(app: AppHandle, ids: Vec<String>, start: usize) -> Res<Status> {
     let items: Vec<QItem> = {
-        let lib = app.state::<AppState>().library.lock().unwrap().clone();
-        ids.iter().filter_map(|id| lib.track(id)).map(qitem).collect()
+        let lib = app.state::<AppState>().library.lock().unwrap();
+        lib.tracks_by_ids(&ids).into_iter().map(qitem).collect()
     };
     replace_queue(app, items, start).await
 }
@@ -181,7 +181,7 @@ pub async fn queue_add(app: AppHandle, ids: Vec<String>, next: bool) -> Res<Stat
         let st = app.state::<AppState>();
         let items: Vec<QItem> = {
             let lib = st.library.lock().unwrap();
-            ids.iter().filter_map(|id| lib.track(id)).map(qitem).collect()
+            lib.tracks_by_ids(&ids).into_iter().map(qitem).collect()
         };
         let was_empty = {
             let mut q = st.queue.lock().unwrap();

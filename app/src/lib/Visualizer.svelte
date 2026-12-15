@@ -109,12 +109,22 @@
     return () => ro.disconnect();
   });
 
+  // Frames arrive ~30 times a second; drawing runs on the screen's own clock and eases the
+  // dots between frames, then stops once everything has settled.
+  let raf = 0;
+  function tick() {
+    raf = 0;
+    draw();
+    if (!settled) raf = requestAnimationFrame(tick);
+  }
+
   $effect(() => {
-    // redraw for every frame, and when the theme changes
     void app.frame;
     void app.dark;
-    draw();
+    if (!raf) raf = requestAnimationFrame(tick);
   });
+
+  $effect(() => () => cancelAnimationFrame(raf));
 </script>
 
 <div class="vis" bind:this={box}>

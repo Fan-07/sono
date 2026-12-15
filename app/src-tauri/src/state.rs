@@ -439,7 +439,8 @@ pub fn spawn_ticker(app: AppHandle) {
             let mut idle_frames = 0u32;
             let mut saved: Option<(Option<String>, usize, usize, bool, Repeat, bool)> = None;
             let mut saved_at = Instant::now();
-            // ~60 Hz while there's motion to show; a relaxed 10 Hz otherwise
+            // 30 Hz while there's motion to show (the interface eases between frames, so it still
+            // animates at the screen's rate); a relaxed 10 Hz otherwise
             let mut nap = Duration::from_millis(100);
             let mut sent_position = f64::NAN;
             let mut sent_at = Instant::now();
@@ -486,13 +487,13 @@ pub fn spawn_ticker(app: AppHandle) {
                 let playing = engine.is_playing();
                 // keep animating briefly after pausing so the bars can fall
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
-                let falling = idle_frames <= 90;
+                let falling = idle_frames <= 45;
                 let visuals = st.visuals.load(Ordering::Relaxed);
                 let position = engine.position();
                 let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect::<Vec<u8>>();
 
                 if visuals == VISUALS_FULL && (playing || falling) {
-                    nap = Duration::from_millis(16);
+                    nap = Duration::from_millis(33);
                     if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
                         mapper = Some(BandMapper::new(4096, engine.sample_rate, 35.0, 16000.0, BANDS));
                     }
