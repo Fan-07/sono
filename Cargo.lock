@@ -4292,7 +4292,7 @@ dependencies = [
 
 [[package]]
 name = "sono-app"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -4306,7 +4306,7 @@ dependencies = [
 
 [[package]]
 name = "sono-cli"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4319,7 +4319,7 @@ dependencies = [
 
 [[package]]
 name = "sono-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
