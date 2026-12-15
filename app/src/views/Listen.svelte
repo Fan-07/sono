@@ -62,6 +62,19 @@
         <h1 class="title" title={t.title}>{t.title}</h1>
         <div class="by">{t.artist}<span class="sep"></span>{t.album}</div>
       </div>
+      {#if s.hidden}
+        <button
+          class="secret"
+          onclick={() => {
+            app.cipherRequest = { path: t.path, mode: "reveal", id: Date.now() };
+            app.screen = "cipher";
+          }}
+          title="This song carries a hidden message. Open it in Cipher."
+        >
+          <span class="pulse"></span>
+          {s.hidden.locked ? "Locked message inside" : "Hidden message inside"}
+        </button>
+      {/if}
     </div>
 
     <Squiggle {position} duration={s.duration} playing={s.playing} onseek={(x) => api.seek(x)} />
@@ -213,6 +226,27 @@
   .qhead { display: flex; justify-content: space-between; align-items: center; padding: 14px 12px 6px 22px; }
   .qtitle { font-weight: 600; font-size: 16px; }
   .qlist { padding: 0 8px 12px; flex: 1; }
+  .secret {
+    margin-left: auto;
+    align-self: center;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 40px;
+    padding: 0 18px 0 16px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--ink);
+    font-weight: 500;
+    font-size: 14px;
+    animation: arrive 420ms var(--ease-out);
+  }
+  .secret:hover { background: var(--line); }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--red); animation: pulse 2.4s var(--ease) infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 22%, transparent); } }
+  @keyframes arrive { from { opacity: 0; translate: 8px 0; } }
+  @media (prefers-reduced-motion: reduce) { .secret, .pulse { animation: none; } }
   .qtools { display: flex; align-items: center; gap: 4px; }
   .qitem { position: relative; }
   .qx {

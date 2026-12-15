@@ -12,6 +12,8 @@ export type Repeat = "off" | "all" | "one";
 export type Status = {
   track: QItem | null; position: number; duration: number; playing: boolean; volume: number;
   shuffle: boolean; repeat: Repeat; index: number; count: number; loading: boolean; up_next: QItem[];
+  /** Set when the playing song carries a hidden message. */
+  hidden: { copies: number; locked: boolean } | null;
 };
 export type Frame = { bands: number[]; peaks: number[]; position: number; playing: boolean };
 export type Found = { start: number; end: number; low_hz: number; high_hz: number; encrypted: boolean; bytes: number; confidence: number };

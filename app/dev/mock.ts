@@ -30,6 +30,7 @@ const status: Status = {
   track: playing ? { ...tracks[0] } : null,
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
+  hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
 const locked = q.get("locked") === "1";
 const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: locked, bytes: locked ? 71 : 35, confidence: 0.93 }));
