@@ -95,3 +95,30 @@ jobs:
           path: out/Sono-android-test.apk
           retention-days: 7
 
+
+  # iPhone: no app to install yet (that needs an Apple developer account), but this makes
+  # sure Sono's code keeps building for it, so the iPhone app is a small step later.
+  ios:
+    name: iPhone (code check)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Check the app builds for iPhone
+        run: |
+          (cd app && npm ci && npm run build)
+          cargo check --locked --target aarch64-apple-ios -p sono-app
