@@ -14,7 +14,8 @@
     const t = setInterval(() => (now = new Date()), 5000);
     return () => clearInterval(t);
   });
-  const time = $derived(now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  // "1:53 PM" → "1:53" big and "PM" small, so it fits the narrow sidebar
+  const timeParts = $derived(now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).split(/\s+/));
   const day = $derived(now.toLocaleDateString([], { weekday: "short" }));
   const date = $derived(now.getDate());
 
@@ -35,7 +36,7 @@
 {#if any}
   <div class="widgets">
     {#if w.clock}
-      <div class="clock dot" title="Time">{time}</div>
+      <div class="clock" title="Time"><span class="dot">{timeParts[0]}</span>{#if timeParts[1]}<span class="ampm">{timeParts[1]}</span>{/if}</div>
     {/if}
     {#if w.date}
       <div class="date" title="Date"><span class="muted">{day}</span> <span class="dot">{date}</span></div>
@@ -67,7 +68,8 @@
     border-top: 1px solid var(--line);
     width: 56px;
   }
-  .clock { font-size: 17px; line-height: 1; color: var(--ink); }
+  .clock { display: flex; flex-direction: column; align-items: center; font-size: 17px; line-height: 1.1; color: var(--ink); white-space: nowrap; }
+  .ampm { font-size: 10px; color: var(--ink-2); letter-spacing: 0.06em; }
   .date { font-size: 12px; text-align: center; line-height: 1.2; }
   .date .dot { font-size: 15px; }
   .mini-vis {
