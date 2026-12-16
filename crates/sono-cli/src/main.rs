@@ -1,4 +1,5 @@
-//! `sono`: play music, and hide or reveal messages inside it, from the terminal.
+//! `sono`: the terminal version of Sono. The main thing is the Sono desktop app (app/);
+//! this is the same engine without a window: play music, and hide or reveal messages inside it.
 
 mod commands;
 mod graph;
@@ -13,7 +14,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[command(
     name = "sono",
     version,
-    about = "Play music, and hide encrypted messages inside it that only show up in a spectrogram.",
+    about = "Sono for the terminal: play music, and hide encrypted messages inside it that only show up in a spectrogram.\n(The full Sono app is the desktop one; this is its terminal version.)",
     after_help = "Examples:\n  sono ~/Music                         play a folder\n  sono hide song.flac -m \"hello\" --lock  hide an encrypted message\n  sono reveal song.sono.wav            read it back\n  sono graph song.sono.wav             look at it\n\nRun `sono <command> --help` for details.",
     args_conflicts_with_subcommands = true
 )]

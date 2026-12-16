@@ -115,7 +115,8 @@ install_user() {
 
   say "downloading Sono $VER (AppImage, about 85 MB)…"
   fetch "$DL/Sono_${VER}_amd64.AppImage" "$TMP/Sono.AppImage"
-  fetch "$DL/sono-cli-$VERSION-linux-x86_64.tar.gz" "$TMP/cli.tar.gz"
+  fetch "$DL/sono-terminal-only-$VERSION-linux-x86_64.tar.gz" "$TMP/cli.tar.gz" 2>/dev/null ||
+    fetch "$DL/sono-cli-$VERSION-linux-x86_64.tar.gz" "$TMP/cli.tar.gz"   # releases before 1.3 used this name
   fetch "https://raw.githubusercontent.com/$REPO/$VERSION/assets/icon.png" "$TMP/icon.png" || true
 
   install -m 755 "$TMP/Sono.AppImage" "$data/sono/Sono.AppImage"

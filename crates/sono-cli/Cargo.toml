@@ -1,5 +1,6 @@
 [package]
 name = "sono-cli"
+description = "The terminal version of Sono (the main Sono is the desktop app)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
