@@ -7,6 +7,7 @@ mod mac;
 #[cfg(desktop)]
 mod media;
 mod phone;
+mod phone_media;
 mod state;
 mod web;
 
@@ -17,7 +18,10 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     // phones: fs opens the content:// links the file picker hands back, opener the browser
     #[cfg(mobile)]
-    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
+    let builder = builder
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(phone_media::init());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(mac::menu).on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
     builder
@@ -33,6 +37,8 @@ pub fn run() {
             state::spawn_ticker(app.handle().clone());
             #[cfg(desktop)]
             media::spawn(app.handle().clone());
+            #[cfg(mobile)]
+            phone_media::spawn(app.handle().clone());
             #[cfg(target_os = "macos")]
             if let Some(w) = app.get_webview_window("main") {
                 mac::window_style(&w);
@@ -75,6 +81,12 @@ pub fn run() {
             commands::restart_app,
             commands::open_github,
             phone::library_import,
+            phone::library_delete_own,
+            phone::storage_info,
+            phone::storage_clear_cache,
+            phone_media::phone_take_opened,
+            phone_media::phone_bars,
+            phone_media::phone_immersive,
             web::web_search,
             web::web_suggest,
             web::web_keys_get,

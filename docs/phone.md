@@ -18,11 +18,16 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - **Library → Add songs** picks songs from your phone. Phones don't let apps read whole folders, so Sono keeps its own copy of each song you add (that's also why uninstalling leaves nothing behind).
 - **Discover** downloads go into Sono, ready to play offline.
 - **Cipher** works the same: pick a song to look inside, or to hide a message in, and save the result wherever you like.
-- No terminal version, no media keys (yet).
+- **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.
+- Sono **pauses by itself** for phone calls (and carries on after), when another app starts playing, and when you unplug your headphones.
+- The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to Listen, and only then leaves Sono.
+- Swiping Sono away from your recent apps stops the music.
+- No terminal version.
+
+**How much space:** the download is about 15 MB. Songs you add or download count on top, and Sono keeps up to 300 MB of recently streamed songs so they start instantly next time (it tidies that up by itself).
 
 ## Not yet
 
-- **Playing with the screen off for a long time.** It plays on for a while, but Android may stop it after some minutes. Fixing it needs a "now playing" notification, which is next.
 - **iPhone.** The code is ready for it, but building an iPhone app needs a Mac, and installing it anywhere needs an Apple developer account ($99 a year).
 
 ## For whoever runs the repository: the signing key
