@@ -23,6 +23,12 @@ pub struct QItem {
     pub album: String,
     pub album_id: String,
     pub duration: f64,
+    /// Online songs: where to fetch the audio (into `path`, a cache file) before playing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Online songs: their cover art.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
 }
 
 #[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq, Debug, Default)]
@@ -314,20 +320,21 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let mut at = at;
     let mut last_err = String::from("nothing to play");
     for _ in 0..n.max(1) {
-        let path = {
+        let (path, url) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
                 return Err(last_err);
             }
             q.at = at;
             match q.current() {
-                Some(i) => i.path.clone(),
+                Some(i) => (i.path.clone(), i.url.clone()),
                 None => return Err(last_err),
             }
         };
         st.loading.store(true, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
-        let prepared = engine.prepare(&path);
+        // online songs are fetched into the cache first
+        let prepared = crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
         if !current() {
             // someone asked for a different track while this one was decoding
             return Ok(());
@@ -338,10 +345,11 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 engine.load(p, true);
                 let _ = app.emit("sono://status", status(&st));
                 spawn_scan(app, path);
+                crate::web::prefetch_next(app);
                 return Ok(());
             }
             Err(e) => {
-                last_err = e.to_string();
+                last_err = e;
                 let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
                 at += 1;
             }
@@ -539,6 +547,8 @@ mod tests {
                 album: String::new(),
                 album_id: String::new(),
                 duration: 60.0,
+                url: None,
+                art: None,
             })
             .collect();
         let mut q = Queue { items, ..Queue::default() };
@@ -596,6 +606,8 @@ mod tests {
                 album: String::new(),
                 album_id: String::new(),
                 duration: 1.0,
+                url: None,
+                art: None,
             })
             .collect()
     }

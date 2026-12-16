@@ -40,13 +40,13 @@ impl From<CoreError> for Fail {
     }
 }
 
-fn fail(message: impl Into<String>) -> Fail {
+pub(crate) fn fail(message: impl Into<String>) -> Fail {
     Fail { code: "error", message: message.into() }
 }
 
 type Res<T> = Result<T, Fail>;
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| fail(e.to_string()))?
 }
 
@@ -107,6 +107,9 @@ pub async fn library_rescan(app: AppHandle) -> Res<LibraryView> {
 #[tauri::command]
 pub async fn cover(app: AppHandle, album_id: String) -> Res<Option<String>> {
     blocking(move || {
+        if let Some(online) = crate::web::cover(&app, &album_id) {
+            return Ok(online);
+        }
         let st = app.state::<AppState>();
         if let Some(hit) = st.covers.lock().unwrap().get(&album_id) {
             return Ok(hit.clone());
@@ -139,10 +142,12 @@ fn qitem(t: &Track) -> QItem {
         album: t.album.clone(),
         album_id: t.album_id.clone(),
         duration: t.duration,
+        url: None,
+        art: None,
     }
 }
 
-async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usize) -> Res<Status> {
+pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usize) -> Res<Status> {
     if items.is_empty() {
         return Err(fail("nothing to play"));
     }
@@ -178,12 +183,17 @@ pub async fn play_tracks(app: AppHandle, ids: Vec<String>, start: usize) -> Res<
 /// "Play next" (`next: true`) or "Add to queue". Starts playing if nothing was queued.
 #[tauri::command]
 pub async fn queue_add(app: AppHandle, ids: Vec<String>, next: bool) -> Res<Status> {
+    let items: Vec<QItem> = {
+        let st = app.state::<AppState>();
+        let lib = st.library.lock().unwrap();
+        lib.tracks_by_ids(&ids).into_iter().map(qitem).collect()
+    };
+    add_to_queue(app, items, next).await
+}
+
+pub(crate) async fn add_to_queue(app: AppHandle, items: Vec<QItem>, next: bool) -> Res<Status> {
     blocking(move || {
         let st = app.state::<AppState>();
-        let items: Vec<QItem> = {
-            let lib = st.library.lock().unwrap();
-            lib.tracks_by_ids(&ids).into_iter().map(qitem).collect()
-        };
         let was_empty = {
             let mut q = st.queue.lock().unwrap();
             let was_empty = q.items.is_empty();
