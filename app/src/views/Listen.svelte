@@ -8,11 +8,9 @@
   import Visualizer from "../lib/Visualizer.svelte";
   import VolumeControl from "../lib/VolumeControl.svelte";
   import SpeedControl from "../lib/SpeedControl.svelte";
-  import FullscreenVisualizer from "../lib/FullscreenVisualizer.svelte";
   import * as fmt from "../lib/format";
 
   let queueOpen = $state(false);
-  let fullscreen = $state(false);
 
   const s = $derived(app.status);
   const t = $derived(s.track);
@@ -33,8 +31,8 @@
   // F: fullscreen visualizer. Up/Down: volume. Shift+N / Shift+P: next / previous song.
   function onkey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
-    if (fullscreen || el.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "f" || e.key === "F") fullscreen = true;
+    if (app.fullscreenVis || el.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "f" || e.key === "F") app.fullscreenVis = true;
     else if (e.key === "ArrowUp" && t) app.setVolume(Math.min(1, Math.round((s.volume + 0.05) * 100) / 100));
     else if (e.key === "ArrowDown" && t) app.setVolume(Math.max(0, Math.round((s.volume - 0.05) * 100) / 100));
     else if (e.key === "N" && e.shiftKey) app.skip(1);
@@ -48,7 +46,7 @@
 
 <section class="listen" class:empty={!t}>
   <div class="top">
-    <button class="icon-btn" onclick={() => (fullscreen = true)} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
+    <button class="icon-btn" onclick={() => (app.fullscreenVis = true)} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
       <Icon name="expand" />
     </button>
     {#if t}
@@ -59,7 +57,8 @@
   </div>
 
   <div class="stage">
-    <Visualizer />
+    <!-- the fullscreen one replaces this one rather than drawing a second copy -->
+    {#if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
@@ -116,10 +115,6 @@
         <button class="btn tonal" onclick={() => (app.screen = "library")}>Go to library</button>
       </div>
     </div>
-  {/if}
-
-  {#if fullscreen}
-    <FullscreenVisualizer onclose={() => (fullscreen = false)} />
   {/if}
 
   {#if queueOpen && t}

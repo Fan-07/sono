@@ -17,6 +17,7 @@
   import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
+  import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -24,7 +25,7 @@
   let pageHidden = $state(document.hidden);
   $effect(() => {
     // (the Themes screen has a visualizer preview, and the mini visualizer widget is everywhere)
-    const full = app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
+    const full = app.fullscreenVis || app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
     const mode = pageHidden ? 0 : full ? 2 : 1;
     api.setVisuals(mode).catch(() => {});
   });
@@ -88,8 +89,10 @@
 <svelte:window onkeydown={onkey} />
 <svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
-<!-- on a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
-<div class="shell" data-tauri-drag-region={mac || undefined}>
+<!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
+     theme it would otherwise show through, visualizer and all.
+     On a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
+<div class="shell" class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
@@ -146,6 +149,10 @@
   </div>
 {/if}
 
+{#if app.fullscreenVis}
+  <FullscreenVisualizer onclose={() => (app.fullscreenVis = false)} />
+{/if}
+
 <TrackMenu />
 <WebMenu />
 <PlaylistPicker />
@@ -159,6 +166,7 @@
 
 <style>
   .shell { display: grid; grid-template-columns: var(--rail) 1fr; height: 100vh; }
+  .shell.under { visibility: hidden; }
   .rail {
     display: flex;
     flex-direction: column;
