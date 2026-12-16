@@ -1,17 +1,19 @@
 #!/bin/sh
-# Installs Sono (the desktop app and the `sono` terminal command) on Linux.
+# Installs Sono (the desktop app and the `sono` terminal command) on Linux and macOS.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
 #
 # It downloads a ready-made package from the newest GitHub release, so nothing gets compiled.
-# Your package manager (pacman, apt, dnf, zypper) installs it along with the libraries it needs.
-# On other distros it falls back to the AppImage, kept in your home folder (no sudo needed).
+# Linux: your package manager (pacman, apt, dnf, zypper) installs it along with the libraries
+# it needs. On other distros it falls back to the AppImage, kept in your home folder (no sudo).
+# macOS: Sono.app goes into Applications and `sono` onto your PATH. One app for every Mac.
 #
 # Run the same line again to update Sono. To remove it, use uninstall.sh.
 #
 # Options (after `sh -s --` when piping):
-#   --user          skip the package manager: put the AppImage in your home folder, no sudo
+#   --user          Linux: skip the package manager, put the AppImage in your home folder
 #   --version vX.Y.Z  install that release instead of the newest one (also: SONO_VERSION=vX.Y.Z)
+#   --from FILE     macOS: install from a Sono .dmg you already have, instead of downloading
 set -eu
 
 REPO="Fan-07/sono"
@@ -24,19 +26,30 @@ has()  { command -v "$1" >/dev/null 2>&1; }
 
 USER_MODE=0
 VERSION="${SONO_VERSION:-}"
+FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) USER_MODE=1 ;;
     --version) shift; VERSION="${1:-}" ;;
     --version=*) VERSION="${1#*=}" ;;
-    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
+    --from) shift; FROM="${1:-}" ;;
+    --from=*) FROM="${1#*=}" ;;
+    -h|--help) sed -n '2,18p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
 done
 
-[ "$(uname -s)" = Linux ] || die "this script is for Linux. On Windows, run Sono_…_x64-setup.exe from $GH/releases/latest"
-[ "$(uname -m)" = x86_64 ] || die "Sono only has ready-made builds for 64-bit Intel/AMD (x86_64) for now"
+OS="$(uname -s)"
+case "$OS" in
+  Linux) [ "$(uname -m)" = x86_64 ] || die "Sono only has ready-made Linux builds for 64-bit Intel/AMD (x86_64) for now" ;;
+  Darwin) ;; # the Mac app is universal: Apple Silicon and Intel both run it natively
+  *) die "this script is for Linux and macOS. On Windows, run Sono_…_x64-setup.exe from $GH/releases/latest" ;;
+esac
+if [ -n "$FROM" ]; then
+  [ "$OS" = Darwin ] || die "--from only works on macOS"
+  [ -f "$FROM" ] || die "can't find $FROM"
+fi
 
 # --- downloading -------------------------------------------------------------------------
 if has curl; then
@@ -51,7 +64,11 @@ else
   die "please install curl (or wget) first"
 fi
 
-if [ -z "$VERSION" ]; then
+if [ -n "$FROM" ] && [ -z "$VERSION" ]; then
+  # a file already here: no need to ask GitHub. Sono_1.4.0_universal.dmg -> 1.4.0
+  VERSION="$(basename "$FROM" | sed -n 's/^Sono_\([0-9][0-9.]*\)_.*/v\1/p')"
+  VERSION="${VERSION:-v0}"
+elif [ -z "$VERSION" ]; then
   VERSION="$(latest)" || die "couldn't reach GitHub to find the newest version"
   VERSION="${VERSION##*/}"
 fi
@@ -61,7 +78,13 @@ VER="${VERSION#v}"
 DL="$GH/releases/download/$VERSION"
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT INT TERM
+MNT=""   # macOS: where the .dmg is opened, so it gets closed again whatever happens
+cleanup() {
+  if [ -n "$MNT" ]; then hdiutil detach -quiet -force "$MNT" 2>/dev/null || true; fi
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 # --- root, only when the package manager needs it ----------------------------------------
 if [ "$(id -u)" = 0 ]; then SUDO=""
@@ -152,7 +175,84 @@ EOF
   fi
 }
 
+# --- macOS -------------------------------------------------------------------------------
+# Sono.app goes where it already is (updating), else into /Applications, or into the
+# Applications folder in your home if you can't write to that one. A Mac lets anyone in the
+# "admin" group (the first account on every Mac) write to /Applications, so no password.
+mac_app_dir() {
+  for d in /Applications "$HOME/Applications"; do
+    if [ -d "$d/Sono.app" ]; then echo "$d"; return; fi
+  done
+  if [ -w /Applications ]; then echo /Applications; else echo "$HOME/Applications"; fi
+}
+
+# A folder on your PATH that `sono` can go in: Homebrew's or /usr/local/bin when you can
+# write there, else ~/.local/bin (and a note about adding it to PATH).
+mac_bin_dir() {
+  for d in /opt/homebrew/bin /usr/local/bin; do
+    case ":$PATH:" in *":$d:"*) [ -d "$d" ] && [ -w "$d" ] && { echo "$d"; return; } ;; esac
+  done
+  echo "$HOME/.local/bin"
+}
+
+install_mac() {
+  dmg="$TMP/Sono.dmg"
+  if [ -n "$FROM" ]; then
+    cp "$FROM" "$dmg"
+  else
+    say "downloading Sono $VER for Mac (about 20 MB)…"
+    fetch "$DL/Sono_${VER}_universal.dmg" "$dmg" ||
+      die "couldn't download Sono $VER for Mac (versions before 1.4 had none). Try without --version"
+  fi
+
+  say "opening the disk image…"
+  MNT="$TMP/dmg"
+  mkdir -p "$MNT"
+  hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$MNT" "$dmg" ||
+    { MNT=""; die "couldn't open the downloaded disk image (try running this again)"; }
+  [ -d "$MNT/Sono.app" ] || die "the disk image doesn't have Sono.app in it"
+
+  apps="$(mac_app_dir)"
+  mkdir -p "$apps"
+  say "putting Sono.app in $apps…"
+  # copy next to the old one first, then swap: a failed copy leaves the old Sono working.
+  # A Sono that's open keeps running the old version until it restarts.
+  rm -rf "$apps/.Sono.app.new"
+  ditto "$MNT/Sono.app" "$apps/.Sono.app.new"
+  hdiutil detach -quiet "$MNT" 2>/dev/null || true
+  MNT=""
+  rm -rf "$apps/Sono.app"
+  mv "$apps/.Sono.app.new" "$apps/Sono.app"
+  # downloaded with curl, so macOS hasn't marked it "from the internet": it opens with no
+  # "unidentified developer" warning. Clear the mark anyway in case a browser added one.
+  xattr -dr com.apple.quarantine "$apps/Sono.app" 2>/dev/null || true
+
+  cli="$apps/Sono.app/Contents/MacOS/sono"
+  bin="$(mac_bin_dir)"
+  if [ "$(readlink "$bin/sono" 2>/dev/null)" != "$cli" ]; then
+    mkdir -p "$bin"
+    ln -sf "$cli" "$bin/sono"
+  fi
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) warn "add $bin to your PATH to use the \`sono\` command:  echo 'export PATH=\"$bin:\$PATH\"' >> ~/.zprofile" ;;
+  esac
+
+  # what got installed where, so uninstall.sh knows
+  note="$HOME/Library/Application Support/sono-installer"
+  mkdir -p "$note"
+  printf 'version=%s\nmethod=mac\napp=%s\ncli=%s\n' "$VER" "$apps/Sono.app" "$bin/sono" > "$note/installed"
+
+  say "done! Sono $VER is in $apps. Open it from Launchpad or Spotlight, or type \`sono\` in a terminal."
+  say "to update later, run this same command again (or \`sono update\`)."
+}
+
 # --- pick one ----------------------------------------------------------------------------
+if [ "$OS" = Darwin ]; then
+  install_mac
+  exit 0
+fi
+
 # updating a home-folder install? keep it in the home folder
 if grep -qs '^method=user' "${XDG_DATA_HOME:-$HOME/.local/share}/sono/installed"; then USER_MODE=1; fi
 
