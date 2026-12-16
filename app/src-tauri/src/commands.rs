@@ -547,7 +547,11 @@ pub async fn carrier_open(app: AppHandle, path: PathBuf) -> Res<CarrierInfo> {
         let a = audio::decode(&path)?;
         let cap = [0, 1, 2].map(|i| stego::capacity(&a, stego::modem::BAND_PRESETS_HZ[i]));
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "track".into());
-        let suggested_out = path.with_file_name(format!("{stem}.sono.wav"));
+        // a song from the online library sits in the stream cache: offer Music/Sono instead
+        let suggested_out = match crate::web::out_dir_for(&app, &path) {
+            Some(dir) => dir.join(format!("{stem}.sono.wav")),
+            None => path.with_file_name(format!("{stem}.sono.wav")),
+        };
         let info = CarrierInfo {
             name: file_name(&path),
             duration: a.duration(),
