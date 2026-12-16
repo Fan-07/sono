@@ -118,7 +118,7 @@ mockIPC(
     const a = (args ?? {}) as Record<string, any>;
     switch (cmd) {
       case "status": return status;
-      case "library_get": return library;
+      case "library_get": case "library_import": return library;
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;

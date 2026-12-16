@@ -96,9 +96,9 @@
         <span class="label">{n.label}</span>
       </button>
     {/each}
-    <Widgets />
+    <div class="wide-only"><Widgets /></div>
     <div class="grow"></div>
-    <button class="dest" aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
+    <button class="dest wide-only" aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
       <span class="pill"><Icon name="themes" /></span>
       <span class="label">Themes</span>
     </button>
@@ -229,4 +229,18 @@
     animation: rise 260ms var(--ease-out);
   }
   @keyframes rise { from { transform: translate(-50%, 12px); opacity: 0; } }
+
+  /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
+     phone apps. Themes moves into Settings. */
+  @media (max-width: 700px) {
+    .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
+    main { grid-row: 1; margin: 0; border-radius: 0 0 var(--r-l) var(--r-l); }
+    .rail { grid-row: 2; flex-direction: row; justify-content: space-around; gap: 0; padding: 6px 4px 8px; }
+    .brand, .grow, .wide-only { display: none; }
+    .dest { flex: 1; width: auto; min-width: 0; }
+    .pill { width: 52px; height: 30px; }
+    .badge { right: 10px; }
+    .label { font-size: 11px; }
+    .toast { bottom: 96px; max-width: 90vw; }
+  }
 </style>

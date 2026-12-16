@@ -2,22 +2,32 @@
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
 mod commands;
+#[cfg(desktop)]
 mod media;
+mod phone;
 mod state;
 mod web;
 
 use tauri::{Manager, RunEvent};
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // phones: fs opens the content:// links the file picker hands back, opener the browser
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
+    builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
+            #[cfg(desktop)]
             let music = app.path().audio_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Music"))).unwrap_or_else(|_| data.join("music"));
+            #[cfg(mobile)]
+            let music = phone::music_dir(app.handle());
             app.manage(web::WebState::new(&data, music.join("Sono")));
             let st = state::AppState::new(data);
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
+            #[cfg(desktop)]
             media::spawn(app.handle().clone());
             state::restore_session(app.handle());
             Ok(())
@@ -56,6 +66,7 @@ pub fn run() {
             commands::update_install,
             commands::restart_app,
             commands::open_github,
+            phone::library_import,
             web::web_search,
             web::web_suggest,
             web::web_keys_get,

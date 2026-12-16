@@ -4,4 +4,4 @@ dist/
 .claude/
 *.local
 app/src-tauri/binaries/
-app/src-tauri/gen/
+app/src-tauri/gen/schemas/

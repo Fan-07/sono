@@ -51,3 +51,47 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+  # The phone app: builds the Android app, so a change that breaks it shows up here.
+  # The .apk is kept for a week under this run's "Artifacts", to try on a phone.
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build the Android app
+        working-directory: app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npm ci
+          npx tauri android build --apk --target aarch64
+          mkdir -p ../out
+          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)" ../out/Sono-android-test.apk
+          du -h ../out/Sono-android-test.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sono-android-test
+          path: out/Sono-android-test.apk
+          retention-days: 7
+

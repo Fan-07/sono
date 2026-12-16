@@ -438,4 +438,9 @@
   .all { padding-top: 24px; border-top: 1px solid var(--line); }
   .reset-all { background: var(--surface-3); color: var(--ink); height: 48px; padding: 0 24px; font-size: 15px; }
   .reset-all.sure { background: var(--red); color: var(--on-accent, #fff); }
+
+  @media (max-width: 700px) {
+    .themes { padding: 18px 16px 32px; }
+    .top { flex-wrap: wrap; }
+  }
 </style>
