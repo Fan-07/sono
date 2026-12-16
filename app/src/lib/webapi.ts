@@ -30,6 +30,8 @@ export const webapi = {
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
   /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
   cipherFetch: (track: WebTrack, hide: boolean) => invoke<string>("web_cipher_fetch", { track, hide }),
+  /** Which of these online songs play with no internet (downloaded, or in the cache), by id. */
+  offlineReady: (tracks: WebTrack[]) => invoke<string[]>("web_offline_ready", { tracks }),
   playlists: () => invoke<Playlist[]>("playlists_get"),
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
