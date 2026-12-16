@@ -21,7 +21,7 @@ use crate::state::{self, AppState, Loaded, QItem, Repeat, Status};
 #[derive(Debug, Serialize)]
 pub struct Fail {
     code: &'static str,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl From<CoreError> for Fail {
@@ -42,6 +42,12 @@ impl From<CoreError> for Fail {
 
 pub(crate) fn fail(message: impl Into<String>) -> Fail {
     Fail { code: "error", message: message.into() }
+}
+
+impl Fail {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Fail {
+        Fail { code, message: message.into() }
+    }
 }
 
 type Res<T> = Result<T, Fail>;
@@ -688,9 +694,16 @@ pub struct UpdateInfo {
 
 /// Asks GitHub for the newest version. Runs off the main thread: it waits on the network.
 #[tauri::command]
-pub async fn update_check() -> Res<UpdateInfo> {
+pub async fn update_check(app: AppHandle) -> Res<UpdateInfo> {
     use sono_core::update as up;
-    let latest = blocking(|| up::latest_version().map_err(fail)).await?;
+    let latest = blocking(move || match up::latest_version() {
+        Ok(v) => {
+            crate::connection::worked(&app);
+            Ok(v)
+        }
+        Err(e) => Err(crate::connection::explain(&app, e)),
+    })
+    .await?;
     Ok(UpdateInfo {
         current: up::CURRENT,
         newer: up::is_newer(&latest, up::CURRENT),
