@@ -15,7 +15,7 @@
 //! Spotify and YouTube playlists are only read as lists of song names; each song is then
 //! looked up on the sources above. No audio ever comes from Spotify or YouTube.
 //!
-//! Like the update check, everything here talks to the web through the system's `curl`.
+//! Everything here talks to the web through `net`: one pool of open connections, shared.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -23,7 +23,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::update::curl;
 
 /// A song from an online library.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -88,25 +87,16 @@ const APP_NAME: &str = "sono";
 // ---------------------------------------------------------------- http
 
 /// GET a page or API answer.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unreachable_code))]
 pub fn get(url: &str, headers: &[&str]) -> Result<Vec<u8>, String> {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    return crate::net::get(url, headers, UA);
-    let mut c = curl();
-    c.args(["-fsSL", "--compressed", "--max-time", "25", "-A", UA]);
-    for h in headers {
-        c.args(["-H", h]);
-    }
-    let out = c.arg(url).output().map_err(|e| format!("couldn't run curl ({e})"))?;
-    if !out.status.success() {
-        let host = url.split('/').nth(2).unwrap_or(url);
-        return Err(format!("couldn't reach {host}"));
-    }
-    Ok(out.stdout)
+    crate::net::get(url, headers, UA)
 }
 
+/// API answers come back in well under a second when a library is healthy: one that's
+/// this slow is skipped, so it doesn't hold up a search.
+const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+
 fn get_json(url: &str) -> Result<Value, String> {
-    let body = get(url, &["Accept: application/json"])?;
+    let body = crate::net::get_within(url, &["Accept: application/json"], UA, API_TIMEOUT)?;
     serde_json::from_slice(&body).map_err(|_| "a music library answered with something unexpected".to_string())
 }
 
@@ -117,21 +107,16 @@ pub fn download(url: &str, to: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
     let tmp = to.with_extension("part");
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let ok = crate::net::download(url, &tmp, UA).is_ok();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let ok = curl()
-        .args(["-fsSL", "--max-time", "600", "--retry", "2", "-A", UA, "-o"])
-        .arg(&tmp)
-        .arg(url)
-        .status()
-        .map_err(|e| format!("couldn't run curl ({e})"))?
-        .success();
-    if !ok {
+    if crate::net::download(url, &tmp, UA).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err("couldn't download that song".into());
     }
     std::fs::rename(&tmp, to).map_err(|e| format!("couldn't save the song ({e})"))
+}
+
+/// Start fetching a song and read it as it arrives (see `net::open`).
+pub fn open_stream(url: &str) -> Result<(Box<dyn std::io::Read + Send>, Option<u64>), String> {
+    crate::net::open(url, UA)
 }
 
 /// Percent-encode for a URL query value or path segment.
