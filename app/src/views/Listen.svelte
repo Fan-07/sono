@@ -10,9 +10,12 @@
   import SpeedControl from "../lib/SpeedControl.svelte";
   import FullscreenVisualizer from "../lib/FullscreenVisualizer.svelte";
   import * as fmt from "../lib/format";
+  import { closeOnBack } from "../lib/back.svelte";
 
   let queueOpen = $state(false);
   let fullscreen = $state(false);
+  closeOnBack(() => queueOpen, () => (queueOpen = false));
+  closeOnBack(() => fullscreen, () => (fullscreen = false));
 
   const s = $derived(app.status);
   const t = $derived(s.track);

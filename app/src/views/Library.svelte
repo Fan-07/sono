@@ -5,10 +5,12 @@
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
+  import { closeOnBack } from "../lib/back.svelte";
 
   let tab = $state<"albums" | "songs">("albums");
   let query = $state("");
   let album = $state<Album | null>(null);
+  closeOnBack(() => !!album, () => (album = null));
   let songsBox = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let viewH = $state(600);
