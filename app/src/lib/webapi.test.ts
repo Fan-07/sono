@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemKind, parseTaste } from "./webapi";
+import { artistArtId, itemKind, parseTaste, searchDelay, squashName } from "./webapi";
 
 describe("taste", () => {
   it("splits on commas, semicolons and lines, and drops blanks", () => {
@@ -17,5 +17,18 @@ describe("playlist items", () => {
     expect(itemKind({ ...base, local: "/m/t.mp3" })).toBe("local");
     expect(itemKind({ ...base, web: { id: "audius:1" } as never })).toBe("web");
     expect(itemKind(base)).toBe("missing");
+  });
+});
+
+describe("search helpers", () => {
+  it("squashes names like the Rust side does", () => {
+    expect(squashName("Beyoncé")).toBe("beyonce");
+    expect(squashName("AC/DC")).toBe("acdc");
+    expect(squashName("  Lo-Fi Girl ")).toBe("lofigirl");
+    expect(artistArtId({ name: "Mira Vale" })).toBe("web:artist:miravale");
+  });
+  it("waits longer for very short searches", () => {
+    expect(searchDelay("")).toBe(0);
+    expect(searchDelay("ra")).toBeGreaterThan(searchDelay("radiohead"));
   });
 });
