@@ -22,13 +22,14 @@
   import { toHex } from "./lib/color";
   import { listen } from "@tauri-apps/api/event";
   import { web } from "./lib/web.svelte";
+  import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
   let pageHidden = $state(document.hidden);
   $effect(() => {
     // (the Themes screen has a visualizer preview, and the mini visualizer widget is everywhere)
-    const full = app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
+    const full = app.fullscreenVis || app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
     const mode = pageHidden ? 0 : full ? 2 : 1;
     api.setVisuals(mode).catch(() => {});
   });
@@ -66,6 +67,7 @@
   closeOnBack(() => !!app.menu, () => (app.menu = null));
   closeOnBack(() => !!web.menu, () => (web.menu = null));
   closeOnBack(() => !!web.picker, () => (web.picker = null));
+  closeOnBack(() => app.fullscreenVis, () => (app.fullscreenVis = false));
 
   const nav: { id: Screen; label: string; icon: string }[] = [
     { id: "listen", label: "Listen", icon: "listen" },
@@ -124,7 +126,9 @@
 <svelte:window onkeydown={onkey} />
 <svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
-<div class="shell">
+<!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
+     theme it would otherwise show through, visualizer and all -->
+<div class="shell" class:under={app.fullscreenVis} inert={app.fullscreenVis}>
   <nav class="rail" aria-label="Sections">
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
@@ -181,6 +185,10 @@
   </div>
 {/if}
 
+{#if app.fullscreenVis}
+  <FullscreenVisualizer onclose={() => (app.fullscreenVis = false)} />
+{/if}
+
 <TrackMenu />
 <WebMenu />
 <PlaylistPicker />
@@ -194,6 +202,7 @@
 
 <style>
   .shell { display: grid; grid-template-columns: var(--rail) 1fr; height: 100vh; }
+  .shell.under { visibility: hidden; }
   .rail {
     display: flex;
     flex-direction: column;
