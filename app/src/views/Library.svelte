@@ -243,6 +243,13 @@
     .search { flex: 1 1 0; width: 0; min-width: 0; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    /* the big picture goes on top: beside it, the name had room for one letter a line */
+    .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .ahead > :first-child { width: min(200px, 56vw); }
+    .ahead > :first-child :global(> *) { width: 100% !important; }
+    .ainfo { width: 100%; }
+    .ainfo h1 { font-size: 28px; }
+    .abtns { flex-wrap: wrap; }
     .empty { padding: 24px 16px; }
   }
 </style>

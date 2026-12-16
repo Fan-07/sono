@@ -322,6 +322,13 @@
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    /* the big picture goes on top: beside it, the name had room for one letter a line */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .phead > :first-child { width: min(200px, 56vw); }
+    .phead > :first-child :global(> *) { width: 100% !important; }
+    .pinfo { width: 100%; }
+    .pinfo h1 { font-size: 28px; }
+    .pbtns { flex-wrap: wrap; }
     .where { display: none; }
   }
 </style>
