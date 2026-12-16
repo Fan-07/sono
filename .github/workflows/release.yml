@@ -3,7 +3,7 @@ name: Release
 # Every push to main releases a new version by itself, so the app can offer the update
 # right away:
 #   1. the version goes up by one (1.3.0 -> 1.3.1), committed back to main and tagged
-#   2. the installers for Windows and Linux get built and attached to a hidden (draft) release
+#   2. the installers for Windows, Linux and Android get built and attached to a hidden (draft) release
 #   3. once every installer is there, the release goes public and Sono starts offering it
 # A push that only changes text (README, other .md files, docs/) doesn't release.
 # Put [skip release] in a commit message to skip one on purpose.
@@ -170,9 +170,78 @@ jobs:
           su builder -c "/home/builder/arch/build-release.sh $TAG"
           gh release upload "$TAG" /home/builder/arch/sono-bin-*.pkg.tar.zst --clobber -R "$GITHUB_REPOSITORY"
 
+  # The phone app. Android only installs an update signed with the same key as the app
+  # that's already there, so this only attaches an .apk once the key is in the repository's
+  # secrets (see docs/phone.md). Until then it still builds, to prove it works.
+  android:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    name: Build (android)
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Signing key
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/sono.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/sono.jks"
+            echo "password=$PASSWORD"
+            echo "keyAlias=${ALIAS:-sono}"
+          } > app/src-tauri/gen/android/keystore.properties
+
+      - name: Build the Android app
+        working-directory: app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npm ci
+          npx tauri android build --apk --target aarch64
+          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)" ../Sono-android.apk
+          du -h ../Sono-android.apk
+
+      - name: Attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$HAS_KEY" = true ]; then
+            gh release upload "$TAG" Sono-android.apk --clobber -R "$GITHUB_REPOSITORY"
+          else
+            echo "::notice::The Android app built fine but isn't attached: add the signing key to the repository's secrets first (docs/phone.md)."
+          fi
+
   # Only now, with every installer attached, does the release go public (and get offered).
   publish:
-    needs: [version, build, arch]
+    needs: [version, build, arch, android]
+    # waits for the phone app, but a phone build that fails doesn't hold up the computer ones
+    if: always() && needs.build.result == 'success' && needs.arch.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - env:
