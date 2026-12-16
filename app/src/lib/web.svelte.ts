@@ -4,6 +4,17 @@ import { app } from "./store.svelte";
 import { api } from "./api";
 import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
 
+/** A list of strings saved in localStorage; anything damaged reads as empty instead of
+ *  stopping the whole app from opening. */
+function readList(key: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 class Web {
   playlists = $state<Playlist[]>([]);
   /** The playlist open on the Playlists screen. */
@@ -12,7 +23,7 @@ class Web {
   taste = $state(localStorage.getItem("sono.taste") ?? "");
   keys = $state<Keys>({ jamendo: null });
   /** Songs saved for offline, by id: shows a tick instead of the download button. */
-  saved = $state<Set<string>>(new Set(JSON.parse(localStorage.getItem("sono.saved") ?? "[]")));
+  saved = $state<Set<string>>(new Set(readList("sono.saved")));
   saving = $state<Set<string>>(new Set());
   /** The "Add to playlist" picker, when open. */
   picker = $state<{ localIds: string[]; tracks: WebTrack[] } | null>(null);
