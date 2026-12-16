@@ -18,6 +18,9 @@
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
   import { closeOnBack } from "./lib/back.svelte";
+  import { phone } from "./lib/platform";
+  import { toHex } from "./lib/color";
+  import { listen } from "@tauri-apps/api/event";
   import { web } from "./lib/web.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -31,6 +34,32 @@
   });
 
   let dropping = $state(false);
+
+  // phones: the status and navigation bars take the theme's background, with icons that show on it
+  $effect(() => {
+    if (!phone) return;
+    void app.dark;
+    JSON.stringify(skin.s); // any theme change
+    // after the theme's colours are on the page
+    requestAnimationFrame(() => {
+      const bg = getComputedStyle(document.body).backgroundColor;
+      api.phoneBars(toHex(bg), app.dark).catch(() => {});
+    });
+  });
+
+  // phones: a song opened with Sono from another app (Files, a chat...) or shared to it plays
+  $effect(() => {
+    if (!phone) return;
+    const play = () =>
+      api.phoneTakeOpened().then((uri) => {
+        if (!uri) return;
+        app.apply(api.playFiles([uri]));
+        app.screen = "listen";
+      }).catch(() => {});
+    play();
+    const un = listen("sono://opened", play);
+    return () => void un.then((f) => f());
+  });
 
   // phones: back closes menus first, then goes back to Listen, then leaves Sono
   closeOnBack(() => app.screen !== "listen", () => (app.screen = "listen"));

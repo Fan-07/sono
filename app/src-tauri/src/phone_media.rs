@@ -6,6 +6,7 @@
 //! taking over, headphones unplugged), the same way the media keys do on desktops.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,13 @@ struct Press {
     cmd: String,
     #[serde(default)]
     position: f64,
+    /// "open": a song opened with Sono, or shared to it.
+    #[serde(default)]
+    uri: Option<String>,
 }
+
+/// A song opened with Sono that the interface hasn't picked up yet.
+static OPENED: Mutex<Option<String>> = Mutex::new(None);
 
 #[cfg(target_os = "android")]
 struct Phone<R: Runtime>(tauri::plugin::PluginHandle<R>);
@@ -83,6 +90,13 @@ pub fn spawn(app: AppHandle) {
 }
 
 fn press(app: &AppHandle, p: Press) {
+    if p.cmd == "open" {
+        // the interface may not be up yet (Sono was started by opening the song), so it's
+        // kept until the interface asks; the event is for when it's already running
+        *OPENED.lock().unwrap() = p.uri;
+        let _ = app.emit("sono://opened", ());
+        return;
+    }
     let st = app.state::<AppState>();
     let Ok(engine) = st.engine() else { return };
     match p.cmd.as_str() {
@@ -105,6 +119,42 @@ fn press(app: &AppHandle, p: Press) {
         _ => return,
     }
     let _ = app.emit("sono://status", state::status(&st));
+}
+
+/// The song opened with Sono (a `content://` link), once.
+#[tauri::command]
+pub fn phone_take_opened() -> Option<String> {
+    OPENED.lock().unwrap().take()
+}
+
+/// Colour behind the phone's status and navigation bars, and light or dark icons on them,
+/// to match the theme.
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn phone_bars(app: AppHandle, background: String, dark: bool) {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        #[derive(Serialize)]
+        struct Bars {
+            background: String,
+            dark: bool,
+        }
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("bars", Bars { background, dark });
+    }
+}
+
+/// Fullscreen visualizer on a phone: hide the bars and keep the screen on.
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn phone_immersive(app: AppHandle, on: bool) {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        #[derive(Serialize)]
+        struct Immersive {
+            on: bool,
+        }
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("immersive", Immersive { on });
+    }
 }
 
 /// Tell Android what's playing whenever that changes, and where in the song every few
