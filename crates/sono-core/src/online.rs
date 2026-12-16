@@ -93,7 +93,7 @@ pub fn get(url: &str, headers: &[&str]) -> Result<Vec<u8>, String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::net::get(url, headers, UA);
     let mut c = curl();
-    c.args(["-fsSL", "--compressed", "--max-time", "25", "-A", UA]);
+    c.args(["-fsSL", "--compressed", "--connect-timeout", "8", "--max-time", "25", "-A", UA]);
     for h in headers {
         c.args(["-H", h]);
     }
@@ -121,7 +121,9 @@ pub fn download(url: &str, to: &Path) -> Result<(), String> {
     let ok = crate::net::download(url, &tmp, UA).is_ok();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let ok = curl()
-        .args(["-fsSL", "--max-time", "600", "--retry", "2", "-A", UA, "-o"])
+        // a dead connection gives up in seconds, not after 10 minutes (times three): no
+        // answer in 10 s, or under 2 KB/s for 20 s, is a failed try
+        .args(["-fsSL", "--connect-timeout", "10", "--speed-limit", "2048", "--speed-time", "20", "--max-time", "900", "--retry", "2", "-A", UA, "-o"])
         .arg(&tmp)
         .arg(url)
         .status()
