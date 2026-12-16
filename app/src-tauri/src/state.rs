@@ -290,6 +290,7 @@ pub fn status(st: &AppState) -> Status {
 }
 
 /// Just what's playing and where: cheaper than `status` for things that poll.
+#[cfg_attr(mobile, allow(dead_code))] // the media keys read it; phones have none yet
 pub struct Now {
     pub track: Option<QItem>,
     pub position: f64,
@@ -298,6 +299,7 @@ pub struct Now {
     pub speed: f64,
 }
 
+#[cfg_attr(mobile, allow(dead_code))]
 pub fn now(st: &AppState) -> Now {
     let track = st.queue.lock().unwrap().current().cloned();
     let e = st.engine_if_open();
