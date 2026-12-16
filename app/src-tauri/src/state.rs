@@ -166,6 +166,10 @@ pub struct AppState {
     /// Bumped by every request to start a track, so a slow decode that's been overtaken
     /// by a newer click doesn't load over it.
     pub generation: AtomicU64,
+    /// The next song is being started after one ran out (see `advance`).
+    pub advancing: AtomicBool,
+    /// Held for a whole library rescan or addition, so two can't overwrite each other's work.
+    pub scanning: Mutex<()>,
 }
 
 impl AppState {
@@ -186,6 +190,8 @@ impl AppState {
             hidden: Mutex::new(HashMap::new()),
             visuals: AtomicU8::new(VISUALS_FULL),
             generation: AtomicU64::new(0),
+            advancing: AtomicBool::new(false),
+            scanning: Mutex::new(()),
         }
     }
 
@@ -318,13 +324,24 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let engine = st.engine()?;
     let generation = st.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let current = || st.generation.load(Ordering::SeqCst) == generation;
-    let n = st.queue.lock().unwrap().items.len();
+    let (n, was_at) = {
+        let q = st.queue.lock().unwrap();
+        (q.items.len(), q.at)
+    };
     let mut at = at;
     let mut last_err = String::from("nothing to play");
     // online songs passed over because there's no internet: told once at the end, not
     // a toast per song
     let mut offline_skips = 0usize;
     let give_up = |last_err: String, offline_skips: usize| {
+        // nothing new could start, so the song that was playing carries on: point the queue
+        // back at it, or the screen would name a song that isn't the one you hear
+        if current() {
+            let mut q = st.queue.lock().unwrap();
+            if was_at < q.order.len() {
+                q.at = was_at;
+            }
+        }
         st.loading.store(false, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
         if offline_skips > 0 {
@@ -405,6 +422,61 @@ fn offline_skipped(n: usize) -> String {
     }
 }
 
+/// The song ran out: start the next one on a thread of its own, since an online song may
+/// have to be fetched first and the visualizer, the progress bar and the session saves
+/// mustn't stop meanwhile. If nothing can play, stop instead of trying again ten times a
+/// second.
+fn advance(app: &AppHandle, at: usize) {
+    let st = app.state::<AppState>();
+    if st.advancing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let worker = app.clone();
+    let spawned = std::thread::Builder::new().name("sono-advance".into()).spawn(move || {
+        let app = worker;
+        let st = app.state::<AppState>();
+        if let Err(e) = start(&app, at) {
+            if let Some(engine) = st.engine_if_open()
+                && engine.is_finished()
+            {
+                engine.seek_to(0.0);
+                engine.pause();
+            }
+            let _ = app.emit("sono://toast", e);
+            let _ = app.emit("sono://status", status(&st));
+        }
+        st.advancing.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        st.advancing.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Play was pressed: resume, or, if the song on screen never got loaded (a restored
+/// session whose song couldn't be opened yet, say), start it properly. Returns false when
+/// a start was set off in the background instead of resuming.
+pub fn play_or_start(app: &AppHandle, engine: &Engine) -> bool {
+    if engine.has_track() {
+        return true;
+    }
+    let st = app.state::<AppState>();
+    let at = {
+        let q = st.queue.lock().unwrap();
+        if q.current().is_none() {
+            return true;
+        }
+        q.at
+    };
+    st.loading.store(true, Ordering::Relaxed);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = start(&app, at) {
+            let _ = app.emit("sono://toast", e);
+        }
+    });
+    false
+}
+
 // ---------------------------------------------------------------- session
 
 /// What's remembered between launches: the queue and where you were in it.
@@ -438,13 +510,11 @@ pub fn save_session(st: &AppState) {
         serde_json::to_vec(&serde_json::json!({ "queue": &*q, "position": position }))
     };
     let Ok(json) = json else { return };
-    let tmp = st.session_path.with_extension("json.tmp");
     if let Some(dir) = st.session_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if std::fs::write(&tmp, json).is_ok() {
-        let _ = std::fs::rename(&tmp, &st.session_path);
-    }
+    // (the ticker, quitting and restarting can all save at once: each writes its own file)
+    let _ = sono_core::library::write_replace(&st.session_path, &json);
 }
 
 /// Put back the last session's queue, with its song loaded (paused) where it was left.
@@ -462,8 +532,9 @@ pub fn restore_session(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
-        let Ok(engine) = st.engine() else { return };
+        // read first: a song picked while the sound device opens must win
         let generation = st.generation.load(Ordering::SeqCst);
+        let Ok(engine) = st.engine() else { return };
         let Ok(prepared) = engine.prepare(&path) else { return };
         // if a song was picked while this one decoded, that one wins
         if st.generation.load(Ordering::SeqCst) != generation {
@@ -517,13 +588,14 @@ pub fn spawn_ticker(app: AppHandle) {
                     (q.current().map(|i| i.id.clone()), q.items.len(), q.at, q.shuffle, q.repeat, engine.is_playing())
                 };
                 let due = engine.is_playing() && saved_at.elapsed() > Duration::from_secs(15);
-                if (saved.as_ref() != Some(&key) || due) && key.0.is_some() {
+                // (not before the restored song has loaded: that would save its place as 0:00)
+                if (saved.as_ref() != Some(&key) || due) && key.0.is_some() && engine.has_track() {
                     save_session(&st);
                     saved = Some(key);
                     saved_at = Instant::now();
                 }
 
-                if engine.is_finished() && !st.loading.load(Ordering::Relaxed) {
+                if engine.is_finished() && !st.loading.load(Ordering::Relaxed) && !st.advancing.load(Ordering::SeqCst) {
                     let next = st.queue.lock().unwrap().after_end();
                     let one = st.queue.lock().unwrap().repeat == Repeat::One;
                     match next {
@@ -531,9 +603,7 @@ pub fn spawn_ticker(app: AppHandle) {
                             engine.seek_to(0.0);
                             engine.play();
                         }
-                        Some(i) => {
-                            let _ = start(&app, i);
-                        }
+                        Some(i) => advance(&app, i),
                         None => {
                             engine.seek_to(0.0);
                             engine.pause();

@@ -98,9 +98,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, path)
+    library::write_replace(path, bytes)
 }
 
 /// Delete the oldest cached songs until the cache fits in `limit` bytes.
@@ -445,6 +443,7 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
 fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
     let st = app.state::<AppState>();
     let track = library::read_track(file);
+    let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
     let mut lib = st.library.lock().unwrap();
     if !lib.folders.iter().any(|f| folder.starts_with(f)) {
         lib.folders.push(folder.to_path_buf());
