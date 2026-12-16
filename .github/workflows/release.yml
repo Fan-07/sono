@@ -75,12 +75,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            # our install steps, then the list of changes since the last release
-            gh release create "$TAG" --draft --verify-tag --title "Sono $TAG" \
-              --notes-file .github/release-notes.md --generate-notes
+          # already started (a re-run)? use that one; drafts only show up in the list, not by tag
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
+          if [ -z "$id" ]; then
+            # our install steps, then GitHub's list of changes since the last release
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="Sono $TAG" \
+              -F draft=true -F generate_release_notes=true -f body="$(cat .github/release-notes.md)" -q .id)
           fi
-          echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)" >> "$GITHUB_OUTPUT"
+          if [ -z "$id" ]; then
+            echo "couldn't create the release" >&2
+            exit 1
+          fi
+          echo "release $TAG is $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
