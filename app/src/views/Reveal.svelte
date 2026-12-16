@@ -4,6 +4,7 @@
   import { api, asFail, type RevealView } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Graph from "../lib/Graph.svelte";
+  import WebPick from "../lib/WebPick.svelte";
   import * as fmt from "../lib/format";
 
   let { incoming = $bindable(null) }: { incoming?: string | null } = $props();
@@ -132,6 +133,7 @@
     {/if}
   </button>
   {#if error}<p class="err">{error}</p>{/if}
+  <div class="online"><WebPick mode="reveal" /></div>
 {:else}
   <div class="bar">
     <div class="file">
@@ -210,6 +212,8 @@
     padding: 32px;
     transition: border-color 200ms var(--ease), background 200ms var(--ease);
   }
+  .dropzone { min-height: 220px; }
+  .online { margin-top: 14px; max-width: 640px; width: 100%; align-self: center; }
   .dropzone:hover { border-color: var(--ink-3); background: var(--surface-2); }
   .dropzone .muted { max-width: 420px; }
   .dropzone .btn { margin-top: 12px; }

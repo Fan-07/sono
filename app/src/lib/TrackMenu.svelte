@@ -46,12 +46,18 @@
 
 {#if app.menu}
   {@const ids = app.menu.ids}
+  {@const oneFile = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
   <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
     <button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>
+    {#if oneFile}
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Look for a hidden message</button>
+      <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
+    {/if}
   </div>
 {/if}
 
@@ -68,6 +74,7 @@
     animation: pop 160ms var(--ease);
     transform-origin: top left;
   }
+  .sep { height: 1px; margin: 6px 10px; background: var(--line); }
   .menu button {
     display: flex;
     align-items: center;
