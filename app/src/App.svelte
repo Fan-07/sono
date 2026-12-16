@@ -10,6 +10,10 @@
   import Library from "./views/Library.svelte";
   import Cipher from "./views/Cipher.svelte";
   import Settings from "./views/Settings.svelte";
+  import Discover from "./views/Discover.svelte";
+  import Playlists from "./views/Playlists.svelte";
+  import WebMenu from "./lib/WebMenu.svelte";
+  import PlaylistPicker from "./lib/PlaylistPicker.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -24,6 +28,8 @@
   const nav: { id: Screen; label: string; icon: string }[] = [
     { id: "listen", label: "Listen", icon: "listen" },
     { id: "library", label: "Library", icon: "library" },
+    { id: "discover", label: "Discover", icon: "globe" },
+    { id: "playlists", label: "Playlists", icon: "playlist" },
     { id: "cipher", label: "Cipher", icon: "cipher" },
   ];
 
@@ -94,6 +100,10 @@
         <Listen />
       {:else if app.screen === "library"}
         <Library />
+      {:else if app.screen === "discover"}
+        <Discover />
+      {:else if app.screen === "playlists"}
+        <Playlists />
       {:else if app.screen === "cipher"}
         <Cipher />
       {:else}
@@ -115,6 +125,8 @@
 {/if}
 
 <TrackMenu />
+<WebMenu />
+<PlaylistPicker />
 <UpdateCard />
 
 {#if app.toast}

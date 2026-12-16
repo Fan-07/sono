@@ -55,7 +55,27 @@ pub struct Keys {
 }
 
 const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
-const AUDIUS: &str = "https://api.audius.co/v1";
+/// Audius answers at a main address and at its "discovery" nodes; the first that works is
+/// used for the rest of the session.
+const AUDIUS_HOSTS: &[&str] = &["https://api.audius.co/v1", "https://discoveryprovider.audius.co/v1", "https://discoveryprovider2.audius.co/v1"];
+static AUDIUS_HOST: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Ask Audius, trying the next address if one is down.
+fn audius_get(path_and_query: &str) -> Result<(Value, &'static str), String> {
+    let known = *AUDIUS_HOST.lock().unwrap();
+    let order: Vec<&'static str> = known.into_iter().chain(AUDIUS_HOSTS.iter().copied().filter(|h| Some(*h) != known)).collect();
+    let mut last = String::from("couldn't reach Audius");
+    for host in order {
+        match get_json(&format!("{host}{path_and_query}")) {
+            Ok(v) => {
+                *AUDIUS_HOST.lock().unwrap() = Some(host);
+                return Ok((v, host));
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
 const APP_NAME: &str = "sono";
 
 // ---------------------------------------------------------------- http
@@ -141,7 +161,7 @@ pub fn clock_secs(t: &str) -> f64 {
 
 // ---------------------------------------------------------------- audius
 
-pub fn audius_track(t: &Value) -> Option<WebTrack> {
+pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
     let id = s(&t["id"]);
     if id.is_empty() || t["is_streamable"] == Value::Bool(false) || t["is_delete"] == Value::Bool(true) {
         return None;
@@ -162,7 +182,7 @@ pub fn audius_track(t: &Value) -> Option<WebTrack> {
         album: String::new(),
         duration: f(&t["duration"]),
         art,
-        stream: format!("{AUDIUS}/tracks/{}/stream?app_name={APP_NAME}", enc(&id)),
+        stream: format!("{host}/tracks/{}/stream?app_name={APP_NAME}", enc(&id)),
         downloadable,
         license: None,
         page: (!permalink.is_empty()).then(|| format!("https://audius.co{permalink}")),
@@ -170,20 +190,20 @@ pub fn audius_track(t: &Value) -> Option<WebTrack> {
     })
 }
 
-fn audius_list(v: &Value) -> Vec<WebTrack> {
-    v["data"].as_array().map(|a| a.iter().filter_map(audius_track).collect()).unwrap_or_default()
+fn audius_list(v: &Value, host: &str) -> Vec<WebTrack> {
+    v["data"].as_array().map(|a| a.iter().filter_map(|t| audius_track(t, host)).collect()).unwrap_or_default()
 }
 
 pub fn audius_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let v = get_json(&format!("{AUDIUS}/tracks/search?query={}&limit={limit}&app_name={APP_NAME}", enc(query)))?;
-    Ok(audius_list(&v))
+    let (v, host) = audius_get(&format!("/tracks/search?query={}&limit={limit}&app_name={APP_NAME}", enc(query)))?;
+    Ok(audius_list(&v, host))
 }
 
 /// The most played songs this week, optionally in one genre (Audius's own genre names).
 pub fn audius_trending(genre: Option<&str>) -> Result<Vec<WebTrack>, String> {
     let g = genre.map(|g| format!("&genre={}", enc(g))).unwrap_or_default();
-    let v = get_json(&format!("{AUDIUS}/tracks/trending?time=week{g}&app_name={APP_NAME}"))?;
-    Ok(audius_list(&v))
+    let (v, host) = audius_get(&format!("/tracks/trending?time=week{g}&app_name={APP_NAME}"))?;
+    Ok(audius_list(&v, host))
 }
 
 /// Audius's genres, to tell a genre from any other word in someone's taste.
@@ -922,7 +942,7 @@ mod tests {
             {"id": "gone", "title": "Locked", "user": {"name": "x"}, "is_streamable": false},
             {"id": "paid", "title": "Paid", "user": {"name": "x"}, "stream_conditions": {"usdc_purchase": {}}}
         ]});
-        let l = audius_list(&v);
+        let l = audius_list(&v, "https://api.audius.co/v1");
         assert_eq!(l.len(), 1);
         let t = &l[0];
         assert_eq!(t.id, "audius:D7KyD");
