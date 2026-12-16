@@ -377,6 +377,56 @@ fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- cipher
+
+/// Get an online song ready for the Cipher screen, so you can look inside it or hide a
+/// message in it without downloading it to your library first. It goes into the same
+/// cache songs play from (if it's been played, it's already there) and the path comes
+/// back, ready to open like any file.
+///
+/// Looking inside works for every song. Hiding a message makes a new copy of the song,
+/// so that's only for songs whose artist allows keeping a copy.
+#[tauri::command]
+pub async fn web_cipher_fetch(app: AppHandle, track: WebTrack, hide: bool) -> Res<PathBuf> {
+    if hide && !track.downloadable {
+        return Err(fail("the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it"));
+    }
+    blocking(move || {
+        let path = cache_path(&app.state::<WebState>(), &track);
+        fetch_for_cipher(&path, &track.stream, online::download)?;
+        Ok(path)
+    })
+    .await
+}
+
+/// Fetch into the cache under a name of its own, then move it into place: the player
+/// may be fetching the same song right now, and the two mustn't write the same file.
+fn fetch_for_cipher(path: &Path, url: &str, download: impl Fn(&str, &Path) -> Result<(), String>) -> Res<()> {
+    if path.exists() {
+        return fetch_if_needed(path, Some(url)).map_err(fail);
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mp3".into());
+    let tmp = path.with_file_name(format!("cipher-{}-{name}", std::process::id()));
+    download(url, &tmp).map_err(fail)?;
+    if path.exists() {
+        let _ = std::fs::remove_file(&tmp);
+        Ok(())
+    } else {
+        std::fs::rename(&tmp, path).map_err(|e| fail(format!("couldn't save the song ({e})")))
+    }
+}
+
+/// Where Hide should offer to save a track that came from the stream cache: your Music/Sono
+/// folder, since the cache gets cleared out. `None` for every other track.
+pub fn out_dir_for(app: &AppHandle, carrier: &Path) -> Option<PathBuf> {
+    let web = app.state::<WebState>();
+    if !carrier.starts_with(&web.cache_dir) {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(&web.music_dir);
+    Some(web.music_dir.clone())
+}
+
 // ---------------------------------------------------------------- playlists
 
 #[tauri::command]
@@ -622,6 +672,37 @@ mod tests {
         assert!(!dir.join("a/song.mp3").exists());
         assert!(!dir.join("b/song.mp3").exists());
         assert!(dir.join("c/song.mp3").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cipher_fetch_lands_in_place_and_reuses_the_cache() {
+        let dir = std::env::temp_dir().join(format!("sono-cipher-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let song = dir.join("abc").join("Mira Vale - Relay.mp3");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fake = |_: &str, to: &Path| -> Result<(), String> {
+            calls.fetch_add(1, Ordering::SeqCst);
+            assert_ne!(to, song.as_path(), "never writes straight to the cached name");
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, b"ID3 pretend song").map_err(|e| e.to_string())
+        };
+        fetch_for_cipher(&song, "https://example.org/s.mp3", fake).unwrap();
+        assert_eq!(std::fs::read(&song).unwrap(), b"ID3 pretend song");
+        fetch_for_cipher(&song, "https://example.org/s.mp3", fake).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "a song already in the cache isn't fetched again");
+        assert_eq!(std::fs::read_dir(song.parent().unwrap()).unwrap().count(), 1, "no leftovers");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cipher_fetch_failure_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("sono-cipher-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let song = dir.join("x").join("song.mp3");
+        let r = fetch_for_cipher(&song, "https://example.org/s.mp3", |_, _| Err("couldn't download that song".into()));
+        assert!(r.is_err());
+        assert!(!song.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
