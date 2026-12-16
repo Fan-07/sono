@@ -116,8 +116,8 @@
       </div>
     {:else}
       <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => (tab = "albums")}>Albums</button>
-        <button aria-pressed={tab === "songs"} onclick={() => (tab = "songs")}>Songs</button>
+        <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0))}>Albums</button>
+        <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
       </div>
 
       {#if tab === "albums"}
