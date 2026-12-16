@@ -11,6 +11,7 @@
   import FullscreenVisualizer from "../lib/FullscreenVisualizer.svelte";
   import * as fmt from "../lib/format";
   import { closeOnBack } from "../lib/back.svelte";
+  import { phone } from "../lib/platform";
 
   let queueOpen = $state(false);
   let fullscreen = $state(false);
@@ -113,7 +114,7 @@
   {:else}
     <div class="idle">
       <h1>Nothing playing</h1>
-      <p class="muted">Pick something from your library, open files, or drop them anywhere in this window.</p>
+      <p class="muted">{phone ? "Pick something from your library, find free music in Discover, or open songs from your phone." : "Pick something from your library, open files, or drop them anywhere in this window."}</p>
       <div class="actions">
         <button class="btn" onclick={openFiles}><Icon name="music" size={18} />Open files</button>
         <button class="btn tonal" onclick={() => (app.screen = "library")}>Go to library</button>
