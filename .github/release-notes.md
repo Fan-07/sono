@@ -1,10 +1,12 @@
-**Linux:** paste this into a terminal. It picks the right package below for your system and installs it, along with anything it needs.
+**Linux and macOS:** paste this into a terminal. On Linux it picks the right package below for your system and installs it, along with anything it needs. On a Mac it puts Sono in Applications (one app for Apple Silicon and Intel Macs).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
 ```
 
 Already have Sono? Run `sono update` instead.
+
+**macOS, without a terminal:** download `Sono-mac.dmg`, open it and drag Sono into Applications. The first time, right-click Sono and pick **Open** (it isn't signed by Apple, which costs money), then **Open** again. After that it opens normally.
 
 **Windows:** download `Sono_…_x64-setup.exe` and run it. You get the Sono app, and its terminal version (the `sono` command; open a new terminal after installing).
 
