@@ -71,7 +71,11 @@ pub struct WebState {
 }
 
 /// Online songs played recently stay in the cache up to this size.
-const CACHE_LIMIT: u64 = 1024 * 1024 * 1024;
+const CACHE_LIMIT: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    300 * 1024 * 1024 // phones have less room to spare
+} else {
+    1024 * 1024 * 1024
+};
 
 impl WebState {
     pub fn new(data_dir: &Path, music_dir: PathBuf) -> WebState {

@@ -8,17 +8,27 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 use std::time::Duration;
+
+/// Pick the TLS crypto once, before the first connection.
+fn tls() {
+    static PROVIDER: Once = Once::new();
+    PROVIDER.call_once(|| {
+        #[allow(deprecated)] // ring builds anywhere with just the NDK; aws-lc needs more tooling
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
 
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        #[allow(deprecated)] // ring builds anywhere with just the NDK; aws-lc needs more tooling
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        tls();
         ureq::Agent::config_builder()
             .http_status_as_error(true)
             // a dead host is given up on quickly; a slow answer gets longer (per request)
+            // no internet (or wifi that needs a login page): say so in seconds, not minutes
+            .timeout_resolve(Some(Duration::from_secs(6)))
             .timeout_connect(Some(Duration::from_secs(6)))
             .max_idle_connections(24)
             .max_idle_connections_per_host(6)
@@ -105,4 +115,21 @@ pub fn final_url(url: &str, user_agent: &str) -> Result<String, String> {
         .call()
         .map_err(|e| why(url, &e))?;
     Ok(res.get_uri().to_string())
+}
+
+/// Whether `url` is there, without downloading it. Redirects aren't followed: GitHub answers
+/// a release download with a redirect when the file exists, and "not found" when it doesn't.
+pub fn exists(url: &str, user_agent: &str) -> bool {
+    tls();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    agent
+        .head(url)
+        .header("User-Agent", user_agent)
+        .call()
+        .is_ok_and(|r| r.status().is_success() || r.status().is_redirection())
 }

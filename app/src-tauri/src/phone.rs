@@ -240,6 +240,95 @@ pub fn open_url(app: &AppHandle, url: &str) -> Result<(), Fail> {
     app.opener().open_url(url, None::<&str>).map_err(|e| fail(format!("couldn't open the browser ({e})")))
 }
 
+/// How much room Sono takes on a phone.
+#[derive(serde::Serialize, Debug, Default, PartialEq)]
+pub struct Storage {
+    /// Songs added from the phone or downloaded in Discover.
+    songs: u64,
+    song_count: usize,
+    /// Recently streamed songs, kept so they start at once next time.
+    cache: u64,
+}
+
+fn folder_size(dir: &Path) -> (u64, usize) {
+    let mut total = (0u64, 0usize);
+    let Ok(rd) = std::fs::read_dir(dir) else { return total };
+    for e in rd.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() {
+            let (b, n) = folder_size(&e.path());
+            total.0 += b;
+            total.1 += n;
+        } else {
+            total.0 += m.len();
+            total.1 += 1;
+        }
+    }
+    total
+}
+
+fn stream_cache(app: &AppHandle) -> Option<PathBuf> {
+    use tauri::Manager as _;
+    // where WebState keeps it
+    app.path().app_data_dir().ok().map(|d| d.join("stream-cache"))
+}
+
+#[cfg(mobile)]
+fn own_music(app: &AppHandle) -> PathBuf {
+    music_dir(app)
+}
+
+#[cfg(desktop)]
+fn own_music(app: &AppHandle) -> PathBuf {
+    use tauri::Manager as _;
+    // desktops: only what Discover downloaded counts as Sono's own
+    app.path().audio_dir().unwrap_or_default().join("Sono")
+}
+
+#[tauri::command]
+pub async fn storage_info(app: AppHandle) -> Result<Storage, Fail> {
+    blocking(move || {
+        let (songs, song_count) = folder_size(&own_music(&app));
+        let cache = stream_cache(&app).map(|d| folder_size(&d).0).unwrap_or(0);
+        Ok(Storage { songs, song_count, cache })
+    })
+    .await
+}
+
+/// Empty the stream cache. Songs saved for offline stay.
+#[tauri::command]
+pub async fn storage_clear_cache(app: AppHandle) -> Result<Storage, Fail> {
+    let a = app.clone();
+    blocking(move || {
+        if let Some(dir) = stream_cache(&a) {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        Ok(())
+    })
+    .await?;
+    storage_info(app).await
+}
+
+/// Delete a song Sono keeps itself (added from the phone, or downloaded) and drop it from the
+/// library. Refuses anything outside Sono's own Music folder: your other files are never touched.
+#[tauri::command]
+pub async fn library_delete_own(app: AppHandle, path: PathBuf) -> Result<crate::commands::LibraryView, Fail> {
+    let own = own_music(&app);
+    if !is_inside(&path, &own) {
+        return Err(fail("Sono only deletes songs it saved itself"));
+    }
+    blocking(move || std::fs::remove_file(&path).map_err(|e| fail(format!("couldn't delete it ({e})")))).await?;
+    crate::commands::library_rescan(app).await
+}
+
+/// Whether `path` is inside `dir` (after resolving `..` and links, so no tricks get out).
+pub fn is_inside(path: &Path, dir: &Path) -> bool {
+    match (path.canonicalize(), dir.canonicalize()) {
+        (Ok(p), Ok(d)) => p.starts_with(&d) && p != d,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +355,22 @@ mod tests {
         assert_eq!(short_hash("content://a"), short_hash("content://a"));
         assert_ne!(short_hash("content://a"), short_hash("content://b"));
         assert_eq!(short_hash("").len(), 8);
+    }
+
+    #[test]
+    fn only_files_inside_the_folder_count_as_inside() {
+        let dir = std::env::temp_dir().join(format!("sono-inside-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Music/Added")).unwrap();
+        std::fs::write(dir.join("Music/Added/a.mp3"), b"x").unwrap();
+        std::fs::write(dir.join("elsewhere.mp3"), b"x").unwrap();
+        let music = dir.join("Music");
+        assert!(is_inside(&music.join("Added/a.mp3"), &music));
+        assert!(!is_inside(&dir.join("elsewhere.mp3"), &music));
+        assert!(!is_inside(&music.join("Added/../../elsewhere.mp3"), &music));
+        assert!(!is_inside(&music, &music));
+        assert!(!is_inside(&music.join("missing.mp3"), &music));
+        assert_eq!(folder_size(&music), (1, 1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

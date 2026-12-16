@@ -9,8 +9,14 @@
   import VolumeControl from "../lib/VolumeControl.svelte";
   import SpeedControl from "../lib/SpeedControl.svelte";
   import * as fmt from "../lib/format";
+  import { closeOnBack } from "../lib/back.svelte";
+  import { phone } from "../lib/platform";
+  import { swipe } from "../lib/swipe";
 
   let queueOpen = $state(false);
+  /** Phones: how far the song's name is being swiped (to skip). */
+  let pull = $state(0);
+  closeOnBack(() => queueOpen, () => (queueOpen = false));
 
   const s = $derived(app.status);
   const t = $derived(s.track);
@@ -62,7 +68,7 @@
   </div>
 
   {#if t}
-    <div class="now">
+    <div class="now" use:swipe={{ onswipe: (d) => app.skip(d), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
       <Cover id={t.album_id} size="72px" radius="18px" />
       <div class="meta">
         <h1 class="title" title={t.title}>{t.title}</h1>
@@ -109,7 +115,7 @@
   {:else}
     <div class="idle">
       <h1>Nothing playing</h1>
-      <p class="muted">Pick something from your library, open files, or drop them anywhere in this window.</p>
+      <p class="muted">{phone ? "Pick something from your library, find free music in Discover, or open songs from your phone." : "Pick something from your library, open files, or drop them anywhere in this window."}</p>
       <div class="actions">
         <button class="btn" onclick={openFiles}><Icon name="music" size={18} />Open files</button>
         <button class="btn tonal" onclick={() => (app.screen = "library")}>Go to library</button>
@@ -255,7 +261,7 @@
   .qd { color: var(--ink-3); font-size: 13px; }
   .qempty { padding: 8px 14px; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
     .now { gap: 14px; }
@@ -265,4 +271,13 @@
     .queue { width: auto; left: 8px; right: 8px; }
     .actions { flex-wrap: wrap; }
   }
+
+  /* phones on their side: little height, so the visualizer shrinks and the rest scrolls */
+  @media (pointer: coarse) and (max-height: 500px) {
+    .listen { overflow-y: auto; }
+    .stage { flex: none; height: 150px; min-height: 0; }
+  }
+  /* phones: swipe the song sideways to skip; it springs back when let go */
+  .now { transition: translate 260ms var(--ease-out); }
+  .now.pulling { transition: none; }
 </style>
