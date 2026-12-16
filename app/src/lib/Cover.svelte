@@ -4,16 +4,17 @@
   // One request per album for the whole session. Online songs' covers that didn't come
   // (maybe there was no internet) are asked for again once the internet's back.
   const covers = new Map<string, Promise<string | null>>();
+  const missingWeb = new Set<string>();
+  net.onBack(() => {
+    for (const id of missingWeb) covers.delete(id);
+    missingWeb.clear();
+  });
   export function coverFor(id: string): Promise<string | null> {
     let p = covers.get(id);
     if (!p) {
       p = api.cover(id).catch(() => null);
       covers.set(id, p);
-      if (id.startsWith("web:")) {
-        p.then((u) => {
-          if (!u && !net.online && covers.get(id) === p) covers.delete(id);
-        });
-      }
+      if (id.startsWith("web:")) p.then((u) => !u && missingWeb.add(id));
     }
     return p;
   }
