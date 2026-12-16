@@ -75,6 +75,7 @@ pub fn run() {
             web::web_play,
             web::web_queue,
             web::web_download,
+            web::web_cipher_fetch,
             web::playlists_get,
             web::playlist_save,
             web::playlist_delete,
