@@ -5,10 +5,12 @@
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
+  import { closeOnBack } from "../lib/back.svelte";
 
   let tab = $state<"albums" | "songs">("albums");
   let query = $state("");
   let album = $state<Album | null>(null);
+  closeOnBack(() => !!album, () => (album = null));
   let songsBox = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let viewH = $state(600);
@@ -236,7 +238,10 @@
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .salb { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
+    .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .ainfo h1 { font-size: 30px; }
     .lib { padding-top: 18px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .tools { flex: 1 1 100%; }

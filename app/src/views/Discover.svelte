@@ -266,7 +266,7 @@
   .more-head { margin: 22px 6px 10px; }
   .credit { margin: 26px 6px 0; font-size: 12px; max-width: 640px; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .disc { padding-top: 18px; }
     .bar { flex-wrap: wrap; gap: 10px; padding: 0 16px 14px; }
     .search { order: 3; flex: 1 1 100%; width: auto; }
