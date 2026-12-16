@@ -103,9 +103,11 @@
     }
   }
   async function readTextFile(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    // (grab the input now: after the await below the event no longer knows it)
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = ""; // so picking the same file again still counts
     if (f) importText = await f.text();
-    (e.currentTarget as HTMLInputElement).value = "";
   }
 </script>
 
