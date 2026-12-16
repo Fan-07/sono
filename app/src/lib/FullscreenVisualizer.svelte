@@ -6,6 +6,7 @@
   import { api } from "./api";
   import Icon from "./Icon.svelte";
   import Visualizer from "./Visualizer.svelte";
+  import { phone } from "./platform";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -39,6 +40,13 @@
       clearTimeout(timer);
       if (!wasFull) w.setFullscreen(false).catch(() => {});
     };
+  });
+
+  // phones: hide the status and navigation bars too, and keep the screen on while it shows
+  $effect(() => {
+    if (!phone) return;
+    api.phoneImmersive(true).catch(() => {});
+    return () => void api.phoneImmersive(false).catch(() => {});
   });
 
   function key(e: KeyboardEvent) {

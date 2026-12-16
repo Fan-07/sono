@@ -709,9 +709,16 @@ pub async fn update_check(app: AppHandle) -> Res<UpdateInfo> {
         Err(e) => Err(crate::connection::explain(&app, e)),
     })
     .await?;
+    let newer = up::is_newer(&latest, up::CURRENT);
+    // phones: only once the new Android app is attached to the release
+    #[cfg(target_os = "android")]
+    let newer = newer && {
+        let v = latest.clone();
+        blocking(move || Ok(up::android_apk_available(&v))).await?
+    };
     Ok(UpdateInfo {
         current: up::CURRENT,
-        newer: up::is_newer(&latest, up::CURRENT),
+        newer,
         page: up::release_page(&latest),
         command: (cfg!(desktop) && !cfg!(windows)).then_some(up::UPDATE_COMMAND),
         latest,
