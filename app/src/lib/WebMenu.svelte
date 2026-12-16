@@ -116,4 +116,18 @@
   .menu button:focus-visible { background: var(--surface-3); outline: none; }
   @keyframes pop { from { opacity: 0; transform: scale(0.94); } }
   @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
+
+  /* phones: a sheet along the bottom, easy to reach with a thumb */
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    .catcher { background: var(--scrim); }
+    .menu {
+      left: 8px !important; right: 8px; top: auto !important; bottom: 8px;
+      min-width: 0; padding: 10px 8px calc(10px + env(safe-area-inset-bottom, 0px));
+      border-radius: var(--r-l);
+      transform-origin: bottom center;
+      animation: sheet 220ms var(--ease-out);
+    }
+    .menu button { padding: 14px 16px; font-size: 16px; }
+    @keyframes sheet { from { transform: translateY(24px); opacity: 0; } }
+  }
 </style>

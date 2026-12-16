@@ -6,6 +6,7 @@ mod history;
 #[cfg(desktop)]
 mod media;
 mod phone;
+mod phone_media;
 mod state;
 mod web;
 
@@ -16,7 +17,10 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     // phones: fs opens the content:// links the file picker hands back, opener the browser
     #[cfg(mobile)]
-    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
+    let builder = builder
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(phone_media::init());
     builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
@@ -31,6 +35,8 @@ pub fn run() {
             state::spawn_ticker(app.handle().clone());
             #[cfg(desktop)]
             media::spawn(app.handle().clone());
+            #[cfg(mobile)]
+            phone_media::spawn(app.handle().clone());
             state::restore_session(app.handle());
             Ok(())
         })
@@ -69,6 +75,12 @@ pub fn run() {
             commands::restart_app,
             commands::open_github,
             phone::library_import,
+            phone::library_delete_own,
+            phone::storage_info,
+            phone::storage_clear_cache,
+            phone_media::phone_take_opened,
+            phone_media::phone_bars,
+            phone_media::phone_immersive,
             web::web_search,
             web::web_search_live,
             web::web_artist,
