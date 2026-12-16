@@ -61,6 +61,8 @@ pub struct WebState {
     music_dir: PathBuf,
     /// Cover art fetched this session, by album id.
     art: Mutex<HashMap<String, Option<String>>>,
+    /// Where the art is for songs that searches turned up, by song id.
+    seen_art: Mutex<HashMap<String, String>>,
 }
 
 /// Online songs played recently stay in the cache up to this size.
@@ -79,6 +81,7 @@ impl WebState {
             cache_dir: data_dir.join("stream-cache"),
             music_dir,
             art: Mutex::new(HashMap::new()),
+            seen_art: Mutex::new(HashMap::new()),
         };
         let dir = st.cache_dir.clone();
         std::thread::spawn(move || trim_cache(&dir, CACHE_LIMIT));
@@ -205,11 +208,11 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     if let Some(hit) = web.art.lock().unwrap().get(album_id) {
         return Some(hit.clone());
     }
-    let url = {
+    let url = web.seen_art.lock().unwrap().get(id).cloned().or_else(|| {
         let q = app.state::<AppState>();
         let q = q.queue.lock().unwrap();
         q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
-    }
+    })
     .or_else(|| {
         let pl = web.playlists.lock().unwrap();
         pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
@@ -241,42 +244,27 @@ fn image_data_url(url: &str) -> Option<String> {
     Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
-/// Art for a list of songs at once (search results), so the interface can show them all
-/// without asking one by one. Missing ones come back as null.
-#[tauri::command]
-pub async fn web_art(app: AppHandle, tracks: Vec<WebTrack>) -> Res<Vec<Option<String>>> {
-    blocking(move || {
-        let web = app.state::<WebState>();
-        let out: Vec<Option<String>> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = tracks
-                .iter()
-                .map(|t| {
-                    let key = format!("web:{}", t.id);
-                    let hit = web.art.lock().unwrap().get(&key).cloned();
-                    scope.spawn(move || match hit {
-                        Some(h) => h,
-                        None => t.art.as_deref().and_then(image_data_url),
-                    })
-                })
-                .collect();
-            jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
-        });
-        let mut art = web.art.lock().unwrap();
-        for (t, a) in tracks.iter().zip(&out) {
-            art.insert(format!("web:{}", t.id), a.clone());
-        }
-        Ok(out)
-    })
-    .await
-}
-
 // ---------------------------------------------------------------- search
+
+fn remember_art(app: &AppHandle, found: Found) -> Found {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    if seen.len() > 5000 {
+        seen.clear();
+    }
+    for t in &found.tracks {
+        if let Some(a) = &t.art {
+            seen.insert(t.id.clone(), a.clone());
+        }
+    }
+    found
+}
 
 #[tauri::command]
 pub async fn web_search(app: AppHandle, query: String, sources: Option<Sources>) -> Res<Found> {
     blocking(move || {
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
-        Ok(online::search(&query, &sources.unwrap_or_else(Sources::all), &keys))
+        Ok(remember_art(&app, online::search(&query, &sources.unwrap_or_else(Sources::all), &keys)))
     })
     .await
 }
@@ -285,7 +273,7 @@ pub async fn web_search(app: AppHandle, query: String, sources: Option<Sources>)
 pub async fn web_suggest(app: AppHandle, taste: Vec<String>) -> Res<Found> {
     blocking(move || {
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
-        Ok(online::suggest(&taste, &keys))
+        Ok(remember_art(&app, online::suggest(&taste, &keys)))
     })
     .await
 }

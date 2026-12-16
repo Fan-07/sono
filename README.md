@@ -76,16 +76,20 @@ The install script takes a couple of options after `sh -s --`: `--user` puts Son
 
 ## The app
 
-Four places, all in the rail on the left. Nothing important is hidden in menus.
+Six places, all in the rail on the left. Nothing important is hidden in menus.
 
 | screen | what happens there |
 |---|---|
 | **Listen** | what's playing, the visualizer, the wiggly progress bar, Up next. drop files anywhere to play them |
 | **Library** | add a music folder once and Sono sorts it into albums (it only reads, nothing gets moved). right-click a song for **Play next** / **Add to queue** |
+| **Discover** | the free public library. search for anything and play it, or download it for free (where the artist allows it; most do). put a few words in **Your taste** (like `lofi, jazz, Bonobo`) and **For you** picks songs to match |
+| **Playlists** | make playlists with a name, an emoji or your own picture, and a description. mix your own files with songs from Discover, drag to reorder. **Import** turns a public Spotify or YouTube Music playlist link (or a pasted list of songs) into a Sono playlist |
 | **Cipher** | **Hide**: pick a song, write a message, save. **Reveal**: open a song and see what's in it |
 | **Settings** | light / dark / follow the system, your music folders, whether `sono` is installed |
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
+
+**Where the free music comes from:** [Audius](https://audius.co) (artists upload their own music to stream free), the [Internet Archive](https://archive.org/details/audio) (Creative Commons and public-domain music, plus live recordings from bands that allow taping) and, if you paste a free key in Discover's settings, [Jamendo](https://www.jamendo.com) (Creative Commons). No ads, no account. Imported Spotify/YouTube playlists are only read as a list of song names: each song is then looked up on those free libraries, and nothing is ever taken from Spotify or YouTube themselves. So a big-label hit usually won't be found (it isn't free anywhere); it stays in the playlist greyed out, and **Find missing** looks again later. Downloads land in `Music/Sono` and show up in your Library.
 
 Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 
