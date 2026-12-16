@@ -254,4 +254,11 @@
   .empty p { margin: 8px 0 0; }
   .more-head { margin: 22px 6px 10px; }
   .credit { margin: 26px 6px 0; font-size: 12px; max-width: 640px; }
+
+  @media (max-width: 700px) {
+    .disc { padding-top: 18px; }
+    .bar { flex-wrap: wrap; gap: 10px; padding: 0 16px 14px; }
+    .search { order: 3; flex: 1 1 100%; width: auto; }
+    .body { padding: 0 10px 18px; }
+  }
 </style>

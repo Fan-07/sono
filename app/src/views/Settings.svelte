@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
   import { app, type ThemeChoice } from "../lib/store.svelte";
   import { api, type CliStatus } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import { forgetCovers } from "../lib/Cover.svelte";
+  import { phone } from "../lib/platform";
 
   let cli = $state<CliStatus | null>(null);
   $effect(() => {
+    // (on phones this only tells the version)
     api.cliStatus().then((c) => (cli = c)).catch(() => {});
   });
 
@@ -16,10 +17,7 @@
     { id: "dark", label: "Dark" },
   ];
 
-  async function addFolder() {
-    const dir = await open({ directory: true, title: "Add a music folder" });
-    if (typeof dir === "string") await app.withLibrary(api.libraryAddFolder(dir));
-  }
+  const addFolder = () => app.addMusic();
   let checking = $state(false);
   let checked = $state(false);
   async function checkNow() {
@@ -49,10 +47,14 @@
         {/each}
       </div>
     </div>
+    <div class="row narrow-only">
+      <span>Colours, fonts and the visualizer</span>
+      <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Themes</button>
+    </div>
   </div>
 
   <div class="group">
-    <h2>Music folders</h2>
+    <h2>{phone ? "Your songs" : "Music folders"}</h2>
     {#each app.library.folders as f (f)}
       <div class="row folder">
         <Icon name="folder" size={20} />
@@ -65,10 +67,10 @@
         </button>
       </div>
     {:else}
-      <p class="muted">No folders yet. Sono only reads them; nothing is copied or changed.</p>
+      <p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>
     {/each}
     <div class="btns">
-      <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />Add folder</button>
+      <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />{phone ? "Add songs" : "Add folder"}</button>
       {#if app.library.folders.length}
         <button class="btn tonal small" onclick={rescan} disabled={app.libraryBusy}>
           <Icon name="refresh" size={16} />{app.libraryBusy ? "Scanning…" : "Scan again"}
@@ -113,6 +115,7 @@
     </div>
   </div>
 
+  {#if !phone}
   <div class="group">
     <h2>Terminal extra</h2>
     {#if cli?.path}
@@ -127,6 +130,8 @@ sono graph song.sono.wav</code></pre>
     {/if}
   </div>
 
+  {/if}
+
   <div class="group">
     <h2>About</h2>
     <p>Sono {cli?.version ?? ""}. Free and open source under the MIT license.</p>
@@ -136,6 +141,8 @@ sono graph song.sono.wav</code></pre>
 
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
+  .narrow-only { display: none; }
+  @media (max-width: 700px) { .narrow-only { display: flex; } }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
@@ -162,4 +169,10 @@ sono graph song.sono.wav</code></pre>
   .utext { flex: 1; }
   pre { margin: 0 0 10px; padding: 14px 18px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto; user-select: text; -webkit-user-select: text; }
   pre code { background: none; padding: 0; line-height: 1.7; }
+
+  @media (max-width: 700px) {
+    .settings { padding: 18px 16px 28px; }
+    .row { flex-wrap: wrap; row-gap: 6px; }
+    .update-box { flex-wrap: wrap; }
+  }
 </style>

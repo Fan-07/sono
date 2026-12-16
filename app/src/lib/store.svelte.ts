@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
+import { phone, AUDIO_EXTENSIONS } from "./platform";
+import { open } from "@tauri-apps/plugin-dialog";
 
 export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
@@ -135,7 +137,9 @@ class App {
     this.updating = true;
     try {
       await api.updateInstall(u.latest);
-      if (u.command) {
+      if (phone) {
+        this.say("Your browser is downloading the new Sono. Open it when it's done to update.");
+      } else if (u.command) {
         this.updated = u.latest;
       } else {
         this.say("The installer is open. Follow it and Sono updates itself.");
@@ -146,6 +150,21 @@ class App {
     } finally {
       this.updating = false;
     }
+  }
+
+  /** Add music to the library: a folder on computers, songs picked one by one on phones
+   *  (they're copied into Sono, because phones don't let apps read folders). */
+  async addMusic() {
+    if (phone) {
+      const picked = await open({ multiple: true, title: "Add songs", filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }] });
+      if (picked && picked.length) {
+        await this.withLibrary(api.libraryImport(picked));
+        this.say(`Added ${picked.length} song${picked.length === 1 ? "" : "s"}`);
+      }
+      return;
+    }
+    const dir = await open({ directory: true, title: "Add a music folder" });
+    if (typeof dir === "string") await this.withLibrary(api.libraryAddFolder(dir));
   }
 
   setAutoUpdateCheck(on: boolean) {

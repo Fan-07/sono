@@ -39,4 +39,9 @@
   .cipher { height: 100%; display: flex; flex-direction: column; padding: 28px 36px 24px; gap: 20px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+  @media (max-width: 700px) {
+    .cipher { padding: 18px 16px 16px; gap: 14px; }
+    header { flex-wrap: wrap; }
+  }
 </style>

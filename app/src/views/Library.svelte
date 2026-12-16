@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/store.svelte";
   import { api, type Album, type Track } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
+  import { phone } from "../lib/platform";
 
   let tab = $state<"albums" | "songs">("albums");
   let query = $state("");
@@ -36,10 +36,7 @@
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
   const visible = $derived(songs.slice(first, first + Math.ceil(viewH / ROW) + 16));
 
-  async function addFolder() {
-    const dir = await open({ directory: true, title: "Add a music folder" });
-    if (typeof dir === "string") await app.withLibrary(api.libraryAddFolder(dir));
-  }
+  const addFolder = () => app.addMusic();
 
   function playList(list: Track[], start: number) {
     app.apply(api.playTracks(list.map((t) => t.id), start));
@@ -96,7 +93,7 @@
           </label>
         {/if}
         <button class="btn tonal" onclick={addFolder} disabled={app.libraryBusy}>
-          <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : "Add folder"}
+          <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : phone ? "Add songs" : "Add folder"}
         </button>
       </div>
     </header>
@@ -108,8 +105,13 @@
           <p class="muted">Reading tags and covers. Big folders take a minute.</p>
         {:else}
           <h2>Your library is empty</h2>
-          <p class="muted">Add a folder of music and Sono will sort it into albums. Nothing is copied or moved.</p>
-          <button class="btn" onclick={addFolder}><Icon name="folder" size={18} />Add a music folder</button>
+          {#if phone}
+            <p class="muted">Add songs from your phone and Sono will sort them into albums. Or find free music in Discover.</p>
+            <button class="btn" onclick={addFolder}><Icon name="plus" size={18} />Add songs</button>
+          {:else}
+            <p class="muted">Add a folder of music and Sono will sort it into albums. Nothing is copied or moved.</p>
+            <button class="btn" onclick={addFolder}><Icon name="folder" size={18} />Add a music folder</button>
+          {/if}
         {/if}
       </div>
     {:else}
@@ -233,4 +235,14 @@
   .st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .salb { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  @media (max-width: 700px) {
+    .lib { padding-top: 18px; }
+    .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
+    .tools { flex: 1 1 100%; }
+    .search { flex: 1 1 0; width: 0; min-width: 0; }
+    .body { padding: 0 16px 18px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    .empty { padding: 24px 16px; }
+  }
 </style>
