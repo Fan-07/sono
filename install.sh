@@ -100,7 +100,7 @@ need_root() {
 
 # --- the ways to install -----------------------------------------------------------------
 install_pacman() {
-  say "downloading Sono $VER…"
+  say "downloading Sono ${VER}…"
   # download it ourselves: given a link, pacman also wants a .sig signature file next to it,
   # which GitHub releases don't have. A downloaded file installs fine without one.
   pkg="sono-bin-$VER-1-x86_64.pkg.tar.zst"
@@ -113,7 +113,7 @@ install_pacman() {
 }
 
 install_apt() {
-  say "downloading Sono $VER…"
+  say "downloading Sono ${VER}…"
   fetch "$DL/Sono_${VER}_amd64.deb" "$TMP/Sono_${VER}_amd64.deb"
   chmod 644 "$TMP/Sono_${VER}_amd64.deb"
   say "installing with apt (it grabs any missing libraries)…"
@@ -132,7 +132,7 @@ install_dnf() {
 }
 
 install_zypper() {
-  say "downloading Sono $VER…"
+  say "downloading Sono ${VER}…"
   fetch "$(rpm_url)" "$TMP/sono.rpm"
   say "installing with zypper (it grabs any missing libraries)…"
   $SUDO zypper --non-interactive install --allow-unsigned-rpm "$TMP/sono.rpm"
@@ -218,7 +218,7 @@ install_mac() {
 
   apps="$(mac_app_dir)"
   mkdir -p "$apps"
-  say "putting Sono.app in $apps…"
+  say "putting Sono.app in ${apps}…"
   # copy next to the old one first, then swap: a failed copy leaves the old Sono working.
   # A Sono that's open keeps running the old version until it restarts.
   rm -rf "$apps/.Sono.app.new"
