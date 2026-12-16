@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open)
+// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &offline=1 (no internet)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -33,6 +33,7 @@ const status: Status = {
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
 const locked = q.get("locked") === "1";
+const offline = q.get("offline") === "1";
 const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: locked, bytes: locked ? 71 : 35, confidence: 0.93 }));
 
 // simple generated album art, so the library has something to show
@@ -145,12 +146,18 @@ mockIPC(
       case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
       case "update_install": return null;
       case "open_github": case "restart_app": return null;
+      // ?offline=1: no internet. The online bits fail the way the real backend does.
+      case "net_check": case "net_online": return !offline;
+      case "web_offline_ready": return (a.tracks as { id: string }[]).filter((_, i) => i % 2 === 0).map((t) => t.id);
       case "web_search": {
+        if (offline) throw { code: "offline", message: "You're offline. Your own songs and anything you've saved still play; online songs come back when the internet does." };
         const want = String(a.query).toLowerCase();
         const top = webTracks.filter((t) => t.artist.toLowerCase() === want);
         return { tracks: [...top, ...webTracks.filter((t) => !top.includes(t))], failed: [] };
       }
-      case "web_suggest": return { tracks: webTracks, failed: [] };
+      case "web_suggest":
+        if (offline) throw { code: "offline", message: "You're offline. Your own songs and anything you've saved still play; online songs come back when the internet does." };
+        return { tracks: webTracks, failed: [] };
       case "web_keys_get": return { jamendo: null };
       case "playlists_get": return playlists;
       case "playlist_save": {
@@ -180,6 +187,10 @@ if (q.get("open")) {
   const { web } = await import("../src/lib/web.svelte");
   await web.init();
   web.openId = q.get("open");
+}
+if (offline) {
+  const { net } = await import("../src/lib/net.svelte");
+  net.set(false);
 }
 if (screen === "cipher" && !q.get("empty")) {
   const mode = (q.get("mode") ?? "reveal") as "reveal" | "hide";

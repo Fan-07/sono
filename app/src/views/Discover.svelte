@@ -6,6 +6,8 @@
   import { webapi, type Found, type Sources } from "../lib/webapi";
   import Icon from "../lib/Icon.svelte";
   import WebRow from "../lib/WebRow.svelte";
+  import OfflineNote from "../lib/OfflineNote.svelte";
+  import { net } from "../lib/net.svelte";
 
   let query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
   let results = $state<Found | null>(null);
@@ -35,8 +37,15 @@
   });
   // keep the last search when coming back to this screen
   $effect(() => {
-    if (query.trim() && !results && !searching) search();
+    if (query.trim() && !results && !searching && net.online) search();
   });
+  // back online: carry on where things were
+  $effect(() =>
+    net.onBack(() => {
+      if (web.forYou && !web.forYou.tracks.length) web.loadForYou(true);
+      if (query.trim() && (!results || !results.tracks.length)) search();
+    }),
+  );
 
   let seq = 0;
   async function search() {
@@ -123,7 +132,9 @@
   {/if}
 
   <div class="scroll body">
-    {#if query.trim() && (results || searching)}
+    {#if !net.online && !(query.trim() ? results?.tracks.length : web.forYou?.tracks.length)}
+      <OfflineNote what="Discover" />
+    {:else if query.trim() && (results || searching)}
       {#if searching && !results?.tracks.length}
         <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
       {:else if results}

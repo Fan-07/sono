@@ -59,6 +59,8 @@ class Web {
     this.forYouFor = key;
     this.forYou = null;
     const f = await app.run(webapi.suggest(this.tasteWords));
+    // (offline: an empty answer; the Discover screen shows its offline note, and asks again
+    // once the internet's back)
     if (this.forYouFor === key) this.forYou = f ?? { tracks: [], failed: ["everything"] };
   }
 
