@@ -287,10 +287,27 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
 
 /// Skip to the next track (wrapping round unless repeat is off). Shared with the media keys.
 pub fn go_next(app: &AppHandle) -> Result<(), String> {
-    let to = app.state::<AppState>().queue.lock().unwrap().next_index();
+    let st = app.state::<AppState>();
+    let (to, n) = {
+        let q = st.queue.lock().unwrap();
+        (q.next_index(), q.items.len())
+    };
     match to {
         Some(to) => state::start(app, to),
-        None => Ok(()),
+        None if n == 0 => Ok(()),
+        // the last song with repeat off: Next used to do nothing here, which felt broken.
+        // Go back round to the top instead (or start a lone song over).
+        None if n == 1 => {
+            let e = st.engine()?;
+            e.seek_to(0.0);
+            e.play();
+            let _ = app.emit("sono://status", state::status(&st));
+            Ok(())
+        }
+        None => {
+            let _ = app.emit("sono://toast", "Back to the start of the queue");
+            state::start(app, 0)
+        }
     }
 }
 
@@ -341,6 +358,15 @@ pub fn seek(st: State<'_, AppState>, seconds: f64) -> Res<()> {
 pub fn set_volume(st: State<'_, AppState>, volume: f32) -> Res<()> {
     st.engine().map_err(fail)?.set_volume(volume);
     Ok(())
+}
+
+/// Play faster or slower: 1.0 is normal, from 0.1 to 10.
+#[tauri::command]
+pub fn set_speed(app: AppHandle, st: State<'_, AppState>, speed: f64) -> Res<Status> {
+    st.engine().map_err(fail)?.set_speed(speed);
+    let s = state::status(&st);
+    let _ = app.emit("sono://status", s.clone());
+    Ok(s)
 }
 
 #[tauri::command]
