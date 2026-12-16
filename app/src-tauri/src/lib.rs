@@ -40,6 +40,7 @@ pub fn run() {
             commands::seek,
             commands::set_visuals,
             commands::set_volume,
+            commands::set_speed,
             commands::set_shuffle,
             commands::set_repeat,
             commands::status,
