@@ -12,9 +12,12 @@
   import * as fmt from "../lib/format";
   import { closeOnBack } from "../lib/back.svelte";
   import { phone } from "../lib/platform";
+  import { swipe } from "../lib/swipe";
 
   let queueOpen = $state(false);
   let fullscreen = $state(false);
+  /** Phones: how far the song's name is being swiped (to skip). */
+  let pull = $state(0);
   closeOnBack(() => queueOpen, () => (queueOpen = false));
   closeOnBack(() => fullscreen, () => (fullscreen = false));
 
@@ -67,7 +70,7 @@
   </div>
 
   {#if t}
-    <div class="now">
+    <div class="now" use:swipe={{ onswipe: (d) => app.skip(d), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
       <Cover id={t.album_id} size="72px" radius="18px" />
       <div class="meta">
         <h1 class="title" title={t.title}>{t.title}</h1>
@@ -280,4 +283,7 @@
     .listen { overflow-y: auto; }
     .stage { flex: none; height: 150px; min-height: 0; }
   }
+  /* phones: swipe the song sideways to skip; it springs back when let go */
+  .now { transition: translate 260ms var(--ease-out); }
+  .now.pulling { transition: none; }
 </style>
