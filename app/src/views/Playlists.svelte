@@ -316,7 +316,8 @@
   .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
   li:hover .acts, .acts:focus-within { opacity: 1; }
   .acts .icon-btn { width: 36px; height: 36px; }
-  @media (hover: none) { .acts, .grip { opacity: 1; } }
+  /* touch screens: the ⋯ and × always show; dragging to reorder needs a mouse, so no grip */
+  @media (hover: none) { .acts { opacity: 1; } .grip { display: none; } }
 
   @media (max-width: 700px) {
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
