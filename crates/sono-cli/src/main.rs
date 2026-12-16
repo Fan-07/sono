@@ -44,6 +44,15 @@ enum Command {
     },
     /// List audio output devices
     Devices,
+    /// Update Sono to the newest version
+    Update {
+        /// Only say whether there's a newer version
+        #[arg(long)]
+        check: bool,
+        /// Reinstall even if this is already the newest version
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(clap::Args, Default)]
@@ -166,6 +175,7 @@ fn main() {
         Some(Command::Graph(a)) => graph::run(a),
         Some(Command::Capacity { file, band }) => commands::capacity(&file, band),
         Some(Command::Devices) => commands::devices(),
+        Some(Command::Update { check, force }) => commands::update(check, force),
     };
     if let Err(e) = result {
         eprintln!("{} {e:#}", style::paint_err("sono:"));

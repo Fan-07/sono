@@ -33,6 +33,7 @@ export type HideRequest = {
 };
 export type HideResult = { out: string; copies: number; message_bytes: number; capacity: number };
 export type CliStatus = { path: string | null; version: string };
+export type UpdateInfo = { current: string; latest: string; newer: boolean; page: string; command: string | null };
 
 /** What the backend sends when something goes wrong. */
 export type Fail = { code: string; message: string };
@@ -76,4 +77,8 @@ export const api = {
   hide: (req: HideRequest) => invoke<HideResult>("hide", { req }),
   cliStatus: () => invoke<CliStatus>("cli_status"),
   fileInfo: (path: string) => invoke<{ name: string; size: number }>("file_info", { path }),
+  updateCheck: () => invoke<UpdateInfo>("update_check"),
+  /** Windows only: downloads the newest installer and opens it. */
+  updateInstall: (version: string) => invoke<void>("update_install", { version }),
+  openGithub: (url: string) => invoke<void>("open_github", { url }),
 };
