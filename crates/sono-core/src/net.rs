@@ -9,6 +9,7 @@ use std::time::Duration;
 fn agent(timeout: Duration) -> ureq::Agent {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
+        #[allow(deprecated)] // ring builds anywhere with just the NDK; aws-lc needs more tooling
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
     ureq::Agent::config_builder()
