@@ -150,7 +150,8 @@
             {@const lt = it.local ? byPath.get(it.local) : undefined}
             {@const away = kind === "web" && !!ready && !ready.has(it.web!.id)}
             <li
-              class:over={dragOver === n && dragFrom !== n}
+              class:over={dragOver === n && dragFrom !== null && dragFrom > n}
+              class:under={dragOver === n && dragFrom !== null && dragFrom < n}
               class:dragging={dragFrom === n}
               draggable="true"
               ondragstart={(e) => { dragFrom = n; e.dataTransfer?.setData("text/plain", String(n)); }}
@@ -294,7 +295,9 @@
   .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }
   li { position: relative; display: flex; align-items: center; border-radius: 14px; }
   li:hover { background: var(--surface-3); }
+  /* the line shows where the song lands: above when moving up, below when moving down */
   li.over { box-shadow: inset 0 2px 0 var(--ink); }
+  li.under { box-shadow: inset 0 -2px 0 var(--ink); }
   li.dragging { opacity: 0.4; }
   .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; height: 56px; text-align: left; border-radius: 14px; }
   .trow.missing { cursor: default; }
