@@ -12,9 +12,12 @@ authors = ["Fan-07"]
 
 [profile.dev]
 opt-level = 1
+# line numbers in backtraces, but no full debug info: keeps target/ tens of GB smaller
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2   # decoding, FFTs and Argon2 are painfully slow unoptimised, even in tests
+debug = false   # nobody steps through other people's crates; this is most of target/'s size
 
 [profile.release]
 # fat LTO + one codegen unit: ~22% smaller binaries for a slower release build
