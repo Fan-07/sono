@@ -83,7 +83,8 @@ export function artistArtId(a: { name: string }): string {
 
 /** Letters and digits only, lowercase, accents dropped: like `search::squash` in Rust. */
 export function squashName(s: string): string {
-  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[&+]/g, "and").replace(/ß/g, "ss").replace(/(\p{L})\$|\$(\p{L})/gu, "$1s$2").replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 /** Wait until typing pauses: how long, in ms, for a search of this length. Short searches
