@@ -1,12 +1,19 @@
 <script lang="ts" module>
   import { api } from "./api";
-  // One request per album for the whole session.
+  import { net } from "./net.svelte";
+  // One request per album for the whole session. Online songs' covers that didn't come
+  // (maybe there was no internet) are asked for again once the internet's back.
   const covers = new Map<string, Promise<string | null>>();
   export function coverFor(id: string): Promise<string | null> {
     let p = covers.get(id);
     if (!p) {
       p = api.cover(id).catch(() => null);
       covers.set(id, p);
+      if (id.startsWith("web:")) {
+        p.then((u) => {
+          if (!u && !net.online && covers.get(id) === p) covers.delete(id);
+        });
+      }
     }
     return p;
   }
@@ -16,16 +23,22 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   // Album art, or, when there is none, a dot pattern drawn from the album's id so every
   // album still looks like itself.
   let { id, size = "100%", radius = "var(--r-m)" }: { id: string; size?: string; radius?: string } = $props();
 
   let url = $state<string | null>(null);
+  let shown = "";
   let el: HTMLDivElement;
 
   $effect(() => {
     const want = id;
-    url = null;
+    void net.online; // runs again when the internet's back, for a cover that's still missing
+    if (shown !== want) {
+      url = null;
+      shown = want;
+    } else if (untrack(() => url)) return;
     let live = true;
     const io = new IntersectionObserver((entries) => {
       if (!entries.some((e) => e.isIntersecting)) return;
