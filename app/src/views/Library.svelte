@@ -238,7 +238,7 @@
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .salb { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
     .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .ainfo h1 { font-size: 30px; }

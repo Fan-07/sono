@@ -118,7 +118,7 @@
   @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
 
   /* phones: a sheet along the bottom, easy to reach with a thumb */
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .catcher { background: var(--scrim); }
     .menu {
       left: 8px !important; right: 8px; top: auto !important; bottom: 8px;

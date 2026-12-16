@@ -154,7 +154,7 @@ sono graph song.sono.wav</code></pre>
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
   .narrow-only { display: none; }
-  @media (max-width: 700px) { .narrow-only { display: flex; } }
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) { .narrow-only { display: flex; } }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
@@ -182,7 +182,7 @@ sono graph song.sono.wav</code></pre>
   pre { margin: 0 0 10px; padding: 14px 18px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto; user-select: text; -webkit-user-select: text; }
   pre code { background: none; padding: 0; line-height: 1.7; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .settings { padding: 18px 16px 28px; }
     .row { flex-wrap: wrap; row-gap: 6px; }
     .update-box { flex-wrap: wrap; }
