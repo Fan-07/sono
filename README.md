@@ -63,7 +63,7 @@ Everything is on the [releases page](https://github.com/Fan-07/sono/releases/lat
 | you're on | download | then |
 |---|---|---|
 | Ubuntu, Debian, Mint, Pop!_OS | `Sono_x.y.z_amd64.deb` | `sudo apt install ./Sono_*_amd64.deb` |
-| Arch, Manjaro, EndeavourOS | `sono-bin-x.y.z-1-x86_64.pkg.tar.zst` | `sudo pacman -U` + the file (or paste its link straight in) |
+| Arch, Manjaro, EndeavourOS | `sono-bin-x.y.z-1-x86_64.pkg.tar.zst` | `sudo pacman -U` + the downloaded file |
 | Fedora, openSUSE | `Sono-x.y.z-1.x86_64.rpm` | `sudo dnf install ./Sono-*.rpm` (from 1.3 on) |
 | any other Linux | `Sono_x.y.z_amd64.AppImage` | `chmod +x` it and double-click |
 | terminal only, no app | `sono-terminal-only-…` zip / tar.gz | put `sono` (or `sono.exe`) somewhere on your PATH |
