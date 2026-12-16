@@ -140,7 +140,7 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
             };
             let _ = controls.set_playback(playback);
         }
-        expected = s.position + if s.playing { tick.as_secs_f64() } else { 0.0 };
+        expected = s.position + if s.playing { tick.as_secs_f64() * s.speed } else { 0.0 };
     }
 }
 
