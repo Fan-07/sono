@@ -296,4 +296,11 @@
   li:hover .acts, .acts:focus-within { opacity: 1; }
   .acts .icon-btn { width: 36px; height: 36px; }
   @media (hover: none) { .acts, .grip { opacity: 1; } }
+
+  @media (max-width: 700px) {
+    .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
+    .body { padding: 0 16px 18px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    .where { display: none; }
+  }
 </style>
