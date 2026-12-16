@@ -94,6 +94,79 @@ pub fn start_windows_installer(version: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a program is on PATH.
+pub fn on_path(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+}
+
+/// Whether Sono was installed into the home folder (the AppImage way), which needs no password
+/// to update. install.sh leaves this note behind when it does that.
+pub fn is_home_install() -> bool {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")));
+    data.is_some_and(|d| d.join("sono/installed").is_file())
+}
+
+/// The shell line that installs `version` with install.sh.
+pub fn install_line(version: &str) -> Result<String, String> {
+    let fetch = if on_path("curl") {
+        "curl -fsSL"
+    } else if on_path("wget") {
+        "wget -qO-"
+    } else {
+        return Err("please install curl first".into());
+    };
+    Ok(format!("{fetch} {INSTALL_SCRIPT_URL} | sh -s -- --version v{version}"))
+}
+
+/// Linux, from the app: runs install.sh for `version` without a terminal. Updating the system
+/// package needs the password, which `pkexec` asks for in a normal pop-up window.
+/// Returns once the new version is installed; Sono has to restart to run it.
+pub fn run_linux_update(version: &str) -> Result<(), String> {
+    let line = install_line(version)?;
+    let mut cmd = if is_home_install() {
+        let mut c = Command::new("sh");
+        c.args(["-c", &line]);
+        c
+    } else if on_path("pkexec") {
+        let mut c = Command::new("pkexec");
+        c.args(["sh", "-c", &line]);
+        c
+    } else {
+        return Err(format!("run `{UPDATE_COMMAND}` in a terminal to update"));
+    };
+    let out = cmd.output().map_err(|e| format!("couldn't start the update ({e})"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // pkexec: 126 = the password window was closed, 127 = not allowed
+    if matches!(out.status.code(), Some(126 | 127)) && !is_home_install() {
+        return Err("update cancelled".into());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let last = err.lines().rev().map(strip_colors).find(|l| !l.is_empty()).unwrap_or_default();
+    Err(format!("the update didn't finish: {last}. Try `{UPDATE_COMMAND}` in a terminal"))
+}
+
+/// Drops terminal colour codes (ESC [ ... m) from a line.
+fn strip_colors(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
 /// Opens a web page in the default browser.
 pub fn open_in_browser(url: &str) -> Result<(), String> {
     let mut c = if cfg!(windows) {
@@ -123,6 +196,11 @@ mod tests {
         // no releases yet: GitHub sends you to the plain releases list
         assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases"), None);
         assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/nightly"), None);
+    }
+
+    #[test]
+    fn strips_terminal_colours() {
+        assert_eq!(strip_colors("\u{1b}[1;31msono:\u{1b}[0m no network"), "sono: no network");
     }
 
     #[test]

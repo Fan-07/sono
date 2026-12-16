@@ -21,11 +21,12 @@
     if (typeof dir === "string") await app.withLibrary(api.libraryAddFolder(dir));
   }
   let checking = $state(false);
+  let checked = $state(false);
   async function checkNow() {
     checking = true;
     const info = await app.checkForUpdate(true);
     checking = false;
-    if (info && !info.newer) app.say(`You have the newest Sono (${info.current})`);
+    checked = !!info && !info.newer;
   }
 
   async function rescan() {
@@ -76,19 +77,39 @@
     </div>
   </div>
 
-  <div class="group">
+  <div class="group" id="updates">
     <h2>Updates</h2>
+    {#if app.updated}
+      <div class="update-box">
+        <span class="dot"></span>
+        <span class="utext"><strong>Sono {app.updated} is installed.</strong> Restart to start using it.</span>
+        <button class="btn small" onclick={() => app.run(api.restartApp())}>Restart now</button>
+      </div>
+    {:else if app.update}
+      <div class="update-box">
+        <span class="dot"></span>
+        <span class="utext"><strong>Sono {app.update.latest} is out.</strong> You have {app.update.current}.</span>
+        <button class="btn small" onclick={() => app.installUpdate()} disabled={app.updating}>
+          {app.updating ? "Updating…" : "Update now"}
+        </button>
+      </div>
+      {#if app.update.command}
+        <p class="faint small">Or run <code>{app.update.command}</code> in a terminal.</p>
+      {/if}
+    {:else}
+      <div class="row">
+        <span>You have Sono {cli?.version ?? ""}{checked ? ", the newest version" : ""}.</span>
+        <button class="btn tonal small" onclick={checkNow} disabled={checking}>
+          <Icon name="refresh" size={16} />{checking ? "Checking…" : "Check for updates"}
+        </button>
+      </div>
+    {/if}
     <div class="row">
-      <span>Look for new versions when Sono starts</span>
-      <div class="seg" role="group" aria-label="Look for new versions">
+      <span>Look for new versions by itself</span>
+      <div class="seg" role="group" aria-label="Look for new versions by itself">
         <button aria-pressed={app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(true)}>On</button>
         <button aria-pressed={!app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(false)}>Off</button>
       </div>
-    </div>
-    <div class="btns">
-      <button class="btn tonal small" onclick={checkNow} disabled={checking}>
-        <Icon name="refresh" size={16} />{checking ? "Checking…" : "Check now"}
-      </button>
     </div>
   </div>
 
@@ -127,6 +148,18 @@ sono graph song.sono.wav</code></pre>
   p { margin: 0 0 10px; max-width: 64ch; }
   .small { font-size: 13px; }
   code { font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace; font-size: 13px; background: var(--surface-3); padding: 1px 6px; border-radius: 6px; }
+  .update-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 10px 10px 16px;
+    margin-bottom: 8px;
+    border-radius: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .update-box .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
+  .utext { flex: 1; }
   pre { margin: 0 0 10px; padding: 14px 18px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto; user-select: text; -webkit-user-select: text; }
   pre code { background: none; padding: 0; line-height: 1.7; }
 </style>

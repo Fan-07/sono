@@ -26,10 +26,10 @@ Either way you get the Sono app in your app menu, plus its terminal version, the
 
 ### Updating
 
-Sono checks for new versions when it starts (at most once a day, and you can turn that off in Settings). When there's one, a small card shows up in the corner.
+Sono looks for a new version when it starts, and every few hours while it's open (you can turn that off in Settings). When there's one, a small card shows up in the corner and a red dot appears on **Settings**. Click **Update now**, either on the card or in Settings → Updates.
 
-- **Linux:** run `sono update`. It does the same install again with the newest version.
-- **Windows:** click **Update now** on the card, or run `sono update`.
+- **Linux:** Sono installs the update itself. It may ask for your password in a pop-up, and then offers to restart. You can also run `sono update` in a terminal.
+- **Windows:** the new installer opens, and you click through it.
 
 ### Uninstalling
 
@@ -149,6 +149,8 @@ npm run tauri build     # the real installers, in target/release/bundle (slow: i
 ```
 
 `cargo run -p sono-cli -- --help` runs the terminal version from source.
+
+**Releases happen by themselves.** Every push to `main` that changes more than text gets the next version number (1.3.0 → 1.3.1), its installers are built on GitHub, and once they're all there everyone's Sono offers the update. That takes about 20 minutes. A push that only touches README, `.md` files or `docs/` doesn't make a release, and neither does a push with `[skip release]` in its commit message. For a bigger jump, run `python3 scripts/set-version.py 1.4.0` and push that.
 
 | folder | what's in it |
 |---|---|

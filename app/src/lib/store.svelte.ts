@@ -12,6 +12,9 @@ const emptyStatus: Status = {
   shuffle: false, repeat: "off", index: 0, count: 0, loading: false, up_next: [], hidden: null,
 };
 
+/** How often Sono looks for a new version while it's open (and at most, between starts). */
+const UPDATE_EVERY = 3 * 60 * 60 * 1000;
+
 class App {
   screen = $state<Screen>("listen");
   status = $state<Status>(emptyStatus);
@@ -29,8 +32,14 @@ class App {
   cipherMode = $state<"reveal" | "hide">("reveal");
   /** The file open in Reveal, kept while switching screens. */
   cipher = $state<CipherInfo | null>(null);
-  /** A newer Sono, when one was found and not waved away: shows the update card. */
+  /** A newer Sono, when one was found and not skipped: Settings offers it, with a dot on the rail. */
   update = $state<UpdateInfo | null>(null);
+  /** Whether the corner card about it is showing. */
+  updateCard = $state(false);
+  /** Installing an update right now. */
+  updating = $state(false);
+  /** The version that just got installed; Sono needs a restart to run it. */
+  updated = $state<string | null>(null);
   /** Whether Sono looks for a new version by itself (once a day, at start). */
   autoUpdateCheck = $state(localStorage.getItem("sono.updates") !== "off");
 
@@ -77,25 +86,31 @@ class App {
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
     this.library = await api.libraryGet();
-    // look for a new version a little after start, so it never slows opening the window
+    // look for a new version a little after start, so it never slows opening the window,
+    // then every few hours while Sono stays open
     setTimeout(() => this.checkForUpdate(false), 4000);
+    setInterval(() => this.checkForUpdate(false), UPDATE_EVERY);
   }
 
   /**
    * Asks GitHub whether a newer Sono is out. On its own (manual = false) it does this at most
-   * once a day and stays quiet about versions the person chose to skip. Never throws.
+   * every few hours and stays quiet about versions the person chose to skip. Never throws.
    */
   async checkForUpdate(manual: boolean): Promise<UpdateInfo | null> {
     if (!manual) {
       if (!this.autoUpdateCheck) return null;
       const last = Number(localStorage.getItem("sono.updates.checkedAt") ?? 0);
-      if (Date.now() - last < 24 * 60 * 60 * 1000) return null;
+      if (Date.now() - last < UPDATE_EVERY - 60_000) return null;
     }
     try {
       const info = await api.updateCheck();
       localStorage.setItem("sono.updates.checkedAt", String(Date.now()));
       const skipped = localStorage.getItem("sono.updates.skip") === info.latest;
-      if (info.newer && (manual || !skipped)) this.update = info;
+      if (info.newer && (manual || !skipped)) {
+        // a check from Settings shows the answer there; only a check on its own pops the card
+        if (!manual && this.update?.latest !== info.latest) this.updateCard = true;
+        this.update = info;
+      }
       return info;
     } catch (e) {
       if (manual) this.say(asFail(e).message);
@@ -107,6 +122,30 @@ class App {
   skipUpdate() {
     if (this.update) localStorage.setItem("sono.updates.skip", this.update.latest);
     this.update = null;
+    this.updateCard = false;
+  }
+
+  /**
+   * Installs the update. Linux: Sono runs the installer itself (a password pop-up may ask
+   * first), then offers a restart. Windows: the installer opens and takes it from there.
+   */
+  async installUpdate() {
+    const u = this.update;
+    if (!u || this.updating) return;
+    this.updating = true;
+    try {
+      await api.updateInstall(u.latest);
+      if (u.command) {
+        this.updated = u.latest;
+      } else {
+        this.say("The installer is open. Follow it and Sono updates itself.");
+      }
+      this.update = null;
+    } catch (e) {
+      this.say(asFail(e).message);
+    } finally {
+      this.updating = false;
+    }
   }
 
   setAutoUpdateCheck(on: boolean) {

@@ -102,8 +102,12 @@
       <span class="pill"><Icon name="themes" /></span>
       <span class="label">Themes</span>
     </button>
-    <button class="dest" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}>
-      <span class="pill"><Icon name="settings" /></span>
+    <button class="dest" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
+      title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : undefined}>
+      <span class="pill">
+        <Icon name="settings" />
+        {#if app.update || app.updated}<span class="badge" aria-label="Update available"></span>{/if}
+      </span>
       <span class="label">Settings</span>
     </button>
   </nav>
@@ -174,6 +178,17 @@
     transition: background 240ms var(--ease), color 240ms var(--ease), width 240ms var(--ease);
   }
   .label { font-size: 12px; font-weight: 500; }
+  .pill { position: relative; }
+  .badge {
+    position: absolute;
+    top: 3px;
+    right: 13px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--red);
+    box-shadow: 0 0 0 2px var(--bg, var(--surface));
+  }
   .dest:hover .pill { background: var(--surface-2); }
   .dest[aria-current="page"] { color: var(--ink); }
   .dest[aria-current="page"] .pill { background: var(--ink); color: var(--on-ink); }
