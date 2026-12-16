@@ -107,6 +107,7 @@ impl Smoother {
         Self { values: vec![0.0; n], peaks: vec![0.0; n], age: vec![0.0; n], fall_rate: 1.6, peak_hold: 0.45, peak_fall: 0.7 }
     }
 
+    #[allow(clippy::needless_range_loop)] // newer clippy nags; four arrays in step read clearer indexed
     pub fn update(&mut self, target: &[f32], dt: f32) -> &[f32] {
         let dt = dt.clamp(0.0, 0.1);
         if target.len() != self.values.len() {

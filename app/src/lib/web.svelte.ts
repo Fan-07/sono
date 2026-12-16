@@ -1,0 +1,156 @@
+// State for the public library and playlists, shared by the Discover and Playlists screens.
+import { listen } from "@tauri-apps/api/event";
+import { app } from "./store.svelte";
+import { api } from "./api";
+import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
+
+class Web {
+  playlists = $state<Playlist[]>([]);
+  /** The playlist open on the Playlists screen. */
+  openId = $state<string | null>(null);
+  /** Words that steer "For you", like "lofi, jazz, Bonobo". */
+  taste = $state(localStorage.getItem("sono.taste") ?? "");
+  keys = $state<Keys>({ jamendo: null });
+  /** Songs saved for offline, by id: shows a tick instead of the download button. */
+  saved = $state<Set<string>>(new Set(JSON.parse(localStorage.getItem("sono.saved") ?? "[]")));
+  saving = $state<Set<string>>(new Set());
+  /** The "Add to playlist" picker, when open. */
+  picker = $state<{ localIds: string[]; tracks: WebTrack[] } | null>(null);
+  importing = $state<ImportProgress | null>(null);
+  /** The ⋯ menu on an online song, when open. */
+  menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[] } | null>(null);
+  forYou = $state<Found | null>(null);
+  forYouFor = "";
+  private started = false;
+
+  async init() {
+    if (this.started) return;
+    this.started = true;
+    await listen<ImportProgress>("sono://import", (e) => (this.importing = e.payload)).catch(() => {});
+    this.playlists = (await app.run(webapi.playlists())) ?? [];
+    this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null };
+  }
+
+  openMenu(e: MouseEvent, tracks: WebTrack[], local?: string[]) {
+    e.preventDefault();
+    e.stopPropagation();
+    let { clientX: x, clientY: y } = e;
+    if (!x && !y && e.currentTarget instanceof HTMLElement) {
+      const r = e.currentTarget.getBoundingClientRect();
+      x = r.right;
+      y = r.bottom;
+    }
+    this.menu = { x, y, tracks, local };
+  }
+
+  get tasteWords() {
+    return parseTaste(this.taste);
+  }
+
+  setTaste(text: string) {
+    this.taste = text;
+    localStorage.setItem("sono.taste", text);
+  }
+
+  /** Fetch "For you" again if the taste changed since last time (or `force`). */
+  async loadForYou(force = false) {
+    const key = this.tasteWords.join("|").toLowerCase();
+    if (!force && this.forYou && key === this.forYouFor) return;
+    this.forYouFor = key;
+    this.forYou = null;
+    const f = await app.run(webapi.suggest(this.tasteWords));
+    if (this.forYouFor === key) this.forYou = f ?? { tracks: [], failed: ["everything"] };
+  }
+
+  async setKeys(k: Keys) {
+    await app.run(webapi.keysSet(k));
+    this.keys = k;
+  }
+
+  play(list: WebTrack[], start: number) {
+    app.apply(webapi.play(list, start));
+  }
+
+  async queue(tracks: WebTrack[], next: boolean) {
+    const wasEmpty = !app.status.track;
+    const s = await app.run(webapi.queue(tracks, next));
+    if (!s) return;
+    app.status = s;
+    if (!wasEmpty) app.say(next ? "Playing next" : "Added to queue");
+  }
+
+  async download(t: WebTrack) {
+    if (this.saving.has(t.id) || this.saved.has(t.id)) return;
+    this.saving = new Set([...this.saving, t.id]);
+    const r = await app.run(webapi.download(t));
+    this.saving = new Set([...this.saving].filter((x) => x !== t.id));
+    if (!r) return;
+    this.saved = new Set([...this.saved, t.id]);
+    localStorage.setItem("sono.saved", JSON.stringify([...this.saved]));
+    app.library = await api.libraryGet();
+    app.say(r.existed ? "Already in your library" : `Saved “${t.title}” to your library`);
+  }
+
+  setPlaylists(p: Playlist[] | undefined) {
+    if (p) this.playlists = p;
+  }
+
+  async save(p: Playlist) {
+    const all = await app.run(webapi.save(p));
+    this.setPlaylists(all);
+    return all;
+  }
+
+  async addTo(id: string, localIds: string[], tracks: WebTrack[]) {
+    this.picker = null;
+    const all = await app.run(webapi.add(id, localIds, tracks));
+    this.setPlaylists(all);
+    const name = this.playlists.find((p) => p.id === id)?.name ?? "playlist";
+    const n = localIds.length + tracks.length;
+    if (all) app.say(n === 1 ? `Added to ${name}` : `${n} songs added to ${name}`);
+  }
+
+  async importFrom(input: string) {
+    this.importing = { done: 0, total: 0, found: 0 };
+    const all = await app.run(webapi.import(input));
+    const p = this.importing;
+    this.importing = null;
+    if (!all) return false;
+    this.setPlaylists(all);
+    this.openId = all[0]?.id ?? null;
+    if (p?.total) app.say(`Found ${p.found} of ${p.total} songs on free libraries`);
+    return true;
+  }
+
+  async rematch(id: string) {
+    this.importing = { done: 0, total: 0, found: 0 };
+    const all = await app.run(webapi.rematch(id));
+    const p = this.importing;
+    this.importing = null;
+    this.setPlaylists(all);
+    if (all && p) app.say(p.found ? `Found ${p.found} more` : "Still no free copies of those");
+  }
+}
+
+export const web = new Web();
+
+/** Shrink a picked image to a square `data:` URL (keeps playlists.json small). */
+export function squareImage(file: File, size = 480): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("couldn't read that picture"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = c.height = size;
+        const s = Math.min(img.width, img.height);
+        c.getContext("2d")!.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        resolve(c.toDataURL("image/jpeg", 0.86));
+      };
+      img.onerror = () => reject(new Error("that file isn't a picture Sono can read"));
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}

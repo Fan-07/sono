@@ -3,6 +3,7 @@
   import { tick } from "svelte";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
+  import { web } from "./web.svelte";
 
   let el = $state<HTMLDivElement>();
   let pos = $state({ left: 0, top: 0 });
@@ -50,6 +51,7 @@
   <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
+    <button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>
   </div>
 {/if}
 
