@@ -35,6 +35,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -281,7 +283,7 @@ object NowPlaying {
       override fun onSkipToNext() = send("next")
       override fun onSkipToPrevious() = send("prev")
       override fun onSeekTo(pos: Long) = send("seek", pos / 1000.0)
-    })
+    }, Handler(Looper.getMainLooper())) // whichever thread asked first, buttons arrive on the main one
     val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
     if (open != null) {
       s.setSessionActivity(PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
