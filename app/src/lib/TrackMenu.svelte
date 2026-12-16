@@ -11,6 +11,9 @@
   $effect(() => {
     const m = app.menu;
     if (!m) return;
+    // where focus was (the ⋯ button, a song row): it goes back there when the menu closes,
+    // so keyboard users don't lose their place in a long list
+    const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     pos = { left: m.x, top: m.y };
     // keep it inside the window, then focus the first item for keyboard users
     tick().then(() => {
@@ -22,6 +25,12 @@
       };
       el.querySelector("button")?.focus();
     });
+    return () =>
+      setTimeout(() => {
+        // (unless what was picked opened something that took focus on purpose)
+        const now = document.activeElement;
+        if (back?.isConnected && (!now || now === document.body)) back.focus({ preventScroll: true });
+      });
   });
 
   function close() {
