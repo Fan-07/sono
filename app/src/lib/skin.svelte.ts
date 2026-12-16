@@ -91,7 +91,7 @@ export const PRESETS: Preset[] = [
 
 export const FONTS: { id: FontChoice; label: string }[] = [
   { id: "inter", label: "Inter" },
-  { id: "doto", label: "Dots" },
+  { id: "doto", label: "Nothing dots" },
   { id: "system", label: "System" },
   { id: "serif", label: "Serif" },
   { id: "mono", label: "Mono" },
