@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 
-export type Screen = "listen" | "library" | "cipher" | "settings";
+export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
