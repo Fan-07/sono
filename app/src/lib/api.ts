@@ -11,6 +11,8 @@ export type QItem = { id: string; path: string; title: string; artist: string; a
 export type Repeat = "off" | "all" | "one";
 export type Status = {
   track: QItem | null; position: number; duration: number; playing: boolean; volume: number;
+  /** Playback speed: 1 is normal, 0.1 to 10. */
+  speed: number;
   shuffle: boolean; repeat: Repeat; index: number; count: number; loading: boolean; up_next: QItem[];
   /** Set when the playing song carries a hidden message. */
   hidden: { copies: number; locked: boolean } | null;
@@ -65,6 +67,7 @@ export const api = {
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
+  setSpeed: (speed: number) => invoke<Status>("set_speed", { speed }),
   setShuffle: (on: boolean) => invoke<Status>("set_shuffle", { on }),
   setRepeat: (repeat: Repeat) => invoke<Status>("set_repeat", { repeat }),
   status: () => invoke<Status>("status"),
