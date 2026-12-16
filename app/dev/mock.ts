@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -112,6 +112,15 @@ let playlists: any[] = q.get("playlists") === "0" ? [] : [
   { id: "p3", name: "Road trip", icon: "🚗", picture: art("road"), description: "", source: "https://open.spotify.com/playlist/x", created: 3, items: [] },
 ];
 
+let mockHistory: any[] = q.get("history") === "0" ? [] : [
+  { kind: "artist", text: "Kalua", artist: { name: "Kalua", art: "x", songs: 2, plays: 0, followers: 12400, id: "audius:1" } },
+  { kind: "query", text: "rainy lofi" },
+  { kind: "song", text: "Window Seat", track: webTracks[7] },
+  { kind: "query", text: "ostrava live" },
+];
+let mockRecent: any[] = [...webTracks.slice(0, 5).map((w) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: "", album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
+  ...tracks.slice(0, 3).map((t) => ({ item: { ...t }, plays: 1, last: 1 }))];
+
 mockWindows("main");
 mockIPC(
   (cmd, args) => {
@@ -151,6 +160,35 @@ mockIPC(
         return { tracks: [...top, ...webTracks.filter((t) => !top.includes(t))], failed: [] };
       }
       case "web_suggest": return { tracks: webTracks, failed: [] };
+      case "web_search_live": {
+        // a pretend live search: your songs at once, then two libraries a moment apart
+        const want = String(a.query).toLowerCase().trim();
+        const hit = (x: string) => want.split(/\s+/).every((w) => x.toLowerCase().includes(w));
+        const songs = webTracks.filter((t) => hit(`${t.title} ${t.artist}`));
+        const artists = [...new Set(songs.map((t) => t.artist))].filter((n) => n.toLowerCase().startsWith(want))
+          .map((name) => ({ name, art: "x", songs: songs.filter((t) => t.artist === name).length, plays: 0, followers: 12400, id: "audius:1" }));
+        const local = library.tracks.filter((t) => hit(`${t.title} ${t.artist}`)).map((t) => t.id);
+        const top = artists[0] ? { kind: "artist", ...artists[0] } : songs[0] ? { kind: "song", ...songs[0] } : local[0] ? { kind: "local", id: local[0] } : null;
+        const albums = songs.length > 1 ? [{ title: "Rooftop Sessions", artist: songs[0].artist, art: "x", tracks: songs.slice(0, 3) }] : [];
+        const send = (n: number, done: boolean, delay: number) => setTimeout(() => emit("sono://search", {
+          seq: a.seq, query: a.query, done, offline: q.get("offline") === "1", provisional: false, pending: done ? [] : ["Internet Archive"], failed: [],
+          results: { top, tracks: songs.slice(0, n), artists, albums: done ? albums : [], local },
+        }), delay);
+        send(Math.ceil(songs.length / 2), false, 120);
+        send(songs.length, true, q.get("slow") ? 60_000 : 500);
+        return null;
+      }
+      case "web_artist": return webTracks.filter((t) => t.artist === a.name);
+      case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
+        mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]
+          : cmd === "search_history_remove" ? mockHistory.filter((e) => e.text !== a.entry.text) : mockHistory;
+        return mockHistory;
+      }
+      case "recent_get": case "recent_forget": {
+        if (cmd === "recent_forget") mockRecent = a.id ? mockRecent.filter((p) => p.item.id !== a.id) : [];
+        return mockRecent;
+      }
+      case "recent_play": return status;
       case "web_keys_get": return { jamendo: null };
       case "playlists_get": return playlists;
       case "playlist_save": {
@@ -172,6 +210,8 @@ mockIPC(
   { shouldMockEvents: true },
 );
 
+if (q.get("q")) sessionStorage.setItem("sono.discover.q", q.get("q")!);
+else sessionStorage.removeItem("sono.discover.q");
 await import("../src/main");
 const { app } = await import("../src/lib/store.svelte");
 const screen = q.get("screen");

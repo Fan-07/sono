@@ -342,6 +342,7 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
             tracks.extend(history.played_web(offline));
             let results = search::results(&q, tracks, artists, local.clone(), &taste);
             remember_art_of(&app, &results.tracks);
+            remember_artist_art(&app, &results.artists);
             let _ = app.emit("sono://search", SearchUpdate { seq, query: query.clone(), results, pending, failed, done, offline, provisional });
         };
         if q.is_empty() {
@@ -385,6 +386,17 @@ fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
     for t in tracks {
         if let Some(a) = &t.art {
             seen.insert(t.id.clone(), a.clone());
+        }
+    }
+}
+
+/// Artist pictures go under "artist:<name>", so the cover command can show them.
+fn remember_artist_art(app: &AppHandle, artists: &[ArtistHit]) {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    for a in artists {
+        if let Some(art) = &a.art {
+            seen.insert(format!("artist:{}", search::squash(&a.name)), art.clone());
         }
     }
 }

@@ -17,6 +17,23 @@ export type Playlist = {
 };
 export type ImportProgress = { done: number; total: number; found: number };
 
+/** An artist a search found: `id` ("audius:…") when they have a page on a library. */
+export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null };
+export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[] };
+/** The big result at the top: an artist, an online song, or one of your own songs (library id). */
+export type Top = ({ kind: "artist" } & ArtistHit) | ({ kind: "song" } & WebTrack) | { kind: "local"; id: string };
+export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: ArtistHit[]; albums: AlbumHit[]; local: string[] };
+/** One step of a search as you type (see web_search_live in web.rs). */
+export type SearchUpdate = {
+  seq: number; query: string; results: SearchResults; pending: string[]; failed: string[];
+  done: boolean; offline: boolean; provisional: boolean;
+};
+/** A recent search: words typed, or a song / artist / song of yours picked from results. */
+export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: string; track?: WebTrack | null; artist?: ArtistHit | null; local?: string | null; at?: number };
+/** A song you've played (a queue entry), how often, and when last (seconds since 1970). */
+export type Played = { item: QItem; plays: number; last: number };
+export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
+
 export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter" };
 
 export const webapi = {
@@ -30,6 +47,16 @@ export const webapi = {
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
   /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
   cipherFetch: (track: WebTrack, hide: boolean) => invoke<string>("web_cipher_fetch", { track, hide }),
+  /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
+  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
+  artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  history: () => invoke<SearchEntry[]>("search_history"),
+  historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),
+  historyRemove: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_remove", { entry }),
+  historyClear: () => invoke<SearchEntry[]>("search_history_clear"),
+  recent: () => invoke<Played[]>("recent_get"),
+  recentForget: (id: string | null) => invoke<Played[]>("recent_forget", { id }),
+  recentPlay: (ids: string[], start: number) => invoke<Status>("recent_play", { ids, start }),
   playlists: () => invoke<Playlist[]>("playlists_get"),
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
@@ -47,4 +74,21 @@ export function itemKind(i: PItem): "local" | "web" | "missing" {
 /** "lofi, jazz;  Bonobo" -> ["lofi", "jazz", "Bonobo"] */
 export function parseTaste(text: string): string[] {
   return text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean).slice(0, 8);
+}
+
+/** The cover-art id for an artist's picture (web.rs keeps their pictures under it). */
+export function artistArtId(a: { name: string }): string {
+  return "web:artist:" + squashName(a.name);
+}
+
+/** Letters and digits only, lowercase, accents dropped: like `search::squash` in Rust. */
+export function squashName(s: string): string {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** Wait until typing pauses: how long, in ms, for a search of this length. Short searches
+ * match too much to be worth asking the libraries on every key; longer ones go quickly. */
+export function searchDelay(q: string): number {
+  const n = q.trim().length;
+  return n === 0 ? 0 : n < 3 ? 260 : 140;
 }
