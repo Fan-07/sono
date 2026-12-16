@@ -8,7 +8,7 @@ export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" 
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
-  track: null, position: 0, duration: 0, playing: false, volume: 0.8,
+  track: null, position: 0, duration: 0, playing: false, volume: 0.8, speed: 1,
   shuffle: false, repeat: "off", index: 0, count: 0, loading: false, up_next: [], hidden: null,
 };
 
@@ -119,6 +119,36 @@ class App {
     this.status = { ...this.status, volume: v };
     localStorage.setItem("sono.volume", String(v));
     this.run(api.setVolume(v));
+  }
+
+  /** The volume to go back to when unmuting; null while not muted. */
+  mutedFrom = $state<number | null>(null);
+
+  toggleMute() {
+    if (this.mutedFrom !== null) {
+      const back = this.mutedFrom;
+      this.mutedFrom = null;
+      this.setVolume(back);
+    } else {
+      this.mutedFrom = this.status.volume || 0.8;
+      this.setVolume(0);
+    }
+  }
+
+  /** Play faster or slower (0.1x to 10x). Lasts until Sono closes. */
+  setSpeed(v: number) {
+    const speed = Math.min(10, Math.max(0.1, v));
+    this.status = { ...this.status, speed };
+    this.run(api.setSpeed(speed));
+  }
+
+  /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */
+  skip(dir: 1 | -1) {
+    if (!this.status.track) return;
+    if (dir === 1) this.status = { ...this.status, loading: true };
+    return this.apply(dir === 1 ? api.next() : api.prev()).finally(() => {
+      if (this.status.loading) this.run(api.status()).then((s) => s && (this.status = s));
+    });
   }
 
   setTheme(t: ThemeChoice) {

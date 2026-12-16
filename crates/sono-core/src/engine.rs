@@ -17,11 +17,19 @@ const TAP_LEN: usize = 1 << 15;
 struct State {
     /// Stereo, at the device's sample rate.
     track: Option<Arc<Audio>>,
-    pos: usize,
+    /// Where we are, in frames. Fractional, so the track can play faster or slower than
+    /// the device's rate (see `speed`).
+    pos: f64,
     playing: bool,
     finished: bool,
     volume: f32,
+    /// Playback speed: 1.0 is normal. Like a record player, faster is also higher.
+    speed: f64,
 }
+
+/// The slowest and fastest Sono will play.
+pub const MIN_SPEED: f64 = 0.1;
+pub const MAX_SPEED: f64 = 10.0;
 
 struct Tap {
     ring: Vec<f32>,
@@ -74,7 +82,7 @@ impl Engine {
     /// Open the default output, or the first device whose name contains `device`.
     pub fn new(device: Option<&str>) -> Result<Engine, Error> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { track: None, pos: 0, playing: false, finished: false, volume: 0.8 }),
+            state: Mutex::new(State { track: None, pos: 0.0, playing: false, finished: false, volume: 0.8, speed: 1.0 }),
             tap: Mutex::new(Tap { ring: vec![0.0; TAP_LEN], written: 0 }),
             latency: AtomicUsize::new(0),
             error: Mutex::new(None),
@@ -143,7 +151,7 @@ impl Engine {
     pub fn load(&self, p: Prepared, autoplay: bool) {
         let mut s = self.shared.state.lock().unwrap();
         s.track = Some(p.0);
-        s.pos = 0;
+        s.pos = 0.0;
         s.finished = false;
         s.playing = autoplay;
     }
@@ -152,13 +160,13 @@ impl Engine {
         let mut s = self.shared.state.lock().unwrap();
         s.track = None;
         s.playing = false;
-        s.pos = 0;
+        s.pos = 0.0;
     }
 
     pub fn play(&self) {
         let mut s = self.shared.state.lock().unwrap();
         if s.finished {
-            s.pos = 0;
+            s.pos = 0.0;
             s.finished = false;
         }
         s.playing = s.track.is_some();
@@ -180,7 +188,7 @@ impl Engine {
     }
     pub fn position(&self) -> f64 {
         let s = self.shared.state.lock().unwrap();
-        s.pos as f64 / self.sample_rate as f64
+        s.pos / self.sample_rate as f64
     }
     pub fn duration(&self) -> f64 {
         let s = self.shared.state.lock().unwrap();
@@ -189,8 +197,8 @@ impl Engine {
     pub fn seek_to(&self, secs: f64) {
         let mut s = self.shared.state.lock().unwrap();
         let frames = s.track.as_ref().map_or(0, |t| t.frames());
-        s.pos = ((secs.max(0.0) * self.sample_rate as f64) as usize).min(frames);
-        s.finished = s.pos >= frames && frames > 0;
+        s.pos = (secs.max(0.0) * self.sample_rate as f64).min(frames as f64);
+        s.finished = s.pos >= frames as f64 && frames > 0;
         if s.finished {
             s.playing = false;
         }
@@ -203,6 +211,14 @@ impl Engine {
     }
     pub fn set_volume(&self, v: f32) {
         self.shared.state.lock().unwrap().volume = v.clamp(0.0, 1.0);
+    }
+    pub fn speed(&self) -> f64 {
+        self.shared.state.lock().unwrap().speed
+    }
+    /// Play faster or slower, from `MIN_SPEED` to `MAX_SPEED` (1.0 is normal).
+    pub fn set_speed(&self, speed: f64) {
+        let speed = if speed.is_finite() { speed.clamp(MIN_SPEED, MAX_SPEED) } else { 1.0 };
+        self.shared.state.lock().unwrap().speed = speed;
     }
     /// A device error (e.g. headphones unplugged), if one happened.
     pub fn error(&self) -> Option<String> {
@@ -221,6 +237,23 @@ impl Engine {
         out.extend((start..end).map(|i| tap.ring[i % TAP_LEN]));
         out
     }
+}
+
+/// The stereo sample at a fractional frame position, blending the two nearest frames
+/// (silence past the end).
+fn sample_at(t: &Audio, pos: f64) -> (f32, f32) {
+    let n = t.frames();
+    if pos < 0.0 || pos >= n as f64 {
+        return (0.0, 0.0);
+    }
+    let i = pos as usize;
+    let k = (pos - i as f64) as f32;
+    let a = (t.samples[i * 2], t.samples[i * 2 + 1]);
+    if k == 0.0 || i + 1 >= n {
+        return a;
+    }
+    let b = (t.samples[i * 2 + 2], t.samples[i * 2 + 3]);
+    (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
 }
 
 fn build<T>(dev: &cpal::Device, config: cpal::StreamConfig, sh: Arc<Shared>) -> Result<cpal::Stream, cpal::Error>
@@ -242,18 +275,17 @@ where
             {
                 let mut s = sh.state.lock().unwrap();
                 let vol = s.volume;
+                let speed = s.speed;
                 let active = s.playing && s.track.is_some();
                 let track = s.track.clone();
                 for f in 0..frames {
                     let (l, r) = if active {
                         let t = track.as_ref().unwrap();
-                        if s.pos < t.frames() {
-                            let i = s.pos * 2;
-                            s.pos += 1;
-                            (t.samples[i], t.samples[i + 1])
-                        } else {
-                            (0.0, 0.0)
+                        let (l, r) = sample_at(t, s.pos);
+                        if s.pos < t.frames() as f64 {
+                            s.pos += speed;
                         }
+                        (l, r)
                     } else {
                         (0.0, 0.0)
                     };
@@ -268,10 +300,11 @@ where
                         }
                     }
                     if active {
-                        mono.push((l + r) * 0.5);
+                        // what the visualizer sees is what you hear: quieter when turned down
+                        mono.push((l + r) * 0.5 * vol);
                     }
                 }
-                if active && s.pos >= s.track.as_ref().unwrap().frames() {
+                if active && s.pos >= s.track.as_ref().unwrap().frames() as f64 {
                     s.finished = true;
                     s.playing = false;
                 }
@@ -290,4 +323,20 @@ where
         },
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_between_samples_are_blended() {
+        let t = Audio::new(48_000, 2, vec![0.0, 1.0, 1.0, 0.0, 0.5, 0.5]);
+        assert_eq!(sample_at(&t, 0.0), (0.0, 1.0));
+        assert_eq!(sample_at(&t, 0.5), (0.5, 0.5));
+        assert_eq!(sample_at(&t, 1.25), (0.875, 0.125));
+        assert_eq!(sample_at(&t, 2.0), (0.5, 0.5), "the last frame plays as is");
+        assert_eq!(sample_at(&t, 3.0), (0.0, 0.0), "past the end is silence");
+        assert_eq!(sample_at(&t, -1.0), (0.0, 0.0));
+    }
 }
