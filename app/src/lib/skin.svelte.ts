@@ -286,14 +286,25 @@ class Skin {
     this.save();
   }
 
+  /** Save and repaint. False when something big (a background picture, a font file, a CSS
+   *  folder) didn't fit in storage: it still applies until Sono closes, and everything
+   *  else (colours, visualizer, ...) is still remembered without it. */
   save() {
     this.rev++;
     try {
       localStorage.setItem(KEY, JSON.stringify(this.s));
       return true;
     } catch {
-      // usually a background picture or CSS folder too big for storage; it still applies
-      // until Sono is closed
+      // used to give up on the whole save, so every later change was quietly lost too
+      const slim: Settings = JSON.parse(JSON.stringify(this.s));
+      slim.background.image = null;
+      slim.font.file = null;
+      slim.css.folder = null;
+      try {
+        localStorage.setItem(KEY, JSON.stringify(slim));
+      } catch {
+        /* storage is full of something else; nothing more to do */
+      }
       return false;
     }
   }
