@@ -1,11 +1,50 @@
 <script lang="ts">
   import { app } from "./store.svelte";
   import { api } from "./api";
+  import * as fmt from "./format";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
+  import VolumeControl from "./VolumeControl.svelte";
 
   const t = $derived(app.status.track);
-  const frac = $derived(app.status.duration > 0 ? Math.min(1, app.frame.position / app.status.duration) : 0);
+  const duration = $derived(app.status.duration);
+  const position = $derived(app.frame.position || app.status.position);
+  let bar = $state<HTMLDivElement>();
+  let dragging = $state<number | null>(null);
+  let hover = $state<number | null>(null);
+  const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
+
+  // the progress bar is also a seek bar: click or drag along it, or scroll over it
+  function at(e: PointerEvent) {
+    const r = bar!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  }
+  function down(e: PointerEvent) {
+    if (duration <= 0) return;
+    bar!.setPointerCapture(e.pointerId);
+    dragging = at(e);
+  }
+  function move(e: PointerEvent) {
+    if (dragging !== null) dragging = at(e);
+    if (e.pointerType === "mouse") hover = at(e);
+  }
+  function up() {
+    if (dragging === null) return;
+    api.seek(dragging * duration);
+    dragging = null;
+  }
+  function wheel(e: WheelEvent) {
+    if (duration <= 0) return;
+    e.preventDefault();
+    api.seek(Math.min(duration, Math.max(0, position + (e.deltaY < 0 ? 5 : -5))));
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === "ArrowRight") api.seek(Math.min(duration, position + 5));
+    else if (e.key === "ArrowLeft") api.seek(Math.max(0, position - 5));
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
 </script>
 
 {#if t}
@@ -18,13 +57,37 @@
       </span>
     </button>
     <div class="ctl">
-      <button class="icon-btn" onclick={() => app.apply(api.prev())} aria-label="Previous"><Icon name="prev" size={20} /></button>
+      <button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>
       <button class="play" onclick={() => app.apply(api.toggle())} aria-label={app.status.playing ? "Pause" : "Play"}>
         <Icon name={app.status.playing ? "pause" : "play"} size={20} />
       </button>
-      <button class="icon-btn" onclick={() => app.apply(api.next())} aria-label="Next"><Icon name="next" size={20} /></button>
+      <button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>
+      <VolumeControl variant="pop" />
     </div>
-    <div class="bar"><div class="fill" style="width:{frac * 100}%"></div></div>
+    <div
+      class="seek"
+      class:active={dragging !== null}
+      bind:this={bar}
+      role="slider"
+      tabindex="0"
+      aria-label="Position"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(duration)}
+      aria-valuenow={Math.round(frac * duration)}
+      aria-valuetext={fmt.time(frac * duration)}
+      onpointerdown={down}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={() => (dragging = null)}
+      onpointerleave={() => (hover = null)}
+      onwheel={wheel}
+      onkeydown={key}
+    >
+      <div class="bar"><div class="fill" style="width:{frac * 100}%"></div></div>
+      {#if (dragging ?? hover) !== null && duration > 0}
+        <span class="tip" style="left:{(dragging ?? hover ?? 0) * 100}%">{fmt.time((dragging ?? hover ?? 0) * duration)}</span>
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -36,7 +99,7 @@
     justify-content: space-between;
     gap: 16px;
     margin: 0 16px 16px;
-    padding: 10px 12px 12px;
+    padding: 10px 12px 14px;
     border-radius: var(--r-m);
     background: var(--surface-2);
     border: 1px solid var(--line);
@@ -52,6 +115,17 @@
     transition: border-radius 220ms var(--ease);
   }
   .play:hover { border-radius: 22px; }
-  .bar { position: absolute; left: 20px; right: 20px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
-  .fill { height: 100%; background: var(--ink); border-radius: 2px; }
+  /* a tall, invisible hit area around the thin bar so it's easy to grab */
+  .seek { position: absolute; left: 20px; right: 20px; bottom: 0; height: 14px; cursor: pointer; touch-action: none; display: flex; align-items: center; }
+  .bar { width: 100%; height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; transition: height 140ms var(--ease); }
+  .seek:hover .bar, .seek.active .bar, .seek:focus-visible .bar { height: 6px; border-radius: 3px; }
+  .fill { height: 100%; background: var(--ink); border-radius: inherit; }
+  .tip {
+    position: absolute; bottom: calc(100% + 4px); translate: -50% 0;
+    padding: 3px 8px; border-radius: 8px; background: var(--ink); color: var(--on-ink);
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap;
+  }
+  .busy { animation: blink 0.9s var(--ease) infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .busy { animation: none; } }
 </style>

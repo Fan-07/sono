@@ -28,7 +28,7 @@ const library: LibraryView = {
 const playing = q.get("screen") === "listen";
 const status: Status = {
   track: playing ? { ...tracks[0] } : null,
-  position: 71, duration: tracks[0].duration, playing, volume: 0.7, shuffle: false, repeat: "off",
+  position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
@@ -101,6 +101,13 @@ mockIPC(
       case "cover": return art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
+      case "set_speed": status.speed = a.speed; return status;
+      case "next": case "prev": {
+        if (!status.up_next.length) return status;
+        const i = library.tracks.findIndex((t: any) => t.id === status.track?.id);
+        status.track = { ...library.tracks[(i + (cmd === "next" ? 1 : library.tracks.length - 1)) % library.tracks.length] };
+        return status;
+      }
       case "toggle": status.playing = !status.playing; return status;
       case "queue_add": {
         const add = (a.ids as string[]).map((id) => library.tracks.find((t: any) => t.id === id)).filter(Boolean);
