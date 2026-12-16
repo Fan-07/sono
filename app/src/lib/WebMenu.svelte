@@ -1,6 +1,7 @@
 <script lang="ts">
   // The ⋯ menu on an online song: play next, add to queue, add to a playlist, download,
-  // and a link to the song's page (who made it, and its license).
+  // look inside it or hide a message in it (Cipher), and a link to the song's page (who
+  // made it, and its license).
   import { tick } from "svelte";
   import { web } from "./web.svelte";
   import { webapi, sourceNames } from "./webapi";
@@ -40,18 +41,20 @@
       items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     }
   }
+  // run first, then close: the menu's songs are gone once it closes
   function then(f: () => void) {
-    close();
     f();
+    close();
   }
 </script>
 
 <svelte:window onkeydowncapture={key} onresize={close} />
 
 {#if web.menu}
-  {@const tracks = web.menu.tracks}
-  {@const local = web.menu.local ?? []}
+  {@const tracks = web.menu?.tracks ?? []}
+  {@const local = web.menu?.local ?? []}
   {@const one = tracks.length === 1 && !local.length ? tracks[0] : null}
+  {@const oneFile = local.length === 1 && !tracks.length ? app.library.tracks.find((t) => t.id === local[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
   <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
@@ -69,9 +72,18 @@
           <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : "Download"}
         </button>
       {/if}
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
+      {#if one.downloadable}
+        <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
+      {/if}
       {#if one.page}
         <button role="menuitem" onclick={() => then(() => app.run(webapi.open(one.page!)))}><Icon name="link" size={20} />Open on {sourceNames[one.source] ?? one.source}</button>
       {/if}
+    {:else if oneFile}
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
+      <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
     {/if}
   </div>
 {/if}
@@ -81,7 +93,7 @@
   .menu {
     position: fixed;
     z-index: 61;
-    min-width: 220px;
+    min-width: 240px;
     padding: 6px;
     border-radius: var(--r-m);
     background: var(--surface-2);
@@ -98,6 +110,7 @@
     font-weight: 500;
     text-align: left;
   }
+  .sep { height: 1px; margin: 6px 10px; background: var(--line); }
   .menu button:disabled { color: var(--ink-3); cursor: default; }
   .menu button:hover:not(:disabled),
   .menu button:focus-visible { background: var(--surface-3); outline: none; }

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
+import { webapi, type WebTrack } from "./webapi";
 
 export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
@@ -27,8 +28,12 @@ class App {
   toast = $state<{ text: string; id: number } | null>(null);
   /** The "Play next / Add to queue" menu, when it's open. */
   menu = $state<{ x: number; y: number; ids: string[] } | null>(null);
-  /** A file handed to the Cipher screen (from drag and drop, or after hiding). */
+  /** A file handed to the Cipher screen (from drag and drop, a menu, or after hiding). */
   cipherRequest = $state<{ path: string; mode: "reveal" | "hide" | "auto"; id: number } | null>(null);
+  /** An online song being fetched for Cipher; then it's handed over like a file. */
+  cipherFetching = $state<{ t: WebTrack; mode: "reveal" | "hide"; id: number } | null>(null);
+  /** Why the last online song didn't make it to Cipher. */
+  cipherFetchError = $state<{ t: WebTrack; message: string } | null>(null);
   cipherMode = $state<"reveal" | "hide">("reveal");
   /** The file open in Reveal, kept while switching screens. */
   cipher = $state<CipherInfo | null>(null);
@@ -45,6 +50,31 @@ class App {
 
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
+
+  /** Open a file or an online song in Cipher, to look inside it or hide a message in it. */
+  /** Online songs come from the same cache they play from, so nothing lands in the library. */
+  async openInCipher(what: { path: string } | { web: WebTrack }, mode: "reveal" | "hide") {
+    this.menu = null;
+    this.screen = "cipher";
+    this.cipherMode = mode;
+    this.cipherFetchError = null;
+    const id = Date.now();
+    if ("path" in what) {
+      this.cipherFetching = null;
+      this.cipherRequest = { path: what.path, mode, id };
+      return;
+    }
+    const t = what.web;
+    this.cipherFetching = { t, mode, id };
+    try {
+      const path = await webapi.cipherFetch(t, mode === "hide");
+      if (this.cipherFetching?.id === id) this.cipherRequest = { path, mode, id };
+    } catch (e) {
+      if (this.cipherFetching?.id === id) this.cipherFetchError = { t, message: asFail(e).message };
+    } finally {
+      if (this.cipherFetching?.id === id) this.cipherFetching = null;
+    }
+  }
 
   /** Light or dark from Settings alone (System/Light/Dark). */
   get settingsDark() {
