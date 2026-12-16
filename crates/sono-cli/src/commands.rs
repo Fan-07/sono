@@ -1,4 +1,4 @@
-//! The one-shot commands: hide, reveal, scan, capacity, devices.
+//! The one-shot commands: hide, reveal, scan, capacity, devices, update.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -198,4 +198,52 @@ pub fn devices() -> Result<()> {
     }
     say!("\n  {}", grey("Use part of a name with `sono play --device`."));
     Ok(())
+}
+
+/// `sono update`: find the newest release and install it the same way Sono was installed.
+pub fn update(check: bool, force: bool) -> Result<()> {
+    use sono_core::update as up;
+    let latest = up::latest_version().map_err(anyhow::Error::msg)?;
+    let newer = up::is_newer(&latest, up::CURRENT);
+    if !newer && !force {
+        say!("{} you have the newest Sono ({})", accent("✓"), up::CURRENT);
+        return Ok(());
+    }
+    if newer {
+        say!("Sono {} is out (you have {}). What's new: {}", bold(&latest), up::CURRENT, up::release_page(&latest));
+    }
+    if check {
+        say!("  {}", grey(&format!("run `{}` to install it", up::UPDATE_COMMAND)));
+        return Ok(());
+    }
+
+    if cfg!(windows) {
+        say!("downloading the installer…");
+        up::start_windows_installer(&latest).map_err(anyhow::Error::msg)?;
+        say!("the installer is open: click through it and Sono {latest} replaces this version.");
+        return Ok(());
+    }
+    if !cfg!(target_os = "linux") {
+        bail!("updating from here only works on Linux and Windows; get Sono {latest} from {}", up::release_page(&latest));
+    }
+
+    // Linux: run the one-line installer again. It picks pacman/apt/dnf/zypper or the AppImage,
+    // whichever installed Sono in the first place, and asks for your password if it needs it.
+    let fetch = if which("curl") {
+        "curl -fsSL"
+    } else if which("wget") {
+        "wget -qO-"
+    } else {
+        bail!("please install curl first");
+    };
+    let script = format!("{fetch} {} | sh -s -- --version v{latest}", up::INSTALL_SCRIPT_URL);
+    let ok = std::process::Command::new("sh").args(["-c", &script]).status().context("couldn't start the installer")?.success();
+    if !ok {
+        bail!("the update didn't finish (see above)");
+    }
+    Ok(())
+}
+
+fn which(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }

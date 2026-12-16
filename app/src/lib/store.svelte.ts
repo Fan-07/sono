@@ -1,7 +1,7 @@
 // App-wide state, shared by every screen. Svelte 5 runes keep it reactive.
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status } from "./api";
+import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 
 export type Screen = "listen" | "library" | "cipher" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
@@ -28,6 +28,10 @@ class App {
   cipherMode = $state<"reveal" | "hide">("reveal");
   /** The file open in Reveal, kept while switching screens. */
   cipher = $state<CipherInfo | null>(null);
+  /** A newer Sono, when one was found and not waved away: shows the update card. */
+  update = $state<UpdateInfo | null>(null);
+  /** Whether Sono looks for a new version by itself (once a day, at start). */
+  autoUpdateCheck = $state(localStorage.getItem("sono.updates") !== "off");
 
   get dark() {
     return this.theme === "dark" || (this.theme === "system" && this.systemDark);
@@ -56,6 +60,41 @@ class App {
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
     this.library = await api.libraryGet();
+    // look for a new version a little after start, so it never slows opening the window
+    setTimeout(() => this.checkForUpdate(false), 4000);
+  }
+
+  /**
+   * Asks GitHub whether a newer Sono is out. On its own (manual = false) it does this at most
+   * once a day and stays quiet about versions the person chose to skip. Never throws.
+   */
+  async checkForUpdate(manual: boolean): Promise<UpdateInfo | null> {
+    if (!manual) {
+      if (!this.autoUpdateCheck) return null;
+      const last = Number(localStorage.getItem("sono.updates.checkedAt") ?? 0);
+      if (Date.now() - last < 24 * 60 * 60 * 1000) return null;
+    }
+    try {
+      const info = await api.updateCheck();
+      localStorage.setItem("sono.updates.checkedAt", String(Date.now()));
+      const skipped = localStorage.getItem("sono.updates.skip") === info.latest;
+      if (info.newer && (manual || !skipped)) this.update = info;
+      return info;
+    } catch (e) {
+      if (manual) this.say(asFail(e).message);
+      return null;
+    }
+  }
+
+  /** Don't bring this version up again (a newer one still will be). */
+  skipUpdate() {
+    if (this.update) localStorage.setItem("sono.updates.skip", this.update.latest);
+    this.update = null;
+  }
+
+  setAutoUpdateCheck(on: boolean) {
+    this.autoUpdateCheck = on;
+    localStorage.setItem("sono.updates", on ? "on" : "off");
   }
 
   /** Change the volume and remember it for next time. */
