@@ -1,0 +1,299 @@
+<script lang="ts">
+  // Your playlists: make them, decorate them, fill them with your own songs and free online
+  // ones, or bring one over from Spotify / YouTube Music by pasting its link.
+  import { app } from "../lib/store.svelte";
+  import { api } from "../lib/api";
+  import { web } from "../lib/web.svelte";
+  import { webapi, itemKind, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import Icon from "../lib/Icon.svelte";
+  import Cover from "../lib/Cover.svelte";
+  import PlaylistArt from "../lib/PlaylistArt.svelte";
+  import PlaylistEditor from "../lib/PlaylistEditor.svelte";
+  import * as fmt from "../lib/format";
+
+  let editing = $state<Playlist | null>(null);
+  let importOpen = $state(false);
+  let importText = $state("");
+  let dragFrom = $state<number | null>(null);
+  let dragOver = $state<number | null>(null);
+  let textFile = $state<HTMLInputElement>();
+
+  $effect(() => {
+    web.init();
+  });
+
+  const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
+  const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
+  const stats = $derived.by(() => {
+    if (!open) return { playable: 0, missing: 0, length: 0 };
+    let playable = 0, missing = 0, length = 0;
+    for (const i of open.items) {
+      if (itemKind(i) === "missing") missing++;
+      else playable++;
+      length += i.duration || i.web?.duration || 0;
+    }
+    return { playable, missing, length };
+  });
+  const playingId = $derived(app.status.track?.id);
+
+  function blank(): Playlist {
+    return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
+  }
+
+  function play(start: number) {
+    if (open) app.apply(webapi.playPlaylist(open.id, start));
+  }
+  async function shuffle() {
+    if (!open) return;
+    await api.setShuffle(true);
+    play(Math.floor(Math.random() * open.items.length));
+  }
+
+  function rowId(i: PItem) {
+    if (i.local) return byPath.get(i.local)?.id ?? i.local;
+    return i.web?.id ?? "";
+  }
+
+  async function setItems(items: PItem[]) {
+    if (open) await web.save({ ...open, items });
+  }
+  function removeAt(n: number) {
+    if (!open) return;
+    const items = open.items.filter((_, i) => i !== n);
+    setItems(items);
+  }
+  function drop(to: number) {
+    if (!open || dragFrom === null || dragFrom === to) return reset();
+    const items = [...open.items];
+    const [moved] = items.splice(dragFrom, 1);
+    items.splice(to, 0, moved);
+    reset();
+    setItems(items);
+  }
+  function reset() {
+    dragFrom = null;
+    dragOver = null;
+  }
+
+  function menuFor(e: MouseEvent, i: PItem) {
+    const local = i.local ? byPath.get(i.local)?.id : undefined;
+    if (local) web.openMenu(e, [], [local]);
+    else if (i.web) web.openMenu(e, [i.web]);
+  }
+
+  async function doImport() {
+    if (await web.importFrom(importText)) {
+      importOpen = false;
+      importText = "";
+    }
+  }
+  async function readTextFile(e: Event) {
+    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (f) importText = await f.text();
+    (e.currentTarget as HTMLInputElement).value = "";
+  }
+</script>
+
+<section class="pls">
+  {#if open}
+    <div class="scroll body">
+      <button class="icon-btn back" onclick={() => (web.openId = null)} aria-label="Back to playlists"><Icon name="back" /></button>
+      <header class="phead">
+        <button class="artbtn" onclick={() => (editing = open)} title="Edit playlist">
+          <PlaylistArt playlist={open} size="200px" radius="var(--r-l)" />
+        </button>
+        <div class="pinfo">
+          <h1>{open.name}</h1>
+          {#if open.description}<div class="desc">{open.description}</div>{/if}
+          <div class="faint">
+            {open.items.length} {open.items.length === 1 ? "song" : "songs"}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{stats.missing ? ` · ${stats.missing} not on free libraries` : ""}
+          </div>
+          <div class="pbtns">
+            <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
+            <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
+            <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
+            {#if stats.missing}
+              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look for free copies of the missing songs again"><Icon name="refresh" size={18} />Find missing</button>
+            {/if}
+          </div>
+        </div>
+      </header>
+
+      {#if web.importing && web.importing.total}
+        <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
+      {/if}
+
+      {#if !open.items.length}
+        <div class="empty">
+          <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
+          <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+        </div>
+      {:else}
+        <ol class="tracks">
+          {#each open.items as it, n (n + rowId(it))}
+            {@const kind = itemKind(it)}
+            {@const lt = it.local ? byPath.get(it.local) : undefined}
+            <li
+              class:over={dragOver === n && dragFrom !== n}
+              class:dragging={dragFrom === n}
+              draggable="true"
+              ondragstart={(e) => { dragFrom = n; e.dataTransfer?.setData("text/plain", String(n)); }}
+              ondragover={(e) => { e.preventDefault(); dragOver = n; }}
+              ondrop={(e) => { e.preventDefault(); drop(n); }}
+              ondragend={reset}
+            >
+              <button class="trow" class:missing={kind === "missing"} class:current={rowId(it) === playingId} disabled={kind === "missing"} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+                <span class="grip" aria-hidden="true">⋮⋮</span>
+                {#if kind === "web"}
+                  <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
+                {:else if lt}
+                  <Cover id={lt.album_id} size="40px" radius="10px" />
+                {:else}
+                  <span class="nocover"><Icon name="music" size={18} /></span>
+                {/if}
+                <span class="stext">
+                  <span class="st">{it.title}</span>
+                  <span class="sa">{it.artist || "Unknown artist"}</span>
+                </span>
+                <span class="where">
+                  {#if kind === "missing"}Not on free libraries{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
+                </span>
+                <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
+              </button>
+              <div class="acts">
+                {#if kind !== "missing"}
+                  <button class="icon-btn" onclick={(e) => menuFor(e, it)} aria-label="More for {it.title}"><Icon name="more" size={20} /></button>
+                {/if}
+                <button class="icon-btn" onclick={() => removeAt(n)} aria-label="Remove {it.title} from playlist" title="Remove from playlist"><Icon name="close" size={18} /></button>
+              </div>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+    </div>
+  {:else}
+    <header class="bar">
+      <h1>Playlists</h1>
+      <div class="tools">
+        <button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>
+        <button class="btn" onclick={() => (editing = blank())}><Icon name="plus" size={18} />New playlist</button>
+      </div>
+    </header>
+
+    <div class="scroll body">
+      {#if importOpen}
+        <div class="import card">
+          <h2>Bring a playlist over</h2>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds each song on free music libraries; songs that aren't free anywhere are kept so you can see what's missing.</p>
+          <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
+          {#if web.importing}
+            <div class="importing">
+              <span class="spin"></span>
+              {#if web.importing.total}
+                Looking up songs: {web.importing.done} of {web.importing.total}, {web.importing.found} found
+              {:else}
+                Reading the playlist…
+              {/if}
+            </div>
+            {#if web.importing.total}
+              <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
+            {/if}
+          {:else}
+            <div class="ibtns">
+              <button class="btn tonal small" onclick={() => textFile?.click()}><Icon name="file" size={16} />Open a file</button>
+              <input type="file" accept=".txt,.csv,.m3u,.m3u8,text/*" hidden bind:this={textFile} onchange={readTextFile} />
+              <span class="grow"></span>
+              <button class="btn tonal" onclick={() => (importOpen = false)}>Cancel</button>
+              <button class="btn" onclick={doImport} disabled={!importText.trim()}>Import</button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if !web.playlists.length && !importOpen}
+        <div class="empty">
+          <h2>No playlists yet</h2>
+          <p class="muted">Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music.</p>
+        </div>
+      {/if}
+      <div class="grid">
+        {#each web.playlists as p (p.id)}
+          <button class="pl" onclick={() => (web.openId = p.id)}>
+            <PlaylistArt playlist={p} />
+            <span class="pname">{p.name}</span>
+            <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}</span>
+          </button>
+        {/each}
+        <button class="pl newtile" onclick={() => (editing = blank())}>
+          <span class="newart"><Icon name="plus" size={36} /></span>
+          <span class="pname">New playlist</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+</section>
+
+{#if editing}
+  <PlaylistEditor playlist={editing} onclose={() => (editing = null)} />
+{/if}
+
+<style>
+  .pls { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
+  .tools { display: flex; gap: 10px; }
+  .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
+  h2 { margin: 0; font-size: 20px; font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
+  .pl { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
+  .pl :global(.art) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
+  .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
+  .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pcount { color: var(--ink-2); font-size: 13px; }
+  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease); }
+  .newtile:hover .newart { border-color: var(--ink-3); color: var(--ink); }
+
+  .card { background: var(--surface-2); border: 1px solid var(--line); }
+  .import { display: flex; flex-direction: column; gap: 12px; margin-bottom: 26px; }
+  .import p { margin: 0; max-width: 720px; }
+  .ibtns { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; }
+  .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-bottom: 12px; }
+  .fill { height: 100%; background: var(--ink); transition: width 200ms var(--ease); }
+
+  .empty { padding: 20px 0; max-width: 520px; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .empty p { margin: 0; }
+
+  .back { margin: -8px 0 8px -10px; }
+  .phead { display: flex; gap: 32px; align-items: flex-end; margin-bottom: 26px; }
+  .artbtn { border-radius: var(--r-l); }
+  .pinfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .pinfo h1 { font-size: 38px; overflow-wrap: anywhere; }
+  .desc { color: var(--ink-2); max-width: 560px; }
+  .pbtns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+
+  .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }
+  li { position: relative; display: flex; align-items: center; border-radius: 14px; }
+  li:hover { background: var(--surface-3); }
+  li.over { box-shadow: inset 0 2px 0 var(--ink); }
+  li.dragging { opacity: 0.4; }
+  .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; height: 56px; text-align: left; border-radius: 14px; }
+  .trow.missing { cursor: default; }
+  .trow.missing .stext, .trow.missing .td { opacity: 0.45; }
+  .grip { position: absolute; left: -14px; color: var(--ink-3); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; }
+  li:hover .grip { opacity: 1; }
+  .nocover { width: 40px; height: 40px; border-radius: 10px; background: var(--surface-3); display: grid; place-items: center; color: var(--ink-3); flex: none; }
+  .stext { flex: 1.4; min-width: 0; display: flex; flex-direction: column; }
+  .st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .current .st { font-weight: 700; }
+  .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .where { flex: 0.7; min-width: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .td { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
+  li:hover .acts, .acts:focus-within { opacity: 1; }
+  .acts .icon-btn { width: 36px; height: 36px; }
+  @media (hover: none) { .acts, .grip { opacity: 1; } }
+</style>

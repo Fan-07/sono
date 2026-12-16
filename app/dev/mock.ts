@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: ?screen=listen|library|cipher|settings &mode=reveal|hide &theme=light|dark
+// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -91,6 +91,27 @@ function graph(t0: number, t1: number, w: number, h: number, log: boolean) {
   return { width: w, height: h, t0, t1, levels: btoa(s) };
 }
 
+// the public library and playlists
+const webNames: [string, string, string, boolean][] = [
+  ["Rainy Window", "Kalua", "audius", true], ["Slow Bloom", "Ostrava", "archive", true], ["Coffee at Dawn", "Mira Vale", "audius", false],
+  ["Late Bus Home", "Juno Park", "jamendo", true], ["Paper Planes", "The Quiet Hours", "audius", true], ["Neon Drizzle", "Kalua", "archive", true],
+  ["Soft Static", "Lumen", "audius", false], ["Window Seat", "Ostrava", "jamendo", true],
+];
+const webTracks = webNames.map(([title, artist, source, downloadable], i) => ({
+  id: `${source}:w${i}`, source, title, artist, album: "", duration: 140 + i * 23, art: "x", stream: "", downloadable,
+  license: source === "archive" ? "https://creativecommons.org/licenses/by/4.0/" : null, page: "https://example.org", genre: "Lo-Fi",
+}));
+let playlists: any[] = q.get("playlists") === "0" ? [] : [
+  { id: "p1", name: "Rainy day", icon: "🌧️", picture: null, description: "Soft songs for grey afternoons", source: null, created: 1,
+    items: [
+      ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: w })),
+      { title: tracks[2].title, artist: tracks[2].artist, album: tracks[2].album, duration: tracks[2].duration, local: tracks[2].path, web: null },
+      { title: "Blinding Lights", artist: "The Weeknd", album: "", duration: 200, local: null, web: null },
+    ] },
+  { id: "p2", name: "Focus", icon: "📚", picture: null, description: "", source: null, created: 2, items: [] },
+  { id: "p3", name: "Road trip", icon: "🚗", picture: art("road"), description: "", source: "https://open.spotify.com/playlist/x", created: 3, items: [] },
+];
+
 mockWindows("main");
 mockIPC(
   (cmd, args) => {
@@ -98,7 +119,7 @@ mockIPC(
     switch (cmd) {
       case "status": return status;
       case "library_get": return library;
-      case "cover": return art(a.albumId);
+      case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
       case "set_speed": status.speed = a.speed; return status;
@@ -123,6 +144,16 @@ mockIPC(
       case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
       case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
       case "update_install": case "open_github": return null;
+      case "web_search": case "web_suggest": return { tracks: webTracks, failed: [] };
+      case "web_keys_get": return { jamendo: null };
+      case "playlists_get": return playlists;
+      case "playlist_save": {
+        const p = { ...a.playlist, id: a.playlist.id || `p${Date.now()}` };
+        playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
+        return playlists;
+      }
+      case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
+      case "web_play": case "playlist_play": return status;
       case "plugin:window|theme": return q.get("theme") ?? "dark";
       default: return null;
     }
@@ -134,6 +165,11 @@ await import("../src/main");
 const { app } = await import("../src/lib/store.svelte");
 const screen = q.get("screen");
 if (screen) app.screen = screen as typeof app.screen;
+if (q.get("open")) {
+  const { web } = await import("../src/lib/web.svelte");
+  await web.init();
+  web.openId = q.get("open");
+}
 if (screen === "cipher") {
   const mode = (q.get("mode") ?? "reveal") as "reveal" | "hide";
   app.cipherRequest = { path: mode === "hide" ? carrier.path : cipher.path, mode, id: 1 };
