@@ -7,10 +7,11 @@
   import Icon from "../lib/Icon.svelte";
   import WebRow from "../lib/WebRow.svelte";
 
-  let query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
-  let results = $state<Found | null>(null);
-  let searching = $state(false);
-  let searchedFor = $state("");
+  import { search } from "../lib/search.svelte";
+  import SearchResults from "../lib/SearchResults.svelte";
+  import Cover from "../lib/Cover.svelte";
+  import { artistArtId, type SearchEntry } from "../lib/webapi";
+
   let editingTaste = $state(false);
   let tasteDraft = $state(web.taste);
   let showSources = $state(false);
@@ -19,46 +20,34 @@
   let sources = $state<Sources>({ audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
 
   const hasJamendo = $derived(!!web.keys.jamendo?.trim());
-  // the search was an artist's name: their songs come first (the backend sorts them by plays)
-  const squash = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const topCount = $derived.by(() => {
-    const want = squash(searchedFor);
-    if (!results || !want) return 0;
-    let n = 0;
-    while (n < results.tracks.length && squash(results.tracks[n].artist) === want) n++;
-    return n;
-  });
+  const query = $derived(search.query);
+  const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const ideas = ["lofi", "jazz", "ambient", "hip hop", "electronic", "classical", "rock", "acoustic"];
 
   $effect(() => {
     web.init().then(() => web.loadForYou());
-  });
-  // keep the last search when coming back to this screen
-  $effect(() => {
-    if (query.trim() && !results && !searching) search();
+    search.init();
   });
 
-  let seq = 0;
-  async function search() {
-    const q = query.trim();
-    sessionStorage.setItem("sono.discover.q", q);
-    if (!q) {
-      results = null;
-      return;
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape") clear();
+  }
+
+  function again(e: SearchEntry) {
+    if (e.kind === "song" && e.track) return search.playSong([e.track], 0);
+    if (e.kind === "artist" && e.artist) {
+      search.query = e.artist.name;
+      search.run(false, sources);
+      return search.openArtist(e.artist);
     }
-    const mine = ++seq;
-    searching = true;
-    searchedFor = q;
-    const r = await app.run(webapi.search(q, sources));
-    if (mine !== seq) return;
-    searching = false;
-    results = r ?? { tracks: [], failed: ["everything"] };
+    if (e.kind === "local" && e.local && lib.has(e.local)) return search.playLocal([e.local], 0);
+    search.again(e, sources);
   }
 
   function toggleSource(k: keyof Sources) {
     sources = { ...sources, [k]: !sources[k] };
     localStorage.setItem("sono.sources", JSON.stringify(sources));
-    if (query.trim()) search();
+    if (query.trim()) search.submit(sources);
   }
 
   function saveTaste() {
@@ -81,22 +70,20 @@
     await web.setKeys({ jamendo: jamendoDraft.trim() || null });
     showSources = false;
     web.loadForYou(true);
-    if (query.trim()) search();
+    if (query.trim()) search.submit(sources);
   }
 
   function clear() {
-    query = "";
-    results = null;
-    sessionStorage.removeItem("sono.discover.q");
+    search.clear();
   }
 </script>
 
 <section class="disc">
   <header class="bar">
     <h1>Discover</h1>
-    <form class="search" onsubmit={(e) => { e.preventDefault(); search(); }}>
+    <form class="search" role="search" onsubmit={(e) => { e.preventDefault(); search.submit(sources); }}>
       <Icon name="search" size={18} />
-      <input placeholder="Search free music: songs, artists, genres" bind:value={query} spellcheck="false" />
+      <input placeholder="What do you want to play?" value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
       {#if query}<button type="button" class="clear" onclick={clear} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
     </form>
     <button class="icon-btn" class:on={showSources} onclick={() => { showSources = !showSources; jamendoDraft = web.keys.jamendo ?? ""; }} aria-label="Sources" title="Where songs come from"><Icon name="settings" /></button>
@@ -123,34 +110,61 @@
   {/if}
 
   <div class="scroll body">
-    {#if query.trim() && (results || searching)}
-      {#if searching && !results?.tracks.length}
+    {#if query.trim()}
+      {#if search.update}
+        <SearchResults u={search.update} />
+      {:else}
         <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
-      {:else if results}
-        {#if results.failed.length}
-          <p class="warn">Couldn't reach {results.failed.join(" and ")} just now{results.tracks.length ? ", so some songs may be missing" : ". Check your internet connection"}.</p>
-        {/if}
-        {#if results.tracks.length}
-          <div class="head">
-            <h2>{topCount ? `Top songs by ${results.tracks[0].artist}` : `Results for “${searchedFor}”`}</h2>
-            <button class="btn small" onclick={() => web.play(results!.tracks, 0)}><Icon name="play" size={16} />Play all</button>
-          </div>
-          <div class="list" class:dim={searching}>
-            {#each results.tracks as t, i (t.id)}
-              {#if topCount && i === topCount}
-                <h2 class="more-head">More results</h2>
-              {/if}
-              <WebRow {t} onplay={() => web.play(results!.tracks, i)} />
-            {/each}
-          </div>
-        {:else if !results.failed.length}
-          <div class="empty">
-            <h2>Nothing free found for “{searchedFor}”</h2>
-            <p class="muted">Big-label hits usually aren't free to share. Try an artist's name, a genre or a mood, like “chill piano”.</p>
-          </div>
-        {/if}
       {/if}
     {:else}
+      {#if search.history.length}
+        <div class="head">
+          <h2>Recent searches</h2>
+          <button class="btn tonal small" onclick={() => search.clearHistory()}>Clear recent searches</button>
+        </div>
+        <div class="recents">
+          {#each search.history.slice(0, 12) as e (e.kind + (e.track?.id ?? e.artist?.name ?? e.local ?? e.text))}
+            <div class="recent">
+              <button class="rmain" onclick={() => again(e)}>
+                {#if e.kind === "song" && e.track}
+                  <Cover id={"web:" + e.track.id} size="44px" radius="10px" />
+                  <span class="rtext"><span class="rt">{e.track.title}</span><span class="rs">Song · {e.track.artist}</span></span>
+                {:else if e.kind === "artist" && e.artist}
+                  <Cover id={artistArtId(e.artist)} size="44px" radius="50%" />
+                  <span class="rtext"><span class="rt">{e.artist.name}</span><span class="rs">Artist</span></span>
+                {:else if e.kind === "local" && e.local && lib.get(e.local)}
+                  <Cover id={lib.get(e.local)!.album_id} size="44px" radius="10px" />
+                  <span class="rtext"><span class="rt">{lib.get(e.local)!.title}</span><span class="rs">Your song · {lib.get(e.local)!.artist}</span></span>
+                {:else}
+                  <span class="qicon"><Icon name="search" size={18} /></span>
+                  <span class="rtext"><span class="rt">{e.text}</span><span class="rs">Search</span></span>
+                {/if}
+              </button>
+              <button class="icon-btn x" onclick={() => search.forget(e)} aria-label="Remove {e.text} from recent searches" title="Remove"><Icon name="close" size={16} /></button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      {#if search.recent.length}
+        <div class="head">
+          <h2>Recently played</h2>
+          <button class="btn tonal small" onclick={() => search.forgetPlayed(null)}>Clear</button>
+        </div>
+        <div class="shelf">
+          {#each search.recent.slice(0, 30) as p, i (p.item.id)}
+            <div class="pcard">
+              <button class="pmain" onclick={() => search.playRecent(i)} title="Play {p.item.title}">
+                <Cover id={p.item.album_id} size="132px" />
+                <span class="pt">{p.item.title}</span>
+                <span class="ps">{p.item.artist}</span>
+              </button>
+              <button class="icon-btn px" onclick={() => search.forgetPlayed(p.item.id)} aria-label="Remove {p.item.title} from recently played" title="Remove"><Icon name="close" size={14} /></button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
       <div class="taste card">
         <div class="trow">
           <div>
@@ -245,14 +259,29 @@
   .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 6px 10px; min-height: 40px; }
   .hbtns { display: flex; align-items: center; gap: 6px; }
   .list { display: flex; flex-direction: column; transition: opacity 160ms var(--ease); }
-  .dim { opacity: 0.5; }
   .loading { display: flex; align-items: center; gap: 12px; padding: 24px 10px; color: var(--ink-2); }
   .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .warn { margin: 0 6px 14px; color: var(--ink-2); }
-  .empty { padding: 30px 6px; max-width: 520px; }
-  .empty p { margin: 8px 0 0; }
-  .more-head { margin: 22px 6px 10px; }
+  .recents { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 10px; margin: 0 0 22px; }
+  .recent { display: flex; align-items: center; border-radius: 14px; }
+  .recent:hover { background: var(--surface-3); }
+  .rmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px; text-align: left; }
+  .qicon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); color: var(--ink-2); }
+  .rtext { min-width: 0; display: flex; flex-direction: column; }
+  .rt { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rs { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .x { width: 32px; height: 32px; margin-right: 6px; opacity: 0; }
+  .recent:hover .x, .x:focus-visible { opacity: 1; }
+  .shelf { display: flex; gap: 12px; overflow-x: auto; padding: 0 6px 8px; margin-bottom: 18px; scrollbar-width: thin; }
+  .pcard { position: relative; flex: none; width: 152px; }
+  .pmain { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 18px; text-align: left; }
+  .pmain:hover { background: var(--surface-3); }
+  .pt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ps { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -4px; }
+  .px { position: absolute; top: 14px; right: 14px; width: 28px; height: 28px; background: rgb(0 0 0 / 0.55); color: #fff; opacity: 0; }
+  .pcard:hover .px, .px:focus-visible { opacity: 1; }
+  @media (hover: none) { .x, .px { opacity: 1; } }
   .credit { margin: 26px 6px 0; font-size: 12px; max-width: 640px; }
 
   @media (max-width: 700px) {

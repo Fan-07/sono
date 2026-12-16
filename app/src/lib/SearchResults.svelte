@@ -1,0 +1,304 @@
+<script lang="ts">
+  // Search results, laid out like Spotify's: a big top result beside the best songs, then
+  // artists, albums, your own songs and every other song. Chips narrow it to one kind.
+  // Clicking an artist or album opens its page here.
+  import { app } from "./store.svelte";
+  import { search, type Filter } from "./search.svelte";
+  import { artistArtId, type SearchUpdate, type WebTrack } from "./webapi";
+  import Icon from "./Icon.svelte";
+  import Cover from "./Cover.svelte";
+  import WebRow from "./WebRow.svelte";
+  import * as fmt from "./format";
+
+  let { u }: { u: SearchUpdate } = $props();
+  const r = $derived(u.results);
+  const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
+  const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
+  const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
+  const chips: [Filter, string, number][] = $derived([
+    ["all", "All", 1],
+    ["songs", "Songs", r.tracks.length],
+    ["artists", "Artists", r.artists.length],
+    ["albums", "Albums", r.albums.length],
+    ["yours", "Your library", local.length],
+  ]);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length);
+  const f = $derived(search.filter);
+
+  function plays(n: number | null | undefined) {
+    if (!n) return "";
+    return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+  }
+  function playLocalIds(i: number) {
+    search.playLocal(local.map((t) => t!.id), i);
+  }
+  function playTopSong(t: WebTrack) {
+    const i = r.tracks.findIndex((x) => x.id === t.id);
+    if (i >= 0) search.playSong(r.tracks, i);
+    else search.playSong([t, ...r.tracks], 0);
+  }
+</script>
+
+{#if search.page}
+  {@const p = search.page}
+  <div class="page">
+    <button class="btn tonal small back" onclick={() => (search.page = null)}><Icon name="back" size={16} />Results</button>
+    {#if p.kind === "artist"}
+      <div class="hero">
+        <Cover id={artistArtId(p.artist)} size="132px" radius="50%" />
+        <div>
+          <p class="kicker">Artist</p>
+          <h2 class="big">{p.artist.name}</h2>
+          <p class="muted">{p.artist.followers ? `${plays(p.artist.followers)} followers` : p.tracks ? `${p.tracks.length} songs` : ""}</p>
+          {#if p.tracks?.length}
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
+          {/if}
+        </div>
+      </div>
+      {#if !p.tracks}
+        <div class="loading"><span class="spin"></span>Getting {p.artist.name}'s songs…</div>
+      {:else if !p.tracks.length}
+        <p class="muted pad">{p.failed ? "Couldn't reach the music libraries just now." : "No free songs of theirs turned up."}</p>
+      {:else}
+        <h3>Popular</h3>
+        <div class="list">
+          {#each p.tracks as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(p.tracks!, i)} />
+          {/each}
+        </div>
+      {/if}
+    {:else}
+      <div class="hero">
+        <Cover id={"web:" + (p.album.tracks[0]?.id ?? p.album.title)} size="132px" />
+        <div>
+          <p class="kicker">Album</p>
+          <h2 class="big">{p.album.title}</h2>
+          <p class="muted">{p.album.artist} · {p.album.tracks.length} songs</p>
+          <button class="btn" onclick={() => search.playSong(p.album.tracks, 0)}><Icon name="play" size={18} />Play</button>
+        </div>
+      </div>
+      <div class="list">
+        {#each p.album.tracks as t, i (t.id)}
+          <WebRow {t} onplay={() => search.playSong(p.album.tracks, i)} />
+        {/each}
+      </div>
+    {/if}
+  </div>
+{:else}
+  <div class="chips">
+    {#each chips.filter(([k, , n]) => k === "all" || n > 0) as [k, label] (k)}
+      <button class="chip" aria-pressed={f === k} onclick={() => (search.filter = k)}>{label}</button>
+    {/each}
+    {#if search.searching}<span class="live" title="Still asking {u.pending.filter((p) => p !== '…').join(', ') || 'the libraries'}"><span class="spin"></span></span>{/if}
+  </div>
+
+  {#if u.offline}
+    <p class="warn">You're offline, so these are your own songs and ones you've played that are saved on this computer.</p>
+  {:else if u.failed.length && u.done}
+    <p class="warn">Couldn't reach {u.failed.join(" and ")} just now, so some songs may be missing.</p>
+  {/if}
+
+  {#if nothing}
+    {#if search.searching}
+      <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
+    {:else}
+      <div class="empty">
+        <h2>Nothing free found for “{u.query}”</h2>
+        <p class="muted">Check the spelling, or try an artist's name, a genre or a mood, like “chill piano”. Big-label hits usually aren't free to share.</p>
+      </div>
+    {/if}
+  {:else if f === "all"}
+    <div class="topgrid">
+      {#if r.top}
+        <section>
+          <h3>Top result</h3>
+          {#if r.top.kind === "artist"}
+            {@const a = r.top}
+            <button class="topcard" onclick={() => search.openArtist(a)}>
+              <Cover id={artistArtId(a)} size="96px" radius="50%" />
+              <span class="tname">{a.name}</span>
+              <span class="tmeta"><span class="badge">Artist</span>{a.followers ? `${plays(a.followers)} followers` : `${a.songs} songs`}</span>
+            </button>
+          {:else if r.top.kind === "song"}
+            {@const t = r.top}
+            <button class="topcard" onclick={() => playTopSong(t)}>
+              <Cover id={"web:" + t.id} size="96px" />
+              <span class="tname">{t.title}</span>
+              <span class="tmeta"><span class="badge">Song</span>{t.artist}</span>
+              <span class="fab"><Icon name="play" size={22} /></span>
+            </button>
+          {:else if topLocal}
+            <button class="topcard" onclick={() => playLocalIds(Math.max(0, local.findIndex((t) => t?.id === topLocal.id)))}>
+              <Cover id={topLocal.album_id} size="96px" />
+              <span class="tname">{topLocal.title}</span>
+              <span class="tmeta"><span class="badge">Your song</span>{topLocal.artist}</span>
+              <span class="fab"><Icon name="play" size={22} /></span>
+            </button>
+          {/if}
+        </section>
+      {/if}
+      {#if r.tracks.length}
+        <section class="songs4">
+          <h3>Songs</h3>
+          {#each r.tracks.slice(0, 4) as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(r.tracks, i)} />
+          {/each}
+        </section>
+      {/if}
+    </div>
+
+    {#if local.length}
+      <h3>From your library</h3>
+      <div class="list">
+        {#each local.slice(0, 4) as t, i (t!.id)}
+          {@render localRow(t!, i)}
+        {/each}
+      </div>
+    {/if}
+
+    {#if r.artists.length}
+      <h3>Artists</h3>
+      <div class="shelf">
+        {#each r.artists as a (a.name)}
+          <button class="card" onclick={() => search.openArtist(a)}>
+            <Cover id={artistArtId(a)} size="120px" radius="50%" />
+            <span class="cname">{a.name}</span>
+            <span class="cmeta">Artist</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if r.albums.length}
+      <h3>Albums</h3>
+      <div class="shelf">
+        {#each r.albums as al (al.title + al.artist)}
+          <button class="card" onclick={() => search.openAlbum(al)}>
+            <Cover id={"web:" + al.tracks[0].id} size="120px" />
+            <span class="cname">{al.title}</span>
+            <span class="cmeta">{al.artist}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if r.tracks.length > 4}
+      <div class="head">
+        <h3>More songs</h3>
+        <button class="btn small" onclick={() => search.playSong(r.tracks, 0)}><Icon name="play" size={16} />Play all</button>
+      </div>
+      <div class="list" class:dim={u.provisional}>
+        {#each r.tracks.slice(4) as t, i (t.id)}
+          <WebRow {t} onplay={() => search.playSong(r.tracks, i + 4)} />
+        {/each}
+      </div>
+    {/if}
+  {:else if f === "songs"}
+    <div class="list" class:dim={u.provisional}>
+      {#each r.tracks as t, i (t.id)}
+        <WebRow {t} onplay={() => search.playSong(r.tracks, i)} />
+      {/each}
+    </div>
+  {:else if f === "artists"}
+    <div class="grid">
+      {#each r.artists as a (a.name)}
+        <button class="card" onclick={() => search.openArtist(a)}>
+          <Cover id={artistArtId(a)} size="140px" radius="50%" />
+          <span class="cname">{a.name}</span>
+          <span class="cmeta">{a.followers ? `${plays(a.followers)} followers` : "Artist"}</span>
+        </button>
+      {/each}
+    </div>
+  {:else if f === "albums"}
+    <div class="grid">
+      {#each r.albums as al (al.title + al.artist)}
+        <button class="card" onclick={() => search.openAlbum(al)}>
+          <Cover id={"web:" + al.tracks[0].id} size="140px" />
+          <span class="cname">{al.title}</span>
+          <span class="cmeta">{al.artist} · {al.tracks.length} songs</span>
+        </button>
+      {/each}
+    </div>
+  {:else}
+    <div class="list">
+      {#each local as t, i (t!.id)}
+        {@render localRow(t!, i)}
+      {/each}
+    </div>
+  {/if}
+{/if}
+
+{#snippet localRow(t: { id: string; title: string; artist: string; album_id: string; duration: number }, i: number)}
+  <button class="lrow" class:current={app.status.track?.id === t.id} onclick={() => playLocalIds(i)} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
+    <Cover id={t.album_id} size="44px" radius="12px" />
+    <span class="text"><span class="title">{t.title}</span><span class="artist">{t.artist}</span></span>
+    <span class="src">Your library</span>
+    <span class="len">{fmt.time(t.duration)}</span>
+  </button>
+{/snippet}
+
+<style>
+  h3 { margin: 22px 6px 10px; font-size: 18px; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 6px 6px; }
+  .chip { height: 32px; padding: 0 14px; border-radius: var(--pill); background: var(--surface-3); color: var(--ink-2); font-weight: 500; font-size: 13px; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+  .live { display: grid; place-items: center; width: 32px; height: 32px; }
+  .warn { margin: 10px 6px 0; color: var(--ink-2); }
+  .topgrid { display: grid; grid-template-columns: minmax(240px, 0.8fr) 1.6fr; gap: 18px; align-items: start; }
+  .topcard {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; width: 100%;
+    padding: 20px; border-radius: 22px; background: var(--surface-2); border: 1px solid var(--line); text-align: left;
+    transition: background 140ms var(--ease);
+  }
+  .topcard:hover { background: var(--surface-3); }
+  .tname { font-size: 26px; font-weight: 700; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .tmeta { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; }
+  .badge { padding: 3px 10px; border-radius: var(--pill); background: var(--surface-3); color: var(--ink); font-size: 12px; font-weight: 600; }
+  .fab {
+    position: absolute; right: 18px; bottom: 18px; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--ink); color: var(--on-ink); opacity: 0; transform: translateY(6px); transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+  }
+  .topcard:hover .fab { opacity: 1; transform: none; }
+  .songs4 { min-width: 0; }
+  .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 0 6px 6px; scrollbar-width: thin; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 14px 6px; }
+  .card { flex: none; width: 148px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 18px; text-align: center; }
+  .grid .card { width: auto; }
+  .card:hover { background: var(--surface-3); }
+  .cname { font-weight: 600; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmeta { color: var(--ink-2); font-size: 13px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list { display: flex; flex-direction: column; transition: opacity 160ms var(--ease); }
+  .dim { opacity: 0.55; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-right: 6px; }
+  .lrow { display: flex; align-items: center; gap: 14px; padding: 6px 10px; height: 58px; border-radius: 16px; text-align: left; }
+  .lrow:hover { background: var(--surface-3); }
+  .lrow .text { flex: 1.5; min-width: 0; display: flex; flex-direction: column; }
+  .lrow .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lrow.current .title { font-weight: 700; }
+  .lrow .artist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lrow .src { flex: 0.6; color: var(--ink-3); font-size: 12px; }
+  .lrow .len { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 122px; }
+  .loading { display: flex; align-items: center; gap: 12px; padding: 24px 10px; color: var(--ink-2); }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty { padding: 30px 6px; max-width: 520px; }
+  .empty h2 { margin: 0; font-size: 18px; }
+  .empty p { margin: 8px 0 0; }
+  .page { display: flex; flex-direction: column; }
+  .back { align-self: flex-start; margin: 0 6px 16px; }
+  .hero { display: flex; align-items: center; gap: 22px; margin: 0 6px 10px; }
+  .hero .btn { margin-top: 10px; }
+  .kicker { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
+  .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
+  .pad { padding: 16px 6px; }
+  .hero p.muted { margin: 0; }
+
+  @media (max-width: 700px) {
+    .topgrid { grid-template-columns: 1fr; }
+    .tname { font-size: 22px; }
+    .lrow .src { display: none; }
+    .lrow .len { margin-right: 0; }
+    .big { font-size: 26px; }
+    .hero { gap: 14px; }
+  }
+</style>
