@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { closeOnBack } from "../lib/back.svelte";
   // Your playlists: make them, decorate them, fill them with your own songs and free online
   // ones, or bring one over from Spotify / YouTube Music by pasting its link.
   import { app } from "../lib/store.svelte";
@@ -22,6 +23,7 @@
     web.init();
   });
 
+  closeOnBack(() => !!web.openId, () => (web.openId = null));
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
@@ -297,7 +299,10 @@
   .acts .icon-btn { width: 36px; height: 36px; }
   @media (hover: none) { .acts, .grip { opacity: 1; } }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .pinfo h1 { font-size: 30px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
