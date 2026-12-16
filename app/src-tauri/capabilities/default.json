@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "What the Sono window may do",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": ["core:default", "dialog:default", "core:webview:allow-set-webview-zoom"]
 }
