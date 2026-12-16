@@ -257,7 +257,7 @@ impl Rechunk {
         }
         self.pending.extend_from_slice(&input[..frames_in * self.ch]);
         loop {
-            let need = self.rs.as_ref().map_or(usize::MAX, |r| rubato::Resampler::input_frames_next(r));
+            let need = self.rs.as_ref().map_or(usize::MAX, rubato::Resampler::input_frames_next);
             if self.pending.len() / self.ch < need {
                 return Ok(());
             }
@@ -275,9 +275,8 @@ impl Rechunk {
         let mut rounds = 0;
         while self.total_out < want && rounds < 64 {
             let left = self.pending.len() / self.ch;
-            let used = self.run(left, true, emit)?;
+            self.run(left, true, emit)?;
             self.pending.clear();
-            let _ = used;
             rounds += 1;
         }
         Ok(())
