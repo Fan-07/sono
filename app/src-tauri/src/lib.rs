@@ -2,6 +2,8 @@
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
 mod commands;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(desktop)]
 mod media;
 mod phone;
@@ -29,6 +31,10 @@ pub fn run() {
             state::spawn_ticker(app.handle().clone());
             #[cfg(desktop)]
             media::spawn(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            if let Some(w) = app.get_webview_window("main") {
+                mac::window_style(&w);
+            }
             state::restore_session(app.handle());
             Ok(())
         })

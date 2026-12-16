@@ -17,6 +17,7 @@
   import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
+  import { mac } from "./lib/platform";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -87,8 +88,9 @@
 <svelte:window onkeydown={onkey} />
 <svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
-<div class="shell">
-  <nav class="rail" aria-label="Sections">
+<!-- on a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
+<div class="shell" data-tauri-drag-region={mac || undefined}>
+  <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
       <button class="dest" aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
@@ -165,6 +167,8 @@
     padding: 22px 0 18px;
   }
   .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
+  /* room for the Mac's red/yellow/green window buttons, which sit over the top-left corner */
+  @media (min-width: 701px) { :global(html.mac) .rail { padding-top: 40px; } }
   .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
   .rail { min-height: 0; overflow: hidden; }
   .grow { flex: 1; }
