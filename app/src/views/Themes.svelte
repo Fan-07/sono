@@ -249,9 +249,9 @@
 
   <!-- font -->
   <div class="group" id="t-font">
-    {@render head("Font", "font")}
+    {@render head("Font", "font", "Sono's Nothing-style dotted font is the default for titles and numbers. Presets never change it, and Reset brings it back.")}
     <div class="row">
-      <span class="lbl">Text</span>
+      <span class="lbl">Text<span class="hint">default: Inter, so long text stays easy to read</span></span>
       <div class="seg wrap" role="group" aria-label="Text font">
         {#each FONTS as f}
           <button aria-pressed={s.font.body === f.id} onclick={() => skin.set((x) => (x.font.body = f.id as FontChoice))}>{f.label}</button>
@@ -259,7 +259,7 @@
       </div>
     </div>
     <div class="row">
-      <span class="lbl">Titles and numbers</span>
+      <span class="lbl">Titles and numbers<span class="hint">default: Nothing dots, in every preset</span></span>
       <div class="seg wrap" role="group" aria-label="Title font">
         {#each FONTS as f}
           <button aria-pressed={s.font.display === f.id} onclick={() => skin.set((x) => (x.font.display = f.id as FontChoice))}>{f.label}</button>
