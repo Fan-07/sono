@@ -77,6 +77,8 @@
     if (e.key === " " && !t.closest("button, [role=slider]")) {
       e.preventDefault();
       if (app.status.track) app.apply(api.toggle());
+    } else if (e.key.startsWith("Arrow") && t.closest(".queue, [role=menu], [role=slider], [role=listbox], select")) {
+      return;
     } else if (e.key === "ArrowRight" && app.status.track && app.screen === "listen") {
       api.seek(app.frame.position + 5);
     } else if (e.key === "ArrowLeft" && app.status.track && app.screen === "listen") {
