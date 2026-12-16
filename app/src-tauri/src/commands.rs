@@ -231,6 +231,7 @@ pub fn queue_clear(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
 /// Play files from anywhere on disk (opened or dropped), folders included.
 #[tauri::command]
 pub async fn play_files(app: AppHandle, paths: Vec<PathBuf>) -> Res<Status> {
+    let paths = crate::phone::local_all(&app, paths).await?;
     let items = blocking(move || {
         let mut files = Vec::new();
         for p in paths {
@@ -405,6 +406,7 @@ pub struct CipherInfo {
 /// Open a file for inspection: decode it and look for hidden messages.
 #[tauri::command]
 pub async fn cipher_open(app: AppHandle, path: PathBuf) -> Res<CipherInfo> {
+    let path = crate::phone::local_one(&app, path).await?;
     blocking(move || {
         let a = audio::decode(&path)?;
         let mono = a.mono();
@@ -517,7 +519,7 @@ pub async fn cipher_save_revealed(app: AppHandle, path: PathBuf) -> Res<PathBuf>
         let st = app.state::<AppState>();
         let g = st.revealed_file.lock().unwrap();
         let (_, data) = g.as_ref().ok_or_else(|| fail("there's no revealed file to save"))?;
-        std::fs::write(&path, data).map_err(|e| fail(format!("couldn't save {}: {e}", path.display())))?;
+        crate::phone::save_to(&app, &path, |to| std::fs::write(to, data).map_err(|e| fail(format!("couldn't save {}: {e}", to.display()))))?;
         Ok(path)
     })
     .await
@@ -540,6 +542,7 @@ pub struct CarrierInfo {
 
 #[tauri::command]
 pub async fn carrier_open(app: AppHandle, path: PathBuf) -> Res<CarrierInfo> {
+    let path = crate::phone::local_one(&app, path).await?;
     blocking(move || {
         let a = audio::decode(&path)?;
         let cap = [0, 1, 2].map(|i| stego::capacity(&a, stego::modem::BAND_PRESETS_HZ[i]));
@@ -582,11 +585,21 @@ pub struct HideResult {
 }
 
 #[tauri::command]
-pub async fn hide(app: AppHandle, req: HideRequest) -> Res<HideResult> {
+pub async fn hide(app: AppHandle, mut req: HideRequest) -> Res<HideResult> {
+    // phones: picked files arrive as links
+    if let Some(f) = req.file.take() {
+        req.file = Some(crate::phone::local_one(&app, f).await?);
+    }
+    if let Some(f) = req.ink_image.take() {
+        req.ink_image = Some(crate::phone::local_one(&app, f).await?);
+    }
     blocking(move || {
         let st = app.state::<AppState>();
         let carrier: Arc<Audio> = st.carrier.lock().unwrap().as_ref().map(|(_, a)| a.clone()).ok_or_else(|| fail("choose a track to hide it in first"))?;
-        hide_into(&carrier, req)
+        let out = req.out.clone();
+        let mut done = crate::phone::save_to(&app, &out, |to| hide_into(&carrier, HideRequest { out: to.to_path_buf(), ..req }))?;
+        done.out = out;
+        Ok(done)
     })
     .await
 }
@@ -626,7 +639,8 @@ pub struct FileInfo {
 
 /// Name and size of a file the person picked to hide.
 #[tauri::command]
-pub fn file_info(path: PathBuf) -> Res<FileInfo> {
+pub async fn file_info(app: AppHandle, path: PathBuf) -> Res<FileInfo> {
+    let path = crate::phone::local_one(&app, path).await?;
     let m = std::fs::metadata(&path).map_err(|e| fail(format!("couldn't read {}: {e}", path.display())))?;
     if !m.is_file() {
         return Err(fail(format!("{} isn't a file", path.display())));
@@ -677,7 +691,7 @@ pub async fn update_check() -> Res<UpdateInfo> {
         current: up::CURRENT,
         newer: up::is_newer(&latest, up::CURRENT),
         page: up::release_page(&latest),
-        command: (!cfg!(windows)).then_some(up::UPDATE_COMMAND),
+        command: (cfg!(desktop) && !cfg!(windows)).then_some(up::UPDATE_COMMAND),
         latest,
     })
 }
@@ -686,7 +700,13 @@ pub async fn update_check() -> Res<UpdateInfo> {
 /// installer script, asking for the password in a pop-up if the system package needs it;
 /// Sono then needs a restart (`restart_app`) to run the new version.
 #[tauri::command]
-pub async fn update_install(version: String) -> Res<()> {
+pub async fn update_install(app: AppHandle, version: String) -> Res<()> {
+    // phones: the browser downloads the new app, then Android asks to install it
+    #[cfg(mobile)]
+    return crate::phone::open_url(&app, &sono_core::update::android_apk_url(&version));
+    #[cfg(desktop)]
+    let _ = app;
+    #[allow(unreachable_code)]
     blocking(move || {
         if cfg!(windows) {
             sono_core::update::start_windows_installer(&version).map_err(fail)
@@ -706,10 +726,15 @@ pub fn restart_app(app: tauri::AppHandle) {
 
 /// Opens one of Sono's own GitHub pages in the browser.
 #[tauri::command]
-pub fn open_github(url: String) -> Res<()> {
+pub fn open_github(app: AppHandle, url: String) -> Res<()> {
     if !url.starts_with(sono_core::update::REPO_URL) {
         return Err(fail("Sono only opens its own GitHub pages"));
     }
+    #[cfg(mobile)]
+    return crate::phone::open_url(&app, &url);
+    #[cfg(desktop)]
+    let _ = app;
+    #[allow(unreachable_code)]
     sono_core::update::open_in_browser(&url).map_err(fail)
 }
 
