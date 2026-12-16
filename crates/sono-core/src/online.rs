@@ -6,7 +6,11 @@
 //!   the artist switched them on.
 //! - **Internet Archive**: Creative Commons and public-domain audio, and live concert
 //!   recordings from bands that allow taping. Always downloadable.
-//! - **Jamendo**: Creative Commons music. Needs a free key from devportal.jamendo.com.
+//! - **Openverse**: WordPress's search over openly licensed audio from many sites (Jamendo,
+//!   Wikimedia Commons, ccMixter, Free Music Archive mirrors and more). No key needed.
+//! - **ccMixter**: Creative Commons songs and remixes. Always downloadable.
+//! - **Jamendo**: Creative Commons music. Needs a free key from devportal.jamendo.com
+//!   (Openverse already covers much of Jamendo without one).
 //!
 //! Spotify and YouTube playlists are only read as lists of song names; each song is then
 //! looked up on the sources above. No audio ever comes from Spotify or YouTube.
@@ -45,6 +49,9 @@ pub struct WebTrack {
     /// The song's page on its source, to credit the artist.
     pub page: Option<String>,
     pub genre: Option<String>,
+    /// How many times it's been played (or downloaded), where the source says: puts an
+    /// artist's best-known songs first.
+    pub plays: Option<u64>,
 }
 
 /// Keys for sources that need one.
@@ -187,6 +194,7 @@ pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
         license: None,
         page: (!permalink.is_empty()).then(|| format!("https://audius.co{permalink}")),
         genre: Some(s(&t["genre"])).filter(|g| !g.is_empty()),
+        plays: t["play_count"].as_u64(),
     })
 }
 
@@ -204,6 +212,38 @@ pub fn audius_trending(genre: Option<&str>) -> Result<Vec<WebTrack>, String> {
     let g = genre.map(|g| format!("&genre={}", enc(g))).unwrap_or_default();
     let (v, host) = audius_get(&format!("/tracks/trending?time=week{g}&app_name={APP_NAME}"))?;
     Ok(audius_list(&v, host))
+}
+
+/// If the search is an artist's name: that artist's songs, most played first.
+pub fn audius_artist(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    let (v, _) = audius_get(&format!("/users/search?query={}&limit=5&app_name={APP_NAME}", enc(query)))?;
+    let users = v["data"].as_array().cloned().unwrap_or_default();
+    let Some(user) = pick_artist(query, &users) else { return Ok(Vec::new()) };
+    let id = s(&user["id"]);
+    let (v, host) = audius_get(&format!(
+        "/users/{}/tracks?limit={limit}&sort=plays&sort_method=plays&sort_direction=desc&app_name={APP_NAME}",
+        enc(&id)
+    ))?;
+    let mut l = audius_list(&v, host);
+    l.sort_by_key(|t| std::cmp::Reverse(t.plays.unwrap_or(0)));
+    Ok(l)
+}
+
+/// The account that is the artist searched for: the name must match, and among matches the
+/// one with the most followers wins (so the real artist beats fan pages).
+pub fn pick_artist<'a>(query: &str, users: &'a [Value]) -> Option<&'a Value> {
+    let q = norm(query);
+    if q.is_empty() {
+        return None;
+    }
+    users
+        .iter()
+        .filter(|u| {
+            let name = norm(&s(&u["name"]));
+            let handle = squash(&s(&u["handle"]));
+            !name.is_empty() && (name == q || handle == squash(&q))
+        })
+        .max_by_key(|u| u["follower_count"].as_u64().unwrap_or(0))
 }
 
 /// Audius's genres, to tell a genre from any other word in someone's taste.
@@ -301,6 +341,7 @@ pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
                 license: license.clone(),
                 page: Some(format!("https://archive.org/details/{}", enc(&id))),
                 genre: None,
+                plays: None,
             },
         ));
     }
@@ -362,12 +403,13 @@ pub fn jamendo_track(t: &Value) -> Option<WebTrack> {
         license: Some(s(&t["license_ccurl"])).filter(|l| !l.is_empty()),
         page: Some(s(&t["shareurl"])).filter(|l| !l.is_empty()),
         genre: Some(s(genres)).filter(|g| !g.is_empty()),
+        plays: t["stats"]["listened_all"].as_u64().or(t["stats"]["listened"].as_u64()),
     })
 }
 
 fn jamendo(key: &str, params: &str) -> Result<Vec<WebTrack>, String> {
     let v = get_json(&format!(
-        "https://api.jamendo.com/v3.0/tracks/?client_id={}&format=json&audioformat=mp32&include=musicinfo&imagesize=300{params}",
+        "https://api.jamendo.com/v3.0/tracks/?client_id={}&format=json&audioformat=mp32&include=musicinfo+stats&imagesize=300{params}",
         enc(key)
     ))?;
     if v["headers"]["status"] == "failed" {
@@ -385,20 +427,113 @@ pub fn jamendo_tags(key: &str, tags: &[String], limit: usize) -> Result<Vec<WebT
     jamendo(key, &format!("&limit={limit}&fuzzytags={t}&order=popularity_month"))
 }
 
+// ---------------------------------------------------------------- openverse
+
+/// Openverse's sources that are music, not sound effects or speech.
+pub fn openverse_track(t: &Value) -> Option<WebTrack> {
+    let id = s(&t["id"]);
+    let url = s(&t["url"]);
+    if id.is_empty() || !url.starts_with("http") || t["mature"] == Value::Bool(true) {
+        return None;
+    }
+    let license = s(&t["license"]).to_lowercase();
+    let license_url = Some(s(&t["license_url"])).filter(|l| !l.is_empty());
+    let source = s(&t["source"]);
+    let art = [&t["thumbnail"], &t["audio_set"]["thumbnail"], &t["audio_set"]["url"]]
+        .iter()
+        .map(|v| s(v))
+        .find(|u| u.starts_with("http") && !u.ends_with(".mp3"));
+    Some(WebTrack {
+        id: format!("openverse:{id}"),
+        source: "openverse".into(),
+        title: s(&t["title"]),
+        artist: s(&t["creator"]),
+        album: Some(s(&t["audio_set"]["title"])).filter(|a| !a.is_empty()).unwrap_or_default(),
+        // Openverse gives milliseconds
+        duration: t["duration"].as_f64().map_or(0.0, |ms| ms / 1000.0),
+        art,
+        stream: url,
+        // every Openverse license allows sharing copies; "nd" only forbids changing them
+        downloadable: !license.is_empty(),
+        license: license_url,
+        page: Some(s(&t["foreign_landing_url"])).filter(|l| l.starts_with("http")),
+        genre: t["genres"].as_array().and_then(|g| g.first()).map(s).filter(|g| !g.is_empty()).or(Some(source).filter(|x| !x.is_empty())),
+        plays: None,
+    })
+}
+
+pub fn openverse_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    let v = get_json(&format!("https://api.openverse.org/v1/audio/?q={}&category=music&page_size={limit}&mature=false", enc(query)))?;
+    Ok(v["results"].as_array().map(|a| a.iter().filter_map(openverse_track).collect()).unwrap_or_default())
+}
+
+// ---------------------------------------------------------------- ccmixter
+
+pub fn ccmixter_track(u: &Value) -> Option<WebTrack> {
+    let id = s(&u["upload_id"]);
+    let files = u["files"].as_array()?;
+    let mp3 = files.iter().find(|f| {
+        let info = &f["file_format_info"];
+        s(&info["mime_type"]) == "audio/mpeg" || s(&info["default-ext"]) == "mp3" || s(&f["file_name"]).to_lowercase().ends_with(".mp3")
+    })?;
+    let url = s(&mp3["download_url"]);
+    if id.is_empty() || !url.starts_with("http") {
+        return None;
+    }
+    let artist = Some(s(&u["user_real_name"])).filter(|a| !a.is_empty()).unwrap_or_else(|| s(&u["user_name"]));
+    Some(WebTrack {
+        id: format!("ccmixter:{id}"),
+        source: "ccmixter".into(),
+        title: s(&u["upload_name"]),
+        artist,
+        album: String::new(),
+        duration: f(&mp3["file_format_info"]["ps"]),
+        art: None,
+        stream: url,
+        downloadable: true,
+        license: Some(s(&u["license_url"])).filter(|l| !l.is_empty()),
+        page: Some(s(&u["file_page_url"])).filter(|l| l.starts_with("http")),
+        genre: None,
+        plays: u["upload_num_playlists"].as_u64(),
+    })
+}
+
+pub fn ccmixter_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    let v = get_json(&format!("https://ccmixter.org/api/query?f=json&search={}&search_type=all&sort=rank&limit={limit}", enc(query)))?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(ccmixter_track).collect()).unwrap_or_default())
+}
+
 // ---------------------------------------------------------------- search & suggestions
 
-/// Which sources a search should ask.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+/// Which sources a search should ask. Any not mentioned are asked (so a source added in a
+/// newer Sono is on even when the interface's saved choice predates it).
+#[derive(Clone, Debug, Deserialize)]
 pub struct Sources {
+    #[serde(default = "yes")]
     pub audius: bool,
+    #[serde(default = "yes")]
     pub archive: bool,
+    #[serde(default = "yes")]
     pub jamendo: bool,
+    #[serde(default = "yes")]
+    pub openverse: bool,
+    #[serde(default = "yes")]
+    pub ccmixter: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Sources {
+    fn default() -> Sources {
+        Sources::all()
+    }
 }
 
 impl Sources {
     pub fn all() -> Sources {
-        Sources { audius: true, archive: true, jamendo: true }
+        Sources { audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
     }
 }
 
@@ -419,7 +554,16 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     }
     let mut jobs: Vec<Job> = Vec::new();
     if sources.audius {
+        // if the search is an artist's name, their most-played songs (quietly: a miss here
+        // isn't worth a warning when the plain search below works)
+        jobs.push(("Audius", Box::new(move || Ok(audius_artist(query, 20).unwrap_or_default()))));
         jobs.push(("Audius", Box::new(move || audius_search(query, 30))));
+    }
+    if sources.openverse {
+        jobs.push(("Openverse", Box::new(move || openverse_search(query, 30))));
+    }
+    if sources.ccmixter {
+        jobs.push(("ccMixter", Box::new(move || ccmixter_search(query, 20))));
     }
     if sources.archive {
         jobs.push(("Internet Archive", Box::new(move || archive_search(query, 5, 6))));
@@ -429,7 +573,8 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     {
         jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30))));
     }
-    let (lists, failed) = run_all(jobs);
+    let (lists, mut failed) = run_all(jobs);
+    failed.dedup();
     let mut tracks = interleave(lists);
     rank(&mut tracks, query);
     Found { tracks, failed }
@@ -475,18 +620,24 @@ pub fn interleave(lists: Vec<Vec<WebTrack>>) -> Vec<WebTrack> {
     }
 }
 
-/// Put songs whose title and artist match the search words ahead of the rest. Stable, so
-/// each source's own order breaks ties.
-fn rank(tracks: &mut [WebTrack], query: &str) {
-    let words: Vec<String> = norm(query).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+/// Best first. When the search is an artist's name, that artist's songs come first, most
+/// played on top. After them, songs whose title and artist hold the most search words.
+/// Stable, so each source's own order breaks ties.
+pub fn rank(tracks: &mut [WebTrack], query: &str) {
+    let q = norm(query);
+    let words: Vec<&str> = q.split(' ').filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
         return;
     }
     tracks.sort_by_cached_key(|t| {
-        let hay = format!("{} {}", norm(&t.title), norm(&t.artist));
+        let artist = norm(&t.artist);
+        if artist == q {
+            return (0, std::cmp::Reverse(t.plays.unwrap_or(0)));
+        }
+        let hay = format!("{} {artist}", norm(&t.title));
         let hay: HashSet<&str> = hay.split(' ').collect();
-        let hit = words.iter().filter(|w| hay.contains(w.as_str())).count();
-        std::cmp::Reverse(hit * 100 / words.len())
+        let hit = words.iter().filter(|w| hay.contains(*w)).count() as u64;
+        (1, std::cmp::Reverse(hit * 100 / words.len() as u64))
     });
 }
 
@@ -516,6 +667,9 @@ pub fn suggest(taste: &[String], keys: &Keys) -> Found {
     if let Some(word) = taste.first() {
         let w = word.clone();
         jobs.push(("Internet Archive", Box::new(move || archive_search(&w, 3, 4))));
+    }
+    for word in taste.iter().take(3) {
+        jobs.push(("Openverse", Box::new(move || openverse_search(word, 10))));
     }
     let (lists, mut failed) = run_all(jobs);
     failed.sort();
@@ -593,6 +747,11 @@ pub fn find_free(title: &str, artist: &str, keys: &Keys) -> Option<WebTrack> {
         return None;
     }
     if let Ok(found) = audius_search(q, 10)
+        && let Some(t) = best_match(title, artist, &found)
+    {
+        return Some(t);
+    }
+    if let Ok(found) = openverse_search(q, 10)
         && let Some(t) = best_match(title, artist, &found)
     {
         return Some(t);
@@ -985,6 +1144,63 @@ mod tests {
         assert_eq!(t.id, "jamendo:1532771");
         assert!(!t.downloadable);
         assert_eq!(t.genre.as_deref(), Some("electronic"));
+    }
+
+    #[test]
+    fn the_artist_searched_for_comes_first_most_played_on_top() {
+        let mut t = vec![
+            WebTrack { plays: Some(10), ..wt("Kito Dreams", "Someone", false) },
+            WebTrack { plays: Some(50), ..wt("Small One", "Kito", false) },
+            wt("Random", "Nobody", false),
+            WebTrack { plays: Some(900), ..wt("Big Hit", "KITO", false) },
+        ];
+        rank(&mut t, "kito");
+        let titles: Vec<&str> = t.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(titles, ["Big Hit", "Small One", "Kito Dreams", "Random"]);
+    }
+
+    #[test]
+    fn picks_the_real_artist_account() {
+        let users = vec![
+            json!({"id": "fan", "name": "Kito Fans", "handle": "kitofans", "follower_count": 9999}),
+            json!({"id": "copy", "name": "Kito", "handle": "kito_2", "follower_count": 12}),
+            json!({"id": "real", "name": "Kito", "handle": "kito", "follower_count": 40000}),
+        ];
+        assert_eq!(pick_artist("kito", &users).map(|u| s(&u["id"])).as_deref(), Some("real"));
+        assert!(pick_artist("lofi beats", &users).is_none());
+    }
+
+    #[test]
+    fn reads_openverse_results() {
+        let t = openverse_track(&json!({"id": "abc-123", "title": "Morning", "creator": "Lena", "url": "https://cdn.example/a.mp3",
+            "duration": 183000, "thumbnail": "https://api.openverse.org/v1/audio/abc/thumb/", "license": "by-nc",
+            "license_url": "https://creativecommons.org/licenses/by-nc/4.0/", "foreign_landing_url": "https://www.jamendo.com/track/1",
+            "source": "jamendo", "genres": ["pop"], "audio_set": {"title": "Days"}})).unwrap();
+        assert_eq!(t.id, "openverse:abc-123");
+        assert_eq!(t.duration, 183.0);
+        assert_eq!(t.album, "Days");
+        assert!(t.downloadable);
+        assert_eq!(t.genre.as_deref(), Some("pop"));
+        assert!(openverse_track(&json!({"id": "x", "url": "https://a/b.mp3", "mature": true})).is_none());
+    }
+
+    #[test]
+    fn reads_ccmixter_uploads() {
+        let t = ccmixter_track(&json!({"upload_id": 6123, "upload_name": "Chill Loop", "user_name": "djx", "user_real_name": "DJ X",
+            "file_page_url": "https://ccmixter.org/files/djx/6123", "license_url": "http://creativecommons.org/licenses/by/3.0/",
+            "files": [{"file_name": "stems.zip", "download_url": "https://ccmixter.org/content/djx/stems.zip", "file_format_info": {"mime_type": "application/zip"}},
+                      {"file_name": "loop.mp3", "download_url": "https://ccmixter.org/content/djx/loop.mp3", "file_format_info": {"mime_type": "audio/mpeg", "ps": "3:05"}}]})).unwrap();
+        assert_eq!(t.id, "ccmixter:6123");
+        assert_eq!(t.artist, "DJ X");
+        assert_eq!(t.duration, 185.0);
+        assert!(t.stream.ends_with("loop.mp3"));
+        assert!(ccmixter_track(&json!({"upload_id": 1, "files": []})).is_none());
+    }
+
+    #[test]
+    fn sources_left_out_are_on() {
+        let s: Sources = serde_json::from_str(r#"{"audius":false,"archive":true,"jamendo":true}"#).unwrap();
+        assert!(!s.audius && s.openverse && s.ccmixter);
     }
 
     #[test]
