@@ -15,9 +15,19 @@
   let tasteDraft = $state(web.taste);
   let showSources = $state(false);
   let jamendoDraft = $state("");
-  let sources = $state<Sources>(JSON.parse(localStorage.getItem("sono.sources") ?? '{"audius":true,"archive":true,"jamendo":true}'));
+  // sources added later start switched on, even for someone who saved a choice before
+  let sources = $state<Sources>({ audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
 
   const hasJamendo = $derived(!!web.keys.jamendo?.trim());
+  // the search was an artist's name: their songs come first (the backend sorts them by plays)
+  const squash = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const topCount = $derived.by(() => {
+    const want = squash(searchedFor);
+    if (!results || !want) return 0;
+    let n = 0;
+    while (n < results.tracks.length && squash(results.tracks[n].artist) === want) n++;
+    return n;
+  });
   const ideas = ["lofi", "jazz", "ambient", "hip hop", "electronic", "classical", "rock", "acoustic"];
 
   $effect(() => {
@@ -97,7 +107,9 @@
       <p class="muted">Sono searches libraries where artists share music for free. Turn any of them off here.</p>
       <div class="chips">
         <button class="chip" aria-pressed={sources.audius} onclick={() => toggleSource("audius")}>Audius</button>
+        <button class="chip" aria-pressed={sources.openverse} onclick={() => toggleSource("openverse")} title="Openly licensed music gathered from many sites">Openverse</button>
         <button class="chip" aria-pressed={sources.archive} onclick={() => toggleSource("archive")}>Internet Archive</button>
+        <button class="chip" aria-pressed={sources.ccmixter} onclick={() => toggleSource("ccmixter")}>ccMixter</button>
         <button class="chip" aria-pressed={sources.jamendo && hasJamendo} disabled={!hasJamendo} onclick={() => toggleSource("jamendo")} title={hasJamendo ? "" : "Needs a free key (below)"}>Jamendo</button>
       </div>
       <form class="key" onsubmit={(e) => { e.preventDefault(); saveKey(); }}>
@@ -120,11 +132,14 @@
         {/if}
         {#if results.tracks.length}
           <div class="head">
-            <h2>Results for “{searchedFor}”</h2>
+            <h2>{topCount ? `Top songs by ${results.tracks[0].artist}` : `Results for “${searchedFor}”`}</h2>
             <button class="btn small" onclick={() => web.play(results!.tracks, 0)}><Icon name="play" size={16} />Play all</button>
           </div>
           <div class="list" class:dim={searching}>
             {#each results.tracks as t, i (t.id)}
+              {#if topCount && i === topCount}
+                <h2 class="more-head">More results</h2>
+              {/if}
               <WebRow {t} onplay={() => web.play(results!.tracks, i)} />
             {/each}
           </div>
@@ -185,7 +200,7 @@
         </div>
       {/if}
     {/if}
-    <p class="credit faint">Songs come from Audius, the Internet Archive{hasJamendo ? " and Jamendo" : ""}, where artists share their music for free. Free to play; free to download where the artist allows it.</p>
+    <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it.</p>
   </div>
 </section>
 
@@ -237,5 +252,6 @@
   .warn { margin: 0 6px 14px; color: var(--ink-2); }
   .empty { padding: 30px 6px; max-width: 520px; }
   .empty p { margin: 8px 0 0; }
+  .more-head { margin: 22px 6px 10px; }
   .credit { margin: 26px 6px 0; font-size: 12px; max-width: 640px; }
 </style>

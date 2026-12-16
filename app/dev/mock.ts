@@ -95,7 +95,7 @@ function graph(t0: number, t1: number, w: number, h: number, log: boolean) {
 const webNames: [string, string, string, boolean][] = [
   ["Rainy Window", "Kalua", "audius", true], ["Slow Bloom", "Ostrava", "archive", true], ["Coffee at Dawn", "Mira Vale", "audius", false],
   ["Late Bus Home", "Juno Park", "jamendo", true], ["Paper Planes", "The Quiet Hours", "audius", true], ["Neon Drizzle", "Kalua", "archive", true],
-  ["Soft Static", "Lumen", "audius", false], ["Window Seat", "Ostrava", "jamendo", true],
+  ["Soft Static", "Lumen", "openverse", false], ["Window Seat", "Ostrava", "ccmixter", true],
 ];
 const webTracks = webNames.map(([title, artist, source, downloadable], i) => ({
   id: `${source}:w${i}`, source, title, artist, album: "", duration: 140 + i * 23, art: "x", stream: "", downloadable,
@@ -144,7 +144,12 @@ mockIPC(
       case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
       case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
       case "update_install": case "open_github": return null;
-      case "web_search": case "web_suggest": return { tracks: webTracks, failed: [] };
+      case "web_search": {
+        const want = String(a.query).toLowerCase();
+        const top = webTracks.filter((t) => t.artist.toLowerCase() === want);
+        return { tracks: [...top, ...webTracks.filter((t) => !top.includes(t))], failed: [] };
+      }
+      case "web_suggest": return { tracks: webTracks, failed: [] };
       case "web_keys_get": return { jamendo: null };
       case "playlists_get": return playlists;
       case "playlist_save": {

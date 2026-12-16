@@ -168,6 +168,8 @@ fn source_name(s: &str) -> &str {
         "audius" => "Audius",
         "archive" => "Internet Archive",
         "jamendo" => "Jamendo",
+        "openverse" => "Openverse",
+        "ccmixter" => "ccMixter",
         other => other,
     }
 }
