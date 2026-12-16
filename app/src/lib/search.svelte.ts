@@ -1,0 +1,154 @@
+// Search as you type, Spotify style: results update while you type (each library's songs
+// show as soon as it answers), recent searches stay until you remove them, and so do the
+// songs you've played. The ranking itself happens in Rust (crates/sono-core/src/search.rs).
+import { listen } from "@tauri-apps/api/event";
+import { app } from "./store.svelte";
+import { api } from "./api";
+import { webapi, searchDelay, type ArtistHit, type AlbumHit, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+
+export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
+/** A page opened from the results: an artist's songs or an album's. */
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit };
+
+class Search {
+  query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
+  /** The newest answer for the current search. */
+  update = $state<SearchUpdate | null>(null);
+  filter = $state<Filter>("all");
+  page = $state<Page | null>(null);
+  history = $state<SearchEntry[]>([]);
+  recent = $state<Played[]>([]);
+  private seq = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private started = false;
+  /** The search that was last saved to recent searches (so pausing doesn't save it twice). */
+  private savedFor = "";
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async init() {
+    if (this.started) return;
+    this.started = true;
+    await listen<SearchUpdate>("sono://search", (e) => {
+      if (e.payload.seq !== this.seq) return;
+      // a similar earlier search's songs only fill an empty screen; they never replace
+      // real answers already showing
+      if (e.payload.provisional && this.update?.query === e.payload.query && !this.update.provisional) return;
+      this.update = e.payload;
+    }).catch(() => {});
+    await listen("sono://played", () => this.loadRecent()).catch(() => {});
+    this.history = (await app.run(webapi.history())) ?? [];
+    this.loadRecent();
+    if (this.query.trim()) this.run(false);
+  }
+
+  async loadRecent() {
+    this.recent = (await webapi.recent().catch(() => null)) ?? this.recent;
+  }
+
+  get searching() {
+    return !!this.update && !this.update.done;
+  }
+
+  /** Every key press: search once typing pauses. */
+  type(q: string, sources?: Sources) {
+    this.query = q;
+    this.page = null;
+    sessionStorage.setItem("sono.discover.q", q);
+    clearTimeout(this.timer);
+    clearTimeout(this.saveTimer);
+    if (!q.trim()) {
+      this.seq++;
+      this.update = null;
+      return;
+    }
+    this.timer = setTimeout(() => this.run(true, sources), searchDelay(q));
+    // a search you stop typing at for a while counts as a recent search
+    this.saveTimer = setTimeout(() => this.remember({ kind: "query", text: this.query.trim() }), 2500);
+  }
+
+  /** Enter: search right away, the last word as a whole word. */
+  submit(sources?: Sources) {
+    clearTimeout(this.timer);
+    clearTimeout(this.saveTimer);
+    this.page = null;
+    this.run(false, sources);
+    this.remember({ kind: "query", text: this.query.trim() });
+  }
+
+  run(typing: boolean, sources?: Sources) {
+    const q = this.query.trim();
+    if (!q) return;
+    const seq = ++this.seq;
+    app.run(webapi.searchLive(seq, q, sources, typing));
+  }
+
+  clear() {
+    this.type("");
+    this.filter = "all";
+  }
+
+  /** Search for an entry from recent searches again. */
+  again(e: SearchEntry, sources?: Sources) {
+    this.query = e.kind === "query" ? e.text : e.text;
+    sessionStorage.setItem("sono.discover.q", this.query);
+    this.submit(sources);
+  }
+
+  async remember(e: SearchEntry) {
+    if (!e.text.trim()) return;
+    if (e.kind === "query") {
+      if (this.savedFor === e.text.toLowerCase()) return;
+      this.savedFor = e.text.toLowerCase();
+    }
+    this.history = (await webapi.historyAdd(e).catch(() => null)) ?? this.history;
+  }
+
+  async forget(e: SearchEntry) {
+    this.history = this.history.filter((x) => x !== e);
+    this.history = (await app.run(webapi.historyRemove(e))) ?? this.history;
+  }
+
+  async clearHistory() {
+    this.history = [];
+    await app.run(webapi.historyClear());
+    this.savedFor = "";
+  }
+
+  async forgetPlayed(id: string | null) {
+    this.recent = id ? this.recent.filter((p) => p.item.id !== id) : [];
+    this.recent = (await app.run(webapi.recentForget(id))) ?? this.recent;
+    if (!id) app.say("Recently played cleared");
+  }
+
+  playRecent(i: number) {
+    app.apply(webapi.recentPlay(this.recent.map((p) => p.item.id), i));
+  }
+
+  /** Play an online song from the results; it goes into recent searches. */
+  playSong(list: WebTrack[], i: number) {
+    const t = list[i];
+    if (t) this.remember({ kind: "song", text: t.title, track: t });
+    app.apply(webapi.play(list, i));
+  }
+
+  /** Play one of your own songs from the results. */
+  playLocal(ids: string[], i: number) {
+    const t = app.library.tracks.find((x) => x.id === ids[i]);
+    if (t) this.remember({ kind: "local", text: t.title, local: t.id });
+    app.apply(api.playTracks(ids, i));
+  }
+
+  async openArtist(a: ArtistHit) {
+    this.remember({ kind: "artist", text: a.name, artist: a });
+    const page: Page = { kind: "artist", artist: a, tracks: null };
+    this.page = page;
+    const tracks = await webapi.artist(a.name, a.id).catch(() => null);
+    if (this.page?.kind === "artist" && this.page.artist === a) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
+  }
+
+  openAlbum(al: AlbumHit) {
+    this.page = { kind: "album", album: al };
+  }
+}
+
+export const search = new Search();
