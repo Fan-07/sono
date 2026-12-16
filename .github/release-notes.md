@@ -1,9 +1,13 @@
-**Windows:** download `Sono_…_x64-setup.exe` and run it. It installs the app and the `sono` terminal command (open a new terminal after installing).
+**Linux:** paste this into a terminal. It picks the right package below for your system and installs it, along with anything it needs.
 
-**Linux (Debian, Ubuntu, Mint, Pop!_OS):** download `Sono_…_amd64.deb` and install it with `sudo apt install ./Sono_*_amd64.deb`. This also installs the `sono` command.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+```
 
-**Linux (anything else):** download `Sono_…_amd64.AppImage`, make it executable (`chmod +x`) and run it. For the terminal command, download `sono-cli-…-linux-x86_64.tar.gz` and put `sono` somewhere on your PATH, such as `~/.local/bin`.
+Already have Sono? Run `sono update` instead.
 
-**Terminal only:** the `sono-cli-…` archives hold just the `sono` command.
+**Windows:** download `Sono_…_x64-setup.exe` and run it. You get the Sono app, and its terminal version (the `sono` command; open a new terminal after installing).
 
-See the [README](https://github.com/Fan-07/sono#readme) for how to use it.
+Prefer to pick a file yourself? `.deb` for Ubuntu/Debian, `.pkg.tar.zst` for Arch (`sudo pacman -U` it), `.rpm` for Fedora/openSUSE, `.AppImage` for anything else. The `sono-terminal-only-…` archives hold just the `sono` command, without the app.
+
+See the [README](https://github.com/Fan-07/sono#readme) for how to use it, and how to uninstall.
