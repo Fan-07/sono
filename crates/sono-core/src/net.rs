@@ -19,6 +19,9 @@ fn agent(timeout: Duration) -> ureq::Agent {
     tls();
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
+        // no internet (or wifi that needs a login page): say so in seconds, not minutes
+        .timeout_resolve(Some(Duration::from_secs(6)))
+        .timeout_connect(Some(Duration::from_secs(8)))
         .http_status_as_error(true)
         .build()
         .into()
