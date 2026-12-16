@@ -223,12 +223,13 @@ pub fn update(check: bool, force: bool) -> Result<()> {
         say!("the installer is open: click through it and Sono {latest} replaces this version.");
         return Ok(());
     }
-    if !cfg!(target_os = "linux") {
-        bail!("updating from here only works on Linux and Windows; get Sono {latest} from {}", up::release_page(&latest));
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        bail!("updating from here only works on Linux, macOS and Windows; get Sono {latest} from {}", up::release_page(&latest));
     }
 
-    // Linux: run the one-line installer again. It picks pacman/apt/dnf/zypper or the AppImage,
-    // whichever installed Sono in the first place, and asks for your password if it needs it.
+    // Linux and macOS: run the one-line installer again. On Linux it picks pacman/apt/dnf/zypper
+    // or the AppImage, whichever installed Sono in the first place, and asks for your password if
+    // it needs it. On a Mac it swaps Sono.app for the new one, wherever it is.
     let script = up::install_line(&latest).map_err(anyhow::Error::msg)?;
     let ok = std::process::Command::new("sh").args(["-c", &script]).status().context("couldn't start the installer")?.success();
     if !ok {

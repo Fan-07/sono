@@ -2,7 +2,7 @@
 //!
 //! Asking GitHub uses the system's `curl` (there on every Linux desktop, and on Windows 10
 //! and later), so Sono doesn't have to carry its own HTTPS stack just for this.
-//! On Linux, updating means running the same one-line installer again (install.sh);
+//! On Linux and macOS, updating means running the same one-line installer again (install.sh);
 //! on Windows it means running the newest setup .exe.
 
 use std::process::Command;
@@ -10,7 +10,7 @@ use std::process::Command;
 pub const REPO_URL: &str = "https://github.com/Fan-07/sono";
 /// The installer script; running it again updates Sono in place.
 pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/Fan-07/sono/main/install.sh";
-/// What a person types to update on Linux.
+/// What a person types to update on Linux and macOS.
 pub const UPDATE_COMMAND: &str = "sono update";
 /// This build's version.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -130,12 +130,29 @@ pub fn install_line(version: &str) -> Result<String, String> {
     Ok(format!("{fetch} {INSTALL_SCRIPT_URL} | sh -s -- --version v{version}"))
 }
 
-/// Linux, from the app: runs install.sh for `version` without a terminal. Updating the system
-/// package needs the password, which `pkexec` asks for in a normal pop-up window.
+/// A Mac app opened from the Dock or Finder only gets a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin).
+/// The installer runs with Homebrew's folders added, so it finds `sono` where it put it.
+fn mac_path() -> std::ffi::OsString {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        if !dirs.iter().any(|x| x.as_os_str() == d) {
+            dirs.push(d.into());
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+/// Linux and macOS, from the app: runs install.sh for `version` without a terminal.
+/// Linux: updating the system package needs the password, which `pkexec` asks for in a
+/// normal pop-up window. macOS: the app sits in a folder you can write to, so no password.
 /// Returns once the new version is installed; Sono has to restart to run it.
-pub fn run_linux_update(version: &str) -> Result<(), String> {
+pub fn run_unix_update(version: &str) -> Result<(), String> {
     let line = install_line(version)?;
-    let mut cmd = if is_home_install() {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", &line]).env("PATH", mac_path());
+        c
+    } else if is_home_install() {
         let mut c = Command::new("sh");
         c.args(["-c", &line]);
         c
@@ -151,7 +168,7 @@ pub fn run_linux_update(version: &str) -> Result<(), String> {
         return Ok(());
     }
     // pkexec: 126 = the password window was closed, 127 = not allowed
-    if matches!(out.status.code(), Some(126 | 127)) && !is_home_install() {
+    if matches!(out.status.code(), Some(126 | 127)) && !is_home_install() && !cfg!(target_os = "macos") {
         return Err("update cancelled".into());
     }
     let err = String::from_utf8_lossy(&out.stderr);

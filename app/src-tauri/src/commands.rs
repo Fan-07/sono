@@ -682,7 +682,7 @@ pub struct UpdateInfo {
     newer: bool,
     /// The release's page, with what's new.
     page: String,
-    /// What to type in a terminal to update instead (Linux). None on Windows.
+    /// What to type in a terminal to update instead (Linux, macOS). None on Windows.
     command: Option<&'static str>,
 }
 
@@ -700,8 +700,8 @@ pub async fn update_check() -> Res<UpdateInfo> {
     })
 }
 
-/// Installs `version`. Windows: downloads the installer and opens it. Linux: runs the
-/// installer script, asking for the password in a pop-up if the system package needs it;
+/// Installs `version`. Windows: downloads the installer and opens it. Linux and macOS: run the
+/// installer script (on Linux it may ask for the password in a pop-up, for the system package);
 /// Sono then needs a restart (`restart_app`) to run the new version.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, version: String) -> Res<()> {
@@ -715,7 +715,7 @@ pub async fn update_install(app: AppHandle, version: String) -> Res<()> {
         if cfg!(windows) {
             sono_core::update::start_windows_installer(&version).map_err(fail)
         } else {
-            sono_core::update::run_linux_update(&version).map_err(fail)
+            sono_core::update::run_unix_update(&version).map_err(fail)
         }
     })
     .await
