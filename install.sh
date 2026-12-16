@@ -77,9 +77,16 @@ need_root() {
 
 # --- the ways to install -----------------------------------------------------------------
 install_pacman() {
-  say "installing Sono $VER with pacman (it grabs any missing libraries)…"
+  say "downloading Sono $VER…"
+  # download it ourselves: given a link, pacman also wants a .sig signature file next to it,
+  # which GitHub releases don't have. A downloaded file installs fine without one.
+  pkg="sono-bin-$VER-1-x86_64.pkg.tar.zst"
+  fetch "$DL/$pkg" "$TMP/$pkg"
+  chmod 644 "$TMP/$pkg"
+  chmod 755 "$TMP"
+  say "installing with pacman (it grabs any missing libraries)…"
   # --needed: re-running on the same version does nothing
-  $SUDO pacman -U --needed --noconfirm "$DL/sono-bin-$VER-1-x86_64.pkg.tar.zst"
+  $SUDO pacman -U --needed --noconfirm "$TMP/$pkg"
 }
 
 install_apt() {
