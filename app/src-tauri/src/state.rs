@@ -321,22 +321,49 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let n = st.queue.lock().unwrap().items.len();
     let mut at = at;
     let mut last_err = String::from("nothing to play");
+    // online songs passed over because there's no internet: told once at the end, not
+    // a toast per song
+    let mut offline_skips = 0usize;
+    let give_up = |last_err: String, offline_skips: usize| {
+        st.loading.store(false, Ordering::Relaxed);
+        let _ = app.emit("sono://status", status(&st));
+        if offline_skips > 0 {
+            Err(OFFLINE_NOTHING.to_string())
+        } else {
+            Err(last_err)
+        }
+    };
     for _ in 0..n.max(1) {
         let (path, url) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
-                return Err(last_err);
+                drop(q);
+                return give_up(last_err, offline_skips);
             }
             q.at = at;
             match q.current() {
                 Some(i) => (i.path.clone(), i.url.clone()),
-                None => return Err(last_err),
+                None => {
+                    drop(q);
+                    return give_up(last_err, offline_skips);
+                }
             }
         };
+        // an online song that isn't saved yet, while offline: don't even try
+        let needs_web = url.is_some() && !path.exists();
+        if needs_web && !crate::connection::is_online() {
+            offline_skips += 1;
+            at += 1;
+            continue;
+        }
         st.loading.store(true, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
         // online songs are fetched into the cache first
-        let prepared = crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
+        let fetched = crate::web::fetch_if_needed(&path, url.as_deref());
+        if needs_web && fetched.is_ok() {
+            crate::connection::worked(app);
+        }
+        let prepared = fetched.and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
         if !current() {
             // someone asked for a different track while this one was decoding
             return Ok(());
@@ -348,18 +375,34 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 let _ = app.emit("sono://status", status(&st));
                 spawn_scan(app, path);
                 crate::web::prefetch_next(app);
+                if offline_skips > 0 {
+                    let _ = app.emit("sono://toast", offline_skipped(offline_skips));
+                }
                 return Ok(());
             }
             Err(e) => {
-                last_err = e;
-                let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                // a song that had to come from the web: was it the connection?
+                if needs_web && !path.exists() && !crate::connection::check(app) {
+                    offline_skips += 1;
+                } else {
+                    last_err = e;
+                    let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
                 at += 1;
             }
         }
     }
-    st.loading.store(false, Ordering::Relaxed);
-    let _ = app.emit("sono://status", status(&st));
-    Err(last_err)
+    give_up(last_err, offline_skips)
+}
+
+const OFFLINE_NOTHING: &str = "You're offline, and these online songs aren't saved on this computer yet. Download songs (the arrow next to them) to play them anywhere.";
+
+fn offline_skipped(n: usize) -> String {
+    if n == 1 {
+        "You're offline, so 1 online song that isn't saved was skipped".to_string()
+    } else {
+        format!("You're offline, so {n} online songs that aren't saved were skipped")
+    }
 }
 
 // ---------------------------------------------------------------- session
