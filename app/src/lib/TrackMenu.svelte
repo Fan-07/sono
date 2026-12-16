@@ -4,6 +4,9 @@
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
   import { web } from "./web.svelte";
+  import { api } from "./api";
+  import { phone } from "./platform";
+  import { ask } from "@tauri-apps/plugin-dialog";
 
   let el = $state<HTMLDivElement>();
   let pos = $state({ left: 0, top: 0 });
@@ -26,6 +29,13 @@
 
   function close() {
     app.menu = null;
+  }
+
+  // phones keep their own copy of every song in the library, so they can let go of one
+  async function deleteSong(path: string, title: string) {
+    close();
+    const sure = await ask(`"${title}" will be deleted from your phone. Playlists keep a gap where it was.`, { title: "Delete this song?", kind: "warning", okLabel: "Delete", cancelLabel: "Keep" });
+    if (sure) await app.withLibrary(api.libraryDeleteOwn(path));
   }
 
   function key(e: KeyboardEvent) {
@@ -57,6 +67,11 @@
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
+      {#if phone}
+        {@const title = app.library.tracks.find((t) => t.id === ids[0])?.title ?? "This song"}
+        <div class="sep" role="separator"></div>
+        <button role="menuitem" class="danger" onclick={() => deleteSong(oneFile, title)}><Icon name="close" size={20} />Delete from phone</button>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -103,4 +118,5 @@
     .menu button { padding: 14px 16px; font-size: 16px; }
     @keyframes sheet { from { transform: translateY(24px); opacity: 0; } }
   }
+  .danger { color: var(--red); }
 </style>

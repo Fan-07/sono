@@ -7,6 +7,7 @@ export type Track = {
 };
 export type Album = { id: string; title: string; artist: string; year: number | null; tracks: string[]; duration: number };
 export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] };
+export type Storage = { songs: number; song_count: number; cache: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number };
 export type Repeat = "off" | "all" | "one";
 export type Status = {
@@ -88,6 +89,12 @@ export const api = {
   openGithub: (url: string) => invoke<void>("open_github", { url }),
   /** Phones: copies picked songs into Sono's own Music folder and adds them to the library. */
   libraryImport: (paths: string[]) => invoke<LibraryView>("library_import", { paths }),
+  /** Deletes a song Sono saved itself (added on a phone, or downloaded), and refreshes the library. */
+  libraryDeleteOwn: (path: string) => invoke<LibraryView>("library_delete_own", { path }),
+  /** How much room Sono's own songs and its stream cache take. */
+  storageInfo: () => invoke<Storage>("storage_info"),
+  /** Empties the stream cache (saved songs stay). */
+  storageClearCache: () => invoke<Storage>("storage_clear_cache"),
   /** Phones: a song opened with Sono or shared to it (a content:// link), once. */
   phoneTakeOpened: () => invoke<string | null>("phone_take_opened"),
   /** Phones: colour behind the status/navigation bars and dark or light icons on them. */

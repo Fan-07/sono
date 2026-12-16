@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type ThemeChoice } from "../lib/store.svelte";
-  import { api, type CliStatus } from "../lib/api";
+  import { api, type CliStatus, type Storage } from "../lib/api";
+  import * as fmt from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import { forgetCovers } from "../lib/Cover.svelte";
   import { phone } from "../lib/platform";
@@ -18,6 +19,18 @@
   ];
 
   const addFolder = () => app.addMusic();
+
+  // phones: how much room Sono takes, and a way to give some back
+  let storage = $state<Storage | null>(null);
+  $effect(() => {
+    if (!phone) return;
+    void app.library.tracks.length; // again after songs come or go
+    api.storageInfo().then((s) => (storage = s)).catch(() => {});
+  });
+  async function clearCache() {
+    storage = (await app.run(api.storageClearCache())) ?? storage;
+    app.say("Cleared. Saved songs are still here.");
+  }
   let checking = $state(false);
   let checked = $state(false);
   async function checkNow() {
@@ -90,6 +103,20 @@
       {/if}
     </div>
   </div>
+
+  {#if phone && storage}
+    <div class="group">
+      <h2>Storage</h2>
+      <div class="row">
+        <span>Songs ({storage.song_count})</span>
+        <span class="muted">{fmt.bytes(storage.songs)}</span>
+      </div>
+      <div class="row">
+        <span>Recently streamed, so they start at once<br /><span class="faint small">Sono tidies this up by itself</span></span>
+        <button class="btn tonal small" onclick={clearCache} disabled={!storage.cache}>Clear {fmt.bytes(storage.cache)}</button>
+      </div>
+    </div>
+  {/if}
 
   <div class="group" id="updates">
     <h2>Updates</h2>
