@@ -55,7 +55,19 @@
 
   <div class="group">
     <h2>{phone ? "Your songs" : "Music folders"}</h2>
-    {#each app.library.folders as f (f)}
+    {#if phone}
+      <!-- phones: one folder inside Sono holds everything, so just say how much is there -->
+      {#if app.library.tracks.length}
+        <div class="row folder">
+          <Icon name="music" size={20} />
+          <span class="ftext">
+            <span class="fname">{app.library.tracks.length} {app.library.tracks.length === 1 ? "song" : "songs"} in Sono</span>
+            <span class="fpath">Added from your phone, or downloaded in Discover</span>
+          </span>
+        </div>
+      {/if}
+    {/if}
+    {#each phone ? [] : app.library.folders as f (f)}
       <div class="row folder">
         <Icon name="folder" size={20} />
         <span class="ftext" title={f}>
@@ -67,7 +79,7 @@
         </button>
       </div>
     {:else}
-      <p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>
+      {#if !phone || !app.library.tracks.length}<p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>{/if}
     {/each}
     <div class="btns">
       <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />{phone ? "Add songs" : "Add folder"}</button>
