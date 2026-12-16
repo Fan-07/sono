@@ -346,6 +346,9 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             Ok(p) => {
                 engine.load(p, true);
                 let _ = app.emit("sono://status", status(&st));
+                if let Some(item) = st.queue.lock().unwrap().current().cloned() {
+                    crate::history::record_play(app, &item);
+                }
                 spawn_scan(app, path);
                 crate::web::prefetch_next(app);
                 return Ok(());

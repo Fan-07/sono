@@ -7,13 +7,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sono_core::library;
 use sono_core::online::{self, Found, Keys, Sources, WebTrack};
+use sono_core::search::{self, ArtistHit, Query, Taste};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{blocking, fail, Fail};
@@ -63,6 +64,10 @@ pub struct WebState {
     art: Mutex<HashMap<String, Option<String>>>,
     /// Where the art is for songs that searches turned up, by song id.
     seen_art: Mutex<HashMap<String, String>>,
+    /// The newest search asked for: older ones still running stop reporting.
+    search_seq: AtomicU64,
+    /// What recent searches found.
+    search_cache: Mutex<search::Cache>,
 }
 
 /// Online songs played recently stay in the cache up to this size.
@@ -82,6 +87,8 @@ impl WebState {
             music_dir,
             art: Mutex::new(HashMap::new()),
             seen_art: Mutex::new(HashMap::new()),
+            search_seq: AtomicU64::new(0),
+            search_cache: Mutex::new(search::Cache::default()),
         };
         let dir = st.cache_dir.clone();
         std::thread::spawn(move || trim_cache(&dir, CACHE_LIMIT));
@@ -94,7 +101,7 @@ impl WebState {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -215,6 +222,7 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
         let q = q.queue.lock().unwrap();
         q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
     })
+    .or_else(|| app.try_state::<crate::history::History>().and_then(|h| h.art_of(id)))
     .or_else(|| {
         let pl = web.playlists.lock().unwrap();
         pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
@@ -267,6 +275,144 @@ pub async fn web_search(app: AppHandle, query: String, sources: Option<Sources>)
     blocking(move || {
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
         Ok(remember_art(&app, online::search(&query, &sources.unwrap_or_else(Sources::all), &keys)))
+    })
+    .await
+}
+
+/// One step of a search as you type: everything found so far, ranked and grouped.
+#[derive(Clone, Serialize)]
+pub struct SearchUpdate {
+    /// Which search this is (the interface numbers them; only the newest counts).
+    seq: u64,
+    query: String,
+    results: search::Results,
+    /// Libraries still being asked.
+    pending: Vec<String>,
+    /// Libraries that couldn't be reached.
+    failed: Vec<String>,
+    /// Nothing more is coming for this search.
+    done: bool,
+    /// No library could be reached at all: you're probably offline. The results are your
+    /// own songs and the online ones you've played that are still in the cache.
+    offline: bool,
+    /// Results from a similar earlier search, shown while this one's on its way.
+    provisional: bool,
+}
+
+/// Your own songs that match, best first, with their scores.
+fn local_hits(app: &AppHandle, q: &Query, taste: &Taste) -> Vec<(String, f64)> {
+    let st = app.state::<AppState>();
+    let lib = st.library.lock().unwrap();
+    let mut hits: Vec<(String, f64)> = lib
+        .tracks
+        .iter()
+        .filter_map(|t| {
+            let c = search::Candidate { id: &t.id, title: &t.title, artist: &t.artist, album: &t.album, genre: "", duration: t.duration, plays: None, local: true };
+            let s = search::score(q, &c, 0.3, taste);
+            (s.relevance.coverage >= search::MIN_COVERAGE).then(|| (t.id.clone(), s.score))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+    hits.truncate(50);
+    hits
+}
+
+/// Search as you type. Answers arrive as `sono://search` events, one as soon as Sono has
+/// anything (your own songs, or what a similar search found a moment ago), then one each
+/// time a library answers, the last with `done` set. A newer search stops older ones.
+/// `typing`: the last word may be half-typed.
+#[tauri::command]
+pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: Option<Sources>, typing: Option<bool>) -> Res<()> {
+    blocking(move || {
+        let web = app.state::<WebState>();
+        web.search_seq.fetch_max(seq, Ordering::SeqCst);
+        let current = || web.search_seq.load(Ordering::SeqCst) == seq;
+        let q = Query { typing: typing.unwrap_or(false), ..Query::new(&query) };
+        let sources = sources.unwrap_or_else(Sources::all);
+        let keys = web.keys.lock().unwrap().clone();
+        let scope = format!("{}{}", serde_json::to_string(&sources).unwrap_or_default(), keys.jamendo.is_some());
+        let history = app.state::<crate::history::History>();
+        let mut taste = history.taste();
+        taste.library_artists = app.state::<AppState>().library.lock().unwrap().tracks.iter().map(|t| search::squash(&t.artist)).collect();
+        let local = local_hits(&app, &q, &taste);
+        let emit = |mut tracks: Vec<WebTrack>, artists: &[ArtistHit], pending: Vec<String>, failed: Vec<String>, done: bool, offline: bool, provisional: bool| {
+            if !current() {
+                return;
+            }
+            tracks.extend(history.played_web(offline));
+            let results = search::results(&q, tracks, artists, local.clone(), &taste);
+            remember_art_of(&app, &results.tracks);
+            let _ = app.emit("sono://search", SearchUpdate { seq, query: query.clone(), results, pending, failed, done, offline, provisional });
+        };
+        if q.is_empty() {
+            emit(Vec::new(), &[], Vec::new(), Vec::new(), true, false, false);
+            return Ok(());
+        }
+        let cached = web.search_cache.lock().unwrap().get(&scope, &q);
+        if let Some((tracks, artists)) = cached {
+            emit(tracks, &artists, Vec::new(), Vec::new(), true, false, false);
+            return Ok(());
+        }
+        let near = web.search_cache.lock().unwrap().nearest(&scope, &q);
+        let (near_tracks, near_artists) = near.unwrap_or_default();
+        emit(near_tracks, &near_artists, vec!["…".into()], Vec::new(), false, false, true);
+        let p = online::search_live(&query, &sources, &keys, |p| {
+            if !current() {
+                return false;
+            }
+            emit(p.tracks.clone(), &p.artists, p.pending.iter().map(|s| s.to_string()).collect(), p.failed.clone(), false, false, false);
+            true
+        });
+        if !current() {
+            return Ok(());
+        }
+        let offline = p.tracks.is_empty() && p.artists.is_empty() && !p.failed.is_empty() && p.pending.is_empty();
+        if p.failed.is_empty() {
+            web.search_cache.lock().unwrap().put(&scope, &q, p.tracks.clone(), p.artists.clone());
+        }
+        emit(if offline { Vec::new() } else { p.tracks }, &p.artists, Vec::new(), p.failed, true, offline, false);
+        Ok(())
+    })
+    .await
+}
+
+fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    if seen.len() > 5000 {
+        seen.clear();
+    }
+    for t in tracks {
+        if let Some(a) = &t.art {
+            seen.insert(t.id.clone(), a.clone());
+        }
+    }
+}
+
+/// An artist's page: their songs, most played first. Artists with a page on Audius list
+/// everything there; others are searched for by name, keeping only their songs.
+#[tauri::command]
+pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        if let Some(aid) = id.as_deref().and_then(|i| i.strip_prefix("audius:")) {
+            let mut t = online::audius_artist_tracks(aid, 60).map_err(fail)?;
+            remember_art_of(&app, &t);
+            t.retain(|x| !x.title.is_empty());
+            return Ok(t);
+        }
+        let keys = app.state::<WebState>().keys.lock().unwrap().clone();
+        let p = online::search_live(&name, &Sources::all(), &keys, |_| true);
+        let want = search::squash(&name);
+        let mut t: Vec<WebTrack> = p.tracks.into_iter().filter(|t| search::squash(&t.artist) == want).collect();
+        t.extend(app.state::<crate::history::History>().played_web(false).into_iter().filter(|t| search::squash(&t.artist) == want));
+        let mut seen = std::collections::HashSet::new();
+        t.retain(|x| seen.insert(search::same_song_key(&x.title, &x.artist)));
+        t.sort_by_key(|x| std::cmp::Reverse(x.plays.unwrap_or(0)));
+        if t.is_empty() && !p.failed.is_empty() {
+            return Err(fail("couldn't reach the music libraries"));
+        }
+        remember_art_of(&app, &t);
+        Ok(t)
     })
     .await
 }
