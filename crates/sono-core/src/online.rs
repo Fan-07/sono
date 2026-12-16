@@ -207,13 +207,45 @@ pub fn audius_trending(genre: Option<&str>) -> Result<Vec<WebTrack>, String> {
 
 /// If the search is an artist's name: that artist's songs, most played first.
 pub fn audius_artist(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let (v, _) = audius_get(&format!("/users/search?query={}&limit=5&app_name={APP_NAME}", enc(query)))?;
+    audius_artists(query, limit).map(|(_, t)| t)
+}
+
+/// Artist accounts whose name matches a search, as search results (picture, followers),
+/// and the songs of the one that *is* the search, if any, most played first.
+pub fn audius_artists(query: &str, limit: usize) -> Result<(Vec<crate::search::ArtistHit>, Vec<WebTrack>), String> {
+    let (v, _) = audius_get(&format!("/users/search?query={}&limit=8&app_name={APP_NAME}", enc(query)))?;
     let users = v["data"].as_array().cloned().unwrap_or_default();
-    let Some(user) = pick_artist(query, &users) else { return Ok(Vec::new()) };
-    let id = s(&user["id"]);
+    let hits: Vec<crate::search::ArtistHit> = users.iter().filter_map(audius_profile).collect();
+    let tracks = match pick_artist(query, &users) {
+        Some(u) => audius_artist_tracks(&s(&u["id"]), limit).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Ok((hits, tracks))
+}
+
+/// An Audius account as an artist result. Accounts with no songs aren't artists.
+pub fn audius_profile(u: &Value) -> Option<crate::search::ArtistHit> {
+    let id = s(&u["id"]);
+    let name = s(&u["name"]);
+    if id.is_empty() || name.is_empty() || u["track_count"].as_u64() == Some(0) || u["is_deactivated"] == Value::Bool(true) {
+        return None;
+    }
+    let pic = &u["profile_picture"];
+    let art = [&pic["480x480"], &pic["1000x1000"], &pic["150x150"]].iter().map(|v| s(v)).find(|u| u.starts_with("http"));
+    Some(crate::search::ArtistHit {
+        name,
+        art,
+        followers: u["follower_count"].as_u64(),
+        id: Some(format!("audius:{id}")),
+        ..Default::default()
+    })
+}
+
+/// An Audius artist's songs, most played first.
+pub fn audius_artist_tracks(user_id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let (v, host) = audius_get(&format!(
         "/users/{}/tracks?limit={limit}&sort=plays&sort_method=plays&sort_direction=desc&app_name={APP_NAME}",
-        enc(&id)
+        enc(user_id)
     ))?;
     let mut l = audius_list(&v, host);
     l.sort_by_key(|t| std::cmp::Reverse(t.plays.unwrap_or(0)));
@@ -498,7 +530,7 @@ pub fn ccmixter_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, Strin
 
 /// Which sources a search should ask. Any not mentioned are asked (so a source added in a
 /// newer Sono is on even when the interface's saved choice predates it).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Sources {
     #[serde(default = "yes")]
     pub audius: bool,
@@ -536,39 +568,109 @@ pub struct Found {
     pub failed: Vec<String>,
 }
 
-/// Search every chosen source at once, then interleave the answers so no source drowns out
-/// the others, best matches first.
-pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
-    let query = query.trim();
-    if query.is_empty() {
-        return Found::default();
-    }
-    let mut jobs: Vec<Job> = Vec::new();
+/// What the libraries have sent back so far during a search.
+#[derive(Clone, Debug, Default)]
+pub struct Partial {
+    /// Every song found so far, each library's best first, taking turns.
+    pub tracks: Vec<WebTrack>,
+    /// Artist accounts found so far.
+    pub artists: Vec<crate::search::ArtistHit>,
+    /// Libraries still being asked.
+    pub pending: Vec<&'static str>,
+    /// Libraries that couldn't be reached.
+    pub failed: Vec<String>,
+}
+
+/// What one library sent back.
+type Answer = (Vec<WebTrack>, Vec<crate::search::ArtistHit>);
+type LiveJob<'a> = (&'static str, Box<dyn FnOnce() -> Result<Answer, String> + Send + 'a>);
+
+fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<LiveJob<'a>> {
+    let mut jobs: Vec<LiveJob> = Vec::new();
     if sources.audius {
-        // if the search is an artist's name, their most-played songs (quietly: a miss here
-        // isn't worth a warning when the plain search below works)
-        jobs.push(("Audius", Box::new(move || Ok(audius_artist(query, 20).unwrap_or_default()))));
-        jobs.push(("Audius", Box::new(move || audius_search(query, 30))));
+        jobs.push(("Audius", Box::new(move || audius_search(query, 40).map(|t| (t, Vec::new())))));
+        // artist accounts, and if the search is an artist's name, their most-played
+        // songs (quietly: a miss here isn't worth a warning when the plain search works)
+        jobs.push(("Audius", Box::new(move || Ok(audius_artists(query, 20).map(|(a, t)| (t, a)).unwrap_or_default()))));
     }
     if sources.openverse {
-        jobs.push(("Openverse", Box::new(move || openverse_search(query, 30))));
+        jobs.push(("Openverse", Box::new(move || openverse_search(query, 30).map(|t| (t, Vec::new())))));
     }
     if sources.ccmixter {
-        jobs.push(("ccMixter", Box::new(move || ccmixter_search(query, 20))));
+        jobs.push(("ccMixter", Box::new(move || ccmixter_search(query, 20).map(|t| (t, Vec::new())))));
     }
     if sources.archive {
-        jobs.push(("Internet Archive", Box::new(move || archive_search(query, 5, 6))));
+        jobs.push(("Internet Archive", Box::new(move || archive_search(query, 5, 6).map(|t| (t, Vec::new())))));
     }
     if sources.jamendo
         && let Some(k) = keys.jamendo.as_deref().filter(|k| !k.trim().is_empty())
     {
-        jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30))));
+        jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30).map(|t| (t, Vec::new())))));
     }
-    let (lists, mut failed) = run_all(jobs);
-    failed.dedup();
-    let mut tracks = interleave(lists);
-    rank(&mut tracks, query);
-    Found { tracks, failed }
+    jobs
+}
+
+/// Ask every chosen library at once and report after each one answers, so the fastest
+/// library's songs show right away instead of waiting for the slowest. `on_update` gets
+/// everything found so far; the last call has nothing pending. Returning `false` from it
+/// stops listening (the libraries still being asked are left to finish on their own).
+pub fn search_live(query: &str, sources: &Sources, keys: &Keys, mut on_update: impl FnMut(&Partial) -> bool) -> Partial {
+    let query = query.trim().to_string();
+    let mut partial = Partial::default();
+    if query.is_empty() {
+        on_update(&partial);
+        return partial;
+    }
+    let keys = keys.clone();
+    let names: Vec<&'static str> = search_jobs(&query, sources, &keys).iter().map(|j| j.0).collect();
+    partial.pending = names.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, &'static str, Result<Answer, String>)>();
+    // each library on its own thread, owning its copy of the search, so a slow one can be
+    // left behind without holding anything up
+    for (i, name) in names.iter().enumerate() {
+        let (tx, q, srcs, keys, name) = (tx.clone(), query.clone(), sources.clone(), keys.clone(), *name);
+        std::thread::spawn(move || {
+            let job = search_jobs(&q, &srcs, &keys).into_iter().nth(i).map(|j| j.1);
+            let r = match job {
+                Some(job) => job(),
+                None => Err("gone".into()),
+            };
+            let _ = tx.send((i, name, r));
+        });
+    }
+    drop(tx);
+    let mut lists: Vec<Option<Vec<WebTrack>>> = vec![None; names.len()];
+    for (i, name, r) in rx {
+        if let Some(p) = partial.pending.iter().position(|n| *n == name) {
+            partial.pending.remove(p);
+        }
+        match r {
+            Ok((tracks, artists)) => {
+                lists[i] = Some(tracks);
+                partial.artists.extend(artists);
+            }
+            Err(_) => {
+                if !partial.failed.iter().any(|f| f == name) {
+                    partial.failed.push(name.to_string());
+                }
+            }
+        }
+        partial.tracks = interleave(lists.iter().flatten().cloned().collect());
+        if !on_update(&partial) {
+            break;
+        }
+    }
+    // a library that failed on one request but answered on another isn't "unreachable"
+    partial.failed.retain(|f| !lists.iter().zip(&names).any(|(l, n)| l.is_some() && n == f));
+    partial
+}
+
+/// Search every chosen library at once and wait for all of them, best matches first.
+pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
+    let p = search_live(query, sources, keys, |_| true);
+    let q = crate::search::Query { typing: false, ..crate::search::Query::new(query) };
+    let tracks = crate::search::rank_tracks(&q, p.tracks, &crate::search::Taste::default()).into_iter().map(|(t, _)| t).collect();
+    Found { tracks, failed: p.failed }
 }
 
 /// A named lookup to run alongside others.
@@ -1148,6 +1250,15 @@ mod tests {
         rank(&mut t, "kito");
         let titles: Vec<&str> = t.iter().map(|x| x.title.as_str()).collect();
         assert_eq!(titles, ["Big Hit", "Small One", "Kito Dreams", "Random"]);
+    }
+
+    #[test]
+    fn reads_audius_artist_profiles() {
+        let u = serde_json::json!({"id": "D8x", "name": "Kito", "follower_count": 4200, "track_count": 12,
+            "profile_picture": {"150x150": "https://p/150.jpg", "480x480": "https://p/480.jpg"}});
+        let a = audius_profile(&u).unwrap();
+        assert_eq!((a.name.as_str(), a.followers, a.id.as_deref(), a.art.as_deref()), ("Kito", Some(4200), Some("audius:D8x"), Some("https://p/480.jpg")));
+        assert!(audius_profile(&serde_json::json!({"id": "x", "name": "Listener", "track_count": 0})).is_none(), "listeners aren't artists");
     }
 
     #[test]
