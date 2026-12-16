@@ -5,6 +5,7 @@
   import Icon from "./lib/Icon.svelte";
   import TrackMenu from "./lib/TrackMenu.svelte";
   import MiniPlayer from "./lib/MiniPlayer.svelte";
+  import UpdateCard from "./lib/UpdateCard.svelte";
   import Listen from "./views/Listen.svelte";
   import Library from "./views/Library.svelte";
   import Cipher from "./views/Cipher.svelte";
@@ -114,6 +115,7 @@
 {/if}
 
 <TrackMenu />
+<UpdateCard />
 
 {#if app.toast}
   {#key app.toast.id}
