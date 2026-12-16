@@ -25,6 +25,8 @@ describe("search helpers", () => {
     expect(squashName("Beyoncé")).toBe("beyonce");
     expect(squashName("AC/DC")).toBe("acdc");
     expect(squashName("  Lo-Fi Girl ")).toBe("lofigirl");
+    expect(squashName("Simon & Garfunkel")).toBe("simonandgarfunkel");
+    expect(squashName("Ke$ha")).toBe("kesha");
     expect(artistArtId({ name: "Mira Vale" })).toBe("web:artist:miravale");
   });
   it("waits longer for very short searches", () => {
