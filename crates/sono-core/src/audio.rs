@@ -1,13 +1,14 @@
 //! Decoding any supported file into interleaved f32 samples, and writing WAV.
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
 use crate::Error;
@@ -75,12 +76,59 @@ impl Audio {
 /// Decode a whole file into memory.
 pub fn decode(path: &Path) -> Result<Audio, Error> {
     let file = File::open(path).map_err(|e| Error::Io(path.display().to_string(), e))?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let ext = path.extension().and_then(|e| e.to_str());
+    let mut samples: Vec<f32> = Vec::new();
+    let (rate, channels) = decode_source(Box::new(file), ext, &path.display().to_string(), |_, _, chunk| {
+        samples.extend_from_slice(chunk);
+        true
+    })?;
+    if samples.is_empty() {
+        return Err(Error::Unsupported(format!("{}: contains no audio", path.display())));
+    }
+    Ok(Audio::new(rate, channels, samples))
+}
+
+/// A source that can only be read forwards, like a download as it arrives. Decoding
+/// from one starts as soon as the first bytes are in.
+pub struct Forward<R: Read + Send>(std::sync::Mutex<R>);
+
+impl<R: Read + Send> Forward<R> {
+    pub fn new(r: R) -> Forward<R> {
+        Forward(std::sync::Mutex::new(r))
+    }
+}
+
+impl<R: Read + Send> Read for Forward<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.get_mut().map_err(|_| std::io::Error::other("poisoned"))?.read(buf)
+    }
+}
+
+impl<R: Read + Send> Seek for Forward<R> {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "can't seek in a stream"))
+    }
+}
+
+impl<R: Read + Send> MediaSource for Forward<R> {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Decode audio from any source, handing over interleaved samples a packet at a time as
+/// `on(rate, channels, samples)`; `on` returns `false` to stop early. `ext` helps guess
+/// the format, `name` is for error messages. Returns the rate and channel count.
+pub fn decode_source(src: Box<dyn MediaSource>, ext: Option<&str>, name: &str, mut on: impl FnMut(u32, usize, &[f32]) -> bool) -> Result<(u32, usize), Error> {
+    let mss = MediaSourceStream::new(src, Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = ext {
         hint.with_extension(ext);
     }
-    let unsupported = |why: String| Error::Unsupported(format!("{}: {why}", path.display()));
+    let unsupported = |why: String| Error::Unsupported(format!("{name}: {why}"));
 
     let mut format = symphonia::default::get_probe()
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
@@ -101,8 +149,8 @@ pub fn decode(path: &Path) -> Result<Audio, Error> {
 
     let mut rate = params.sample_rate.unwrap_or(0);
     let mut channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(0);
-    let mut samples: Vec<f32> = Vec::new();
     let mut chunk: Vec<f32> = Vec::new();
+    let mut any = false;
 
     loop {
         let packet = match format.next_packet() {
@@ -121,16 +169,119 @@ pub fn decode(path: &Path) -> Result<Audio, Error> {
                 channels = buf.spec().channels().count();
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk);
-                samples.extend_from_slice(&chunk);
+                if chunk.is_empty() || rate == 0 || channels == 0 {
+                    continue;
+                }
+                any = true;
+                if !on(rate, channels, &chunk) {
+                    break;
+                }
             }
             Err(SymError::DecodeError(_)) => continue, // skip a corrupt frame, keep going
             Err(e) => return Err(unsupported(e.to_string())),
         }
     }
-    if samples.is_empty() || rate == 0 || channels == 0 {
+    if !any || rate == 0 || channels == 0 {
         return Err(unsupported("contains no audio".into()));
     }
-    Ok(Audio::new(rate, channels, samples))
+    Ok((rate, channels))
+}
+
+/// Resampling a little at a time, for audio that arrives in pieces (same quality as
+/// `resample`). Pieces in, pieces out; `finish` once the input ends.
+pub struct Rechunk {
+    rs: Option<rubato::Fft<f32>>,
+    ch: usize,
+    pending: Vec<f32>,
+    out: Vec<f32>,
+    /// Output frames still to drop: the resampler's own delay.
+    skip: usize,
+    total_in: usize,
+    total_out: usize,
+    ratio: f64,
+}
+
+impl Rechunk {
+    pub fn new(from: u32, to: u32, channels: usize) -> Result<Rechunk, Error> {
+        use rubato::{Fft, FixedSync, Resampler};
+        let ch = channels.max(1);
+        let rs = if from == to || from == 0 {
+            None
+        } else {
+            Some(Fft::<f32>::new(from as usize, to as usize, 1024, ch, FixedSync::Input).map_err(|e| Error::Unsupported(format!("resampling failed: {e}")))?)
+        };
+        let skip = rs.as_ref().map_or(0, |r| r.output_delay());
+        let out = vec![0.0; rs.as_ref().map_or(0, |r| r.output_frames_max()) * ch];
+        Ok(Rechunk { rs, ch, pending: Vec::new(), out, skip, total_in: 0, total_out: 0, ratio: if from == 0 { 1.0 } else { to as f64 / from as f64 } })
+    }
+
+    fn run(&mut self, frames: usize, partial: bool, emit: &mut dyn FnMut(&[f32])) -> Result<usize, Error> {
+        use rubato::audioadapter_buffers::direct::InterleavedSlice;
+        use rubato::{Indexing, Resampler};
+        let err = |e: &dyn std::fmt::Display| Error::Unsupported(format!("resampling failed: {e}"));
+        let Some(rs) = self.rs.as_mut() else { return Ok(0) };
+        let need = rs.input_frames_next();
+        if self.pending.len() < need * self.ch {
+            self.pending.resize(need * self.ch, 0.0);
+        }
+        let input = InterleavedSlice::new(&self.pending[..need * self.ch], self.ch, need).map_err(|e| err(&e))?;
+        let max = self.out.len() / self.ch;
+        let mut output = InterleavedSlice::new_mut(&mut self.out[..], self.ch, max).map_err(|e| err(&e))?;
+        let idx = if partial { Some(Indexing::new().partial_len(frames)) } else { None };
+        let (used, made) = rs.process_into_buffer(&input, &mut output, idx.as_ref()).map_err(|e| err(&e))?;
+        let mut piece = &self.out[..made * self.ch];
+        let drop = self.skip.min(made);
+        self.skip -= drop;
+        piece = &piece[drop * self.ch..];
+        if partial {
+            // past the end: only as much as the input was worth
+            let want = (self.total_in as f64 * self.ratio).ceil() as usize;
+            let room = want.saturating_sub(self.total_out);
+            piece = &piece[..piece.len().min(room * self.ch)];
+        }
+        self.total_out += piece.len() / self.ch;
+        if !piece.is_empty() {
+            emit(piece);
+        }
+        Ok(used.min(frames))
+    }
+
+    /// Add interleaved samples; whatever's ready comes out through `emit`.
+    pub fn push(&mut self, input: &[f32], emit: &mut dyn FnMut(&[f32])) -> Result<(), Error> {
+        let frames_in = input.len() / self.ch;
+        self.total_in += frames_in;
+        if self.rs.is_none() {
+            self.total_out += frames_in;
+            emit(input);
+            return Ok(());
+        }
+        self.pending.extend_from_slice(&input[..frames_in * self.ch]);
+        loop {
+            let need = self.rs.as_ref().map_or(usize::MAX, |r| rubato::Resampler::input_frames_next(r));
+            if self.pending.len() / self.ch < need {
+                return Ok(());
+            }
+            let used = self.run(need, false, emit)?;
+            self.pending.drain(..used * self.ch);
+        }
+    }
+
+    /// The input ended: let out what's left.
+    pub fn finish(&mut self, emit: &mut dyn FnMut(&[f32])) -> Result<(), Error> {
+        if self.rs.is_none() {
+            return Ok(());
+        }
+        let want = (self.total_in as f64 * self.ratio).ceil() as usize;
+        let mut rounds = 0;
+        while self.total_out < want && rounds < 64 {
+            let left = self.pending.len() / self.ch;
+            let used = self.run(left, true, emit)?;
+            self.pending.clear();
+            let _ = used;
+            rounds += 1;
+        }
+        Ok(())
+    }
 }
 
 /// Write 16-bit (`bits = 16`) or 32-bit float (`bits = 32`) WAV.
@@ -172,4 +323,40 @@ pub fn resample(audio: &Audio, rate: u32) -> Result<Audio, Error> {
         .map_err(|e| err(&e))?;
     let out = rs.process_all(&input, frames, None).map_err(|e| err(&e))?;
     Ok(Audio::new(rate, c, out.take_data()))
+}
+
+#[cfg(test)]
+mod rechunk_tests {
+    use super::*;
+
+    #[test]
+    fn resampling_in_pieces_matches_all_at_once() {
+        let rate = 44_100;
+        let tone: Vec<f32> = (0..rate * 2).flat_map(|i| {
+            let v = (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5;
+            [v, -v]
+        }).collect();
+        let whole = resample(&Audio::new(rate as u32, 2, tone.clone()), 48_000).unwrap();
+        let mut rc = Rechunk::new(rate as u32, 48_000, 2).unwrap();
+        let mut out = Vec::new();
+        for piece in tone.chunks(1152 * 2) {
+            rc.push(piece, &mut |p| out.extend_from_slice(p)).unwrap();
+        }
+        rc.finish(&mut |p| out.extend_from_slice(p)).unwrap();
+        let frames = out.len() / 2;
+        assert!(frames.abs_diff(whole.frames()) <= 2, "{frames} vs {}", whole.frames());
+        // same sound, sample for sample (away from the very ends)
+        for i in (1000..frames - 1000).step_by(997) {
+            assert!((out[i * 2] - whole.samples[i * 2]).abs() < 1e-3, "frame {i}");
+        }
+    }
+
+    #[test]
+    fn same_rate_passes_through() {
+        let mut rc = Rechunk::new(48_000, 48_000, 2).unwrap();
+        let mut out = Vec::new();
+        rc.push(&[0.1, 0.2, 0.3, 0.4], &mut |p| out.extend_from_slice(p)).unwrap();
+        rc.finish(&mut |p| out.extend_from_slice(p)).unwrap();
+        assert_eq!(out, [0.1, 0.2, 0.3, 0.4]);
+    }
 }
