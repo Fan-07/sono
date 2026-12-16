@@ -9,6 +9,13 @@ package io.github.fan07.sono
 // The music itself is played by Sono's Rust engine; this only shows it and passes buttons back.
 
 import android.app.Activity
+import android.graphics.Color
+import android.net.Uri
+import android.view.WindowManager
+import android.webkit.WebView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -56,6 +63,17 @@ class NowPlayingArgs {
   var playing: Boolean = false
 }
 
+@InvokeArg
+class BarsArgs {
+  var background: String = "#000000"
+  var dark: Boolean = true
+}
+
+@InvokeArg
+class ImmersiveArgs {
+  var on: Boolean = false
+}
+
 /** What Sono's Rust side talks to. */
 @TauriPlugin
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
@@ -64,6 +82,69 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   fun listen(invoke: Invoke) {
     val args = invoke.parseArgs(ListenArgs::class.java)
     NowPlaying.channel = args.channel
+    NowPlaying.flushOpened()
+    invoke.resolve()
+  }
+
+  // ---------------------------------------------------------------- "Open with Sono" and sharing to Sono
+
+  override fun load(webView: WebView) {
+    handleIntent(activity.intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    handleIntent(intent)
+  }
+
+  private fun handleIntent(intent: Intent?) {
+    if (intent == null) return
+    val uri: Uri? = when (intent.action) {
+      Intent.ACTION_VIEW -> intent.data
+      Intent.ACTION_SEND ->
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+      else -> null
+    }
+    if (uri != null) {
+      // handled once: don't open it again if Android hands the same intent back later
+      intent.action = Intent.ACTION_MAIN
+      NowPlaying.opened(uri.toString())
+    }
+  }
+
+  // ---------------------------------------------------------------- the bars around Sono
+
+  /** Colour behind the status and navigation bars, and dark or light icons on them. */
+  @Command
+  fun bars(invoke: Invoke) {
+    val args = invoke.parseArgs(BarsArgs::class.java)
+    activity.runOnUiThread {
+      try {
+        activity.window.decorView.setBackgroundColor(Color.parseColor(args.background))
+        val c = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        c.isAppearanceLightStatusBars = !args.dark
+        c.isAppearanceLightNavigationBars = !args.dark
+      } catch (_: Exception) {
+      }
+    }
+    invoke.resolve()
+  }
+
+  /** The fullscreen visualizer: hide the bars and keep the screen on. */
+  @Command
+  fun immersive(invoke: Invoke) {
+    val args = invoke.parseArgs(ImmersiveArgs::class.java)
+    activity.runOnUiThread {
+      val c = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+      if (args.on) {
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.hide(WindowInsetsCompat.Type.systemBars())
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      } else {
+        c.show(WindowInsetsCompat.Type.systemBars())
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+    }
     invoke.resolve()
   }
 
@@ -101,6 +182,28 @@ object NowPlaying {
   private var resumeAfterFocus = false
   private var noisyRegistered = false
   private var wakeLock: PowerManager.WakeLock? = null
+
+  /** A file opened with Sono (or shared to it) before Sono was listening. */
+  private var pendingOpen: String? = null
+
+  fun opened(uri: String) {
+    val ch = channel
+    if (ch == null) {
+      pendingOpen = uri
+      return
+    }
+    val data = JSObject()
+    data.put("cmd", "open")
+    data.put("uri", uri)
+    try {
+      ch.send(data)
+    } catch (_: Exception) {
+    }
+  }
+
+  fun flushOpened() {
+    pendingOpen?.let { pendingOpen = null; opened(it) }
+  }
 
   /** Tell Sono's Rust side about a button press. */
   fun send(cmd: String, position: Double = 0.0) {

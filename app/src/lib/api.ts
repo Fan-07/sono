@@ -88,4 +88,10 @@ export const api = {
   openGithub: (url: string) => invoke<void>("open_github", { url }),
   /** Phones: copies picked songs into Sono's own Music folder and adds them to the library. */
   libraryImport: (paths: string[]) => invoke<LibraryView>("library_import", { paths }),
+  /** Phones: a song opened with Sono or shared to it (a content:// link), once. */
+  phoneTakeOpened: () => invoke<string | null>("phone_take_opened"),
+  /** Phones: colour behind the status/navigation bars and dark or light icons on them. */
+  phoneBars: (background: string, dark: boolean) => invoke<void>("phone_bars", { background, dark }),
+  /** Phones: hide the bars and keep the screen on (fullscreen visualizer). */
+  phoneImmersive: (on: boolean) => invoke<void>("phone_immersive", { on }),
 };
