@@ -86,6 +86,14 @@ pub fn android_apk_url(version: &str) -> String {
     format!("{REPO_URL}/releases/download/v{version}/Sono-android.apk")
 }
 
+/// Phones: whether that version's Android app is up yet. It's attached a few minutes after
+/// the release appears (and only once the repository has its signing key), and offering an
+/// update that leads to "file not found" would be worse than waiting.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn android_apk_available(version: &str) -> bool {
+    crate::net::exists(&android_apk_url(version), "sono")
+}
+
 /// Downloads the Windows installer for `version` into the temp folder and starts it.
 /// The installer replaces the old version and keeps your settings.
 pub fn start_windows_installer(version: &str) -> Result<(), String> {

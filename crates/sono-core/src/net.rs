@@ -6,14 +6,22 @@ use std::path::Path;
 use std::sync::Once;
 use std::time::Duration;
 
-fn agent(timeout: Duration) -> ureq::Agent {
+/// Pick the TLS crypto once, before the first connection.
+fn tls() {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
         #[allow(deprecated)] // ring builds anywhere with just the NDK; aws-lc needs more tooling
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    tls();
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
+        // no internet (or wifi that needs a login page): say so in seconds, not minutes
+        .timeout_resolve(Some(Duration::from_secs(6)))
+        .timeout_connect(Some(Duration::from_secs(8)))
         .http_status_as_error(true)
         .build()
         .into()
@@ -73,3 +81,21 @@ pub fn final_url(url: &str, user_agent: &str) -> Result<String, String> {
         .map_err(|_| format!("couldn't reach {}", host(url)))?;
     Ok(res.get_uri().to_string())
 }
+
+/// Whether `url` is there, without downloading it. Redirects aren't followed: GitHub answers
+/// a release download with a redirect when the file exists, and "not found" when it doesn't.
+pub fn exists(url: &str, user_agent: &str) -> bool {
+    tls();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    agent
+        .head(url)
+        .header("User-Agent", user_agent)
+        .call()
+        .is_ok_and(|r| r.status().is_success() || r.status().is_redirection())
+}
+

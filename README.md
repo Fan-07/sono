@@ -107,6 +107,7 @@ It shows what it found and asks once, then removes the app, the `sono` command, 
 | **Sono installed** (the app and the `sono` command) | **about 19 MB** (app 13 MB, `sono` command 5.6 MB) |
 | the AppImage, if Sono went into your home folder | about 84 MB (it carries its own copies of the libraries) |
 | the Windows installer download | about 6 MB |
+| the Android app (`Sono-android.apk`) | about 15 MB |
 | your settings and library list | a few KB |
 
 Sono draws its window with your system's web view (WebKitGTK on Linux, WebView2 on Windows, Safari's WebKit on a Mac, which every Mac has). Most desktops already have it. If yours doesn't, the installer adds it: on a bare Ubuntu 24.04 with nothing graphical installed, that was about 177 MB of extra libraries.

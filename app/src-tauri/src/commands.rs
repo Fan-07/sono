@@ -691,9 +691,16 @@ pub struct UpdateInfo {
 pub async fn update_check() -> Res<UpdateInfo> {
     use sono_core::update as up;
     let latest = blocking(|| up::latest_version().map_err(fail)).await?;
+    let newer = up::is_newer(&latest, up::CURRENT);
+    // phones: only once the new Android app is attached to the release
+    #[cfg(target_os = "android")]
+    let newer = newer && {
+        let v = latest.clone();
+        blocking(move || Ok(up::android_apk_available(&v))).await?
+    };
     Ok(UpdateInfo {
         current: up::CURRENT,
-        newer: up::is_newer(&latest, up::CURRENT),
+        newer,
         page: up::release_page(&latest),
         command: (cfg!(desktop) && !cfg!(windows)).then_some(up::UPDATE_COMMAND),
         latest,
