@@ -25,13 +25,17 @@
     wake();
     const w = getCurrentWindow();
     let wasFull = false;
+    let gone = false;
     w.isFullscreen()
       .then((f) => {
         wasFull = f;
-        if (!f) return w.setFullscreen(true);
+        // closed again before the window answered (F pressed twice quickly): stay as we were,
+        // or the window would go fullscreen with nothing on it to leave by
+        if (!f && !gone) return w.setFullscreen(true);
       })
       .catch(() => {});
     return () => {
+      gone = true;
       clearTimeout(timer);
       if (!wasFull) w.setFullscreen(false).catch(() => {});
     };
