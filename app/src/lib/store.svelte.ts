@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
 
-export type Screen = "listen" | "library" | "cipher" | "themes" | "settings";
+export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
