@@ -32,7 +32,12 @@ pub fn curl() -> Command {
 ///
 /// Follows the `releases/latest` redirect instead of calling the GitHub API, which has no
 /// rate limit to trip over.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unreachable_code))]
 pub fn latest_version() -> Result<String, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return crate::net::final_url(&format!("{REPO_URL}/releases/latest"), "sono")
+        .map_err(|_| "couldn't reach GitHub to check for updates".to_string())
+        .and_then(|u| version_from_url(&u).ok_or_else(|| "GitHub answered with something unexpected".into()));
     let out = curl()
         .args(["-fsSLI", "--max-time", "15", "-o"])
         .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
@@ -74,6 +79,11 @@ pub fn release_page(version: &str) -> String {
 /// The Windows installer for a version.
 pub fn windows_installer_url(version: &str) -> String {
     format!("{REPO_URL}/releases/download/v{version}/Sono_{version}_x64-setup.exe")
+}
+
+/// The Android app for a version: the phone downloads it and asks to install it.
+pub fn android_apk_url(version: &str) -> String {
+    format!("{REPO_URL}/releases/download/v{version}/Sono-android.apk")
 }
 
 /// Downloads the Windows installer for `version` into the temp folder and starts it.

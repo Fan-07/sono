@@ -259,4 +259,15 @@
   .qa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qd { color: var(--ink-3); font-size: 13px; }
   .qempty { padding: 8px 14px; }
+
+  @media (max-width: 700px) {
+    .listen { padding: 12px 16px 18px; gap: 14px; }
+    .title { font-size: 28px; }
+    .now { gap: 14px; }
+    /* play / skip get their own row; shuffle, repeat and speed sit under them with volume */
+    .controls { grid-template-columns: 1fr auto; row-gap: 12px; }
+    .main { grid-column: 1 / -1; justify-content: center; }
+    .queue { width: auto; left: 8px; right: 8px; }
+    .actions { flex-wrap: wrap; }
+  }
 </style>

@@ -128,4 +128,8 @@
   .busy { animation: blink 0.9s var(--ease) infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
   @media (prefers-reduced-motion: reduce) { .busy { animation: none; } }
+
+  @media (max-width: 700px) {
+    .mini { margin: 0 8px 8px; gap: 10px; }
+  }
 </style>

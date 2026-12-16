@@ -76,4 +76,9 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
   @media (prefers-reduced-motion: reduce) { .incoming { animation: none; } .spin { animation-duration: 2.4s; } }
+
+  @media (max-width: 700px) {
+    .cipher { padding: 18px 16px 16px; gap: 14px; }
+    header { flex-wrap: wrap; }
+  }
 </style>

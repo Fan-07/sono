@@ -37,9 +37,13 @@ Sono needs a 64-bit PC (x86_64). On Arch you can also build the package yourself
 
 Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/Fan-07/sono/releases/latest) and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
 
-### macOS
+### Android phone
 
-Not yet, sorry. Sono is only built for Linux and Windows for now.
+On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md).
+
+### macOS and iPhone
+
+Not yet, sorry. Both need Apple's tools and a paid Apple developer account to build.
 
 ---
 
@@ -171,7 +175,8 @@ npm run tauri build     # the real installers, in target/release/bundle (slow: i
 |---|---|
 | `crates/sono-core` | the engine: decoding, playback, library, spectrograms, the hiding |
 | `crates/sono-cli` | the terminal version (the `sono` command) |
-| `app/src-tauri` | the desktop app's Rust side |
+| `app/src-tauri` | the app's Rust side (desktop and phone) |
+| `app/src-tauri/gen/android` | the Android project around it ([docs/phone.md](docs/phone.md) has how to build it) |
 | `app/src` | the interface (Svelte). `app/dev/mock.html` runs it in a browser with a fake backend |
 | `packaging/arch` | the PKGBUILD behind the Arch package |
 | `install.sh`, `uninstall.sh` | the one-line Linux installer and uninstaller |

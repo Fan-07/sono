@@ -86,4 +86,6 @@ export const api = {
   /** Closes Sono and opens it again, to run a version that was just installed. */
   restartApp: () => invoke<void>("restart_app"),
   openGithub: (url: string) => invoke<void>("open_github", { url }),
+  /** Phones: copies picked songs into Sono's own Music folder and adds them to the library. */
+  libraryImport: (paths: string[]) => invoke<LibraryView>("library_import", { paths }),
 };
