@@ -422,6 +422,42 @@ fn offline_skipped(n: usize) -> String {
     }
 }
 
+/// The sound device stopped (unplugged, switched off): open whatever output the system uses
+/// now and carry on from the same spot, at the same volume and speed.
+fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
+    let st = app.state::<AppState>();
+    let (pos, volume, speed) = (old.position(), old.volume(), old.speed());
+    let generation = st.generation.load(Ordering::SeqCst);
+    {
+        let mut e = st.engine.lock().unwrap();
+        if !e.as_ref().is_some_and(|e| Arc::ptr_eq(e, &old)) {
+            return; // already replaced
+        }
+        *e = None;
+    }
+    drop(old); // closes the dead stream
+    let engine = match st.engine() {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = app.emit("sono://toast", format!("Lost the sound output ({e}). Plug something in and press Play."));
+            let _ = app.emit("sono://status", status(&st));
+            return;
+        }
+    };
+    engine.set_volume(volume);
+    engine.set_speed(speed);
+    let path = st.queue.lock().unwrap().current().map(|i| i.path.clone());
+    if let Some(path) = path
+        && let Ok(p) = engine.prepare(&path)
+        && st.generation.load(Ordering::SeqCst) == generation
+    {
+        engine.load(p, true);
+        engine.seek_to(pos);
+    }
+    let _ = app.emit("sono://toast", format!("Sound moved to {}", engine.device_name));
+    let _ = app.emit("sono://status", status(&st));
+}
+
 /// The song ran out: start the next one on a thread of its own, since an online song may
 /// have to be fetched first and the visualizer, the progress bar and the session saves
 /// mustn't stop meanwhile. If nothing can play, stop instead of trying again ten times a
@@ -573,6 +609,10 @@ pub fn spawn_ticker(app: AppHandle) {
             let mut nap = Duration::from_millis(100);
             let mut sent_position = f64::NAN;
             let mut sent_at = Instant::now();
+            // the sound device going away (headphones unplugged, Bluetooth gone): playing, but
+            // the position hasn't moved for a while and the device reported an error
+            let mut still_since: Option<(f64, Instant)> = None;
+            let mut reopened_at = Instant::now() - Duration::from_secs(60);
             loop {
                 std::thread::sleep(nap);
                 nap = Duration::from_millis(100);
@@ -613,6 +653,25 @@ pub fn spawn_ticker(app: AppHandle) {
                 }
 
                 let playing = engine.is_playing();
+                if playing {
+                    let pos = engine.position();
+                    match still_since {
+                        Some((p, since)) if p == pos => {
+                            if since.elapsed() > Duration::from_millis(1500)
+                                && reopened_at.elapsed() > Duration::from_secs(5)
+                                && engine.error().is_some()
+                            {
+                                reopened_at = Instant::now();
+                                still_since = None;
+                                let (app, old) = (app.clone(), engine.clone());
+                                std::thread::spawn(move || recover_audio(&app, old));
+                            }
+                        }
+                        _ => still_since = Some((pos, Instant::now())),
+                    }
+                } else {
+                    still_since = None;
+                }
                 // keep animating briefly after pausing so the bars can fall
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
                 let falling = idle_frames <= 45;
