@@ -737,6 +737,76 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
     Results { top, tracks, artists, albums, local: local.into_iter().map(|(id, _)| id).collect() }
 }
 
+// ---------------------------------------------------------------- cache
+
+/// What recent searches found, so asking again (or going back a page) is instant, and
+/// so while a longer search is on its way, the shorter one's songs can be ranked for it
+/// straight away ("radioh" shows what "radio" found while Sono asks for "radioh").
+pub struct Cache {
+    entries: HashMap<String, CacheEntry>,
+    cap: usize,
+    ttl: std::time::Duration,
+}
+
+struct CacheEntry {
+    at: std::time::Instant,
+    folded: String,
+    tracks: Vec<WebTrack>,
+    artists: Vec<ArtistHit>,
+}
+
+impl Default for Cache {
+    fn default() -> Cache {
+        Cache::new(300, std::time::Duration::from_secs(20 * 60))
+    }
+}
+
+impl Cache {
+    pub fn new(cap: usize, ttl: std::time::Duration) -> Cache {
+        Cache { entries: HashMap::new(), cap: cap.max(1), ttl }
+    }
+
+    fn key(scope: &str, folded: &str) -> String {
+        format!("{scope}\u{1}{folded}")
+    }
+
+    /// A complete earlier answer to this exact search (`scope` is which libraries were
+    /// asked), if it's recent.
+    pub fn get(&self, scope: &str, q: &Query) -> Option<(Vec<WebTrack>, Vec<ArtistHit>)> {
+        let e = self.entries.get(&Cache::key(scope, &q.folded))?;
+        (e.at.elapsed() < self.ttl).then(|| (e.tracks.clone(), e.artists.clone()))
+    }
+
+    pub fn put(&mut self, scope: &str, q: &Query, tracks: Vec<WebTrack>, artists: Vec<ArtistHit>) {
+        if q.is_empty() {
+            return;
+        }
+        if self.entries.len() >= self.cap {
+            let oldest = self.entries.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone());
+            if let Some(k) = oldest {
+                self.entries.remove(&k);
+            }
+        }
+        self.entries.insert(Cache::key(scope, &q.folded), CacheEntry { at: std::time::Instant::now(), folded: q.folded.clone(), tracks, artists });
+    }
+
+    /// Songs from the closest recent search: one this search starts with (typing on) or
+    /// one that starts with this search (deleting back), the longest such.
+    pub fn nearest(&self, scope: &str, q: &Query) -> Option<(Vec<WebTrack>, Vec<ArtistHit>)> {
+        let prefix = format!("{scope}\u{1}");
+        self.entries
+            .iter()
+            .filter(|(k, e)| k.starts_with(&prefix) && e.at.elapsed() < self.ttl && e.folded.len() >= 2)
+            .filter(|(_, e)| q.folded.starts_with(&e.folded) || e.folded.starts_with(&q.folded))
+            .max_by_key(|(_, e)| (q.folded.starts_with(&e.folded), e.folded.len()))
+            .map(|(_, e)| (e.tracks.clone(), e.artists.clone()))
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -989,6 +1059,23 @@ mod tests {
     fn same_song_keys() {
         assert_eq!(same_song_key("Relay (feat. Z)", "Mira Vale"), same_song_key("relay", "Mira Vale & Friend"));
         assert_ne!(same_song_key("Relay", "Mira Vale"), same_song_key("Relay", "Other"));
+    }
+
+    #[test]
+    fn cache_answers_again_and_helps_longer_searches() {
+        let mut c = Cache::new(2, std::time::Duration::from_secs(60));
+        let radio = vec![wt("1", "Creep", "Radiohead", None, 200.0)];
+        c.put("all", &typed("radio"), radio.clone(), vec![]);
+        assert_eq!(c.get("all", &typed("Radio")).unwrap().0, radio, "same search, any case");
+        assert!(c.get("audius", &typed("radio")).is_none(), "other libraries asked: not the same");
+        assert_eq!(c.nearest("all", &typed("radiohe")).unwrap().0, radio, "typing on");
+        assert_eq!(c.nearest("all", &typed("rad")).unwrap().0, radio, "deleting back");
+        assert!(c.nearest("all", &typed("jazz")).is_none());
+        c.put("all", &typed("a1"), vec![], vec![]);
+        c.put("all", &typed("a2"), vec![], vec![]);
+        assert!(c.get("all", &typed("radio")).is_none(), "oldest goes when full");
+        let old = Cache::new(5, std::time::Duration::ZERO);
+        assert!(old.get("all", &typed("radio")).is_none());
     }
 
     #[test]
