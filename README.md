@@ -8,21 +8,52 @@
 
 Sono started as a normal music player: library, albums, queue, and a dot-matrix visualizer that's honestly the main character. Then it got a second job. Type a message (or pick a file), choose a song, and Sono tucks it into the music as tiny tones way up high where your ears barely care. Lock it with a passphrase if you want, and send the song to someone.
 
-On their end, Sono draws the song as a picture (time going right, pitch going up, loudness as brightness) and puts dotted red boxes around anything hidden. Click reveal, type the passphrase, and the message comes back. It's a desktop app for Windows and Linux, and it comes with a terminal version too.
+On their end, Sono draws the song as a picture (time going right, pitch going up, loudness as brightness) and puts dotted red boxes around anything hidden. Click reveal, type the passphrase, and the message comes back. It's a desktop app for Linux and Windows, and it comes with a terminal version too. It also plays free music from open online libraries, with no ads and no account.
 
 ## Install
 
-**Linux:** paste this into a terminal and press Enter.
+Pick your system. Each one is a single step, and nothing gets compiled, so it takes about a minute.
+
+### Linux (any distro)
+
+Paste this into a terminal and press Enter:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
 ```
 
-That's the whole thing. It downloads the finished app (nothing gets compiled, so it takes about a minute), and your system's own installer adds anything Sono needs. It may ask for your password. It works on Arch, Ubuntu, Debian, Mint, Pop!_OS, Fedora and openSUSE. On any other Linux it puts Sono in your home folder instead, no password needed.
+It works out which Linux you have and installs Sono the normal way for it, along with anything Sono needs. It may ask for your password. Here's what it does on each one, in case you're curious or want to do it by hand:
 
-**Windows:** download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/Fan-07/sono/releases/latest) and run it. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money). Click "More info" and then "Run anyway".
+| you're on | what the command does | by hand, from the [releases page](https://github.com/Fan-07/sono/releases/latest) |
+|---|---|---|
+| **Arch**, Manjaro, EndeavourOS, CachyOS | installs the `sono-bin` package with pacman | download `sono-bin-x.y.z-1-x86_64.pkg.tar.zst`, then `sudo pacman -U` it |
+| **Ubuntu**, Debian, Mint, Pop!_OS, Zorin | installs the `.deb` with apt | download `Sono_x.y.z_amd64.deb`, then `sudo apt install ./Sono_*_amd64.deb` |
+| **Fedora**, openSUSE | installs the `.rpm` with dnf or zypper | download `Sono-x.y.z-1.x86_64.rpm`, then `sudo dnf install ./Sono-*.rpm` |
+| **anything else** (Void, Alpine, NixOS, Gentoo…) | puts the AppImage in your home folder and adds Sono to your app menu, no password needed | download `Sono_x.y.z_amd64.AppImage`, `chmod +x` it and double-click |
 
-Either way you get the Sono app in your app menu, plus its terminal version, the `sono` command.
+Sono needs a 64-bit PC (x86_64). On Arch you can also build the package yourself from a clone: `cd packaging/arch && makepkg -si`. It just repacks the release, so it takes seconds.
+
+### Windows 10 / 11
+
+Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/Fan-07/sono/releases/latest) and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
+
+### macOS
+
+Not yet, sorry. Sono is only built for Linux and Windows for now.
+
+---
+
+Either way you get **Sono** in your app menu, plus its terminal version, the `sono` command (on Windows, open a new terminal after installing). Only want the terminal version? Grab `sono-terminal-only-…` from the releases page and put `sono` somewhere on your PATH.
+
+<details>
+<summary>Install script options</summary>
+
+Put them after `sh -s --`, like `curl -fsSL …/install.sh | sh -s -- --user`.
+
+- `--user` puts Sono in your home folder (AppImage) even when your system has a package manager, no password needed
+- `--version v1.3.0` installs that version instead of the newest
+
+</details>
 
 ### Updating
 
@@ -55,28 +86,9 @@ It shows what it found and asks once, then removes the app, the `sono` command, 
 
 Sono draws its window with your system's web view (WebKitGTK on Linux, WebView2 on Windows). Most desktops already have it. If yours doesn't, the installer adds it: on a bare Ubuntu 24.04 with nothing graphical installed, that was about 177 MB of extra libraries.
 
-<details>
-<summary>Other ways to install</summary>
-
-Everything is on the [releases page](https://github.com/Fan-07/sono/releases/latest). The install command above just picks the right one of these for you.
-
-| you're on | download | then |
-|---|---|---|
-| Ubuntu, Debian, Mint, Pop!_OS | `Sono_x.y.z_amd64.deb` | `sudo apt install ./Sono_*_amd64.deb` |
-| Arch, Manjaro, EndeavourOS | `sono-bin-x.y.z-1-x86_64.pkg.tar.zst` | `sudo pacman -U` + the downloaded file |
-| Fedora, openSUSE | `Sono-x.y.z-1.x86_64.rpm` | `sudo dnf install ./Sono-*.rpm` (from 1.3 on) |
-| any other Linux | `Sono_x.y.z_amd64.AppImage` | `chmod +x` it and double-click |
-| terminal only, no app | `sono-terminal-only-…` zip / tar.gz | put `sono` (or `sono.exe`) somewhere on your PATH |
-
-On Arch you can also build the package yourself from a clone: `cd packaging/arch && makepkg -si`. It doesn't compile anything, it just repacks the release, so it takes seconds.
-
-The install script takes a couple of options after `sh -s --`: `--user` puts Sono in your home folder even when a package manager is around, and `--version v1.2.0` installs that version instead of the newest.
-
-</details>
-
 ## The app
 
-Six places, all in the rail on the left. Nothing important is hidden in menus.
+Everything is in the rail on the left. Nothing important is hidden in menus.
 
 | screen | what happens there |
 |---|---|
@@ -85,7 +97,10 @@ Six places, all in the rail on the left. Nothing important is hidden in menus.
 | **Discover** | the free public library. search for anything and play it (type an artist's name and their most-played songs come first), or download it for free (where the artist allows it; most do). put a few words in **Your taste** (like `lofi, jazz, Bonobo`) and **For you** picks songs to match |
 | **Playlists** | make playlists with a name, an emoji or your own picture, and a description. mix your own files with songs from Discover, drag to reorder. **Import** turns a public Spotify or YouTube Music playlist link (or a pasted list of songs) into a Sono playlist |
 | **Cipher** | **Hide**: pick a song, write a message, save. **Reveal**: open a song and see what's in it |
-| **Settings** | light / dark / follow the system, your music folders, whether `sono` is installed |
+| **Themes** | make Sono look your way: ready-made themes (Midnight, Synth, Forest, Ocean, Paper…), your own colours, a background picture, fonts, window see-through, clock and now-playing widgets in the sidebar, and every visualizer setting. there's even a custom CSS editor if you want to go all the way. every section has its own **Reset** |
+| **Settings** | light / dark / follow the system, your music folders, **Updates**, and whether `sono` is installed |
+
+**Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer.
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
 
