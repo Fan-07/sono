@@ -350,6 +350,42 @@ mod rechunk_tests {
         }
     }
 
+    /// A download that arrives a few bytes at a time.
+    struct Trickle(std::io::Cursor<Vec<u8>>);
+    impl Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(777);
+            self.0.read(&mut buf[..n])
+        }
+    }
+
+    #[test]
+    fn decodes_while_it_arrives() {
+        let mut wav = std::io::Cursor::new(Vec::new());
+        {
+            let spec = hound::WavSpec { channels: 2, sample_rate: 22_050, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut w = hound::WavWriter::new(&mut wav, spec).unwrap();
+            for i in 0..22_050i32 {
+                w.write_sample((i % 3000) as i16).unwrap();
+                w.write_sample(-((i % 3000) as i16)).unwrap();
+            }
+            w.finalize().unwrap();
+        }
+        let bytes = wav.into_inner();
+        let mut got = Vec::new();
+        let mut calls = 0;
+        let (rate, ch) = decode_source(Box::new(Forward::new(Trickle(std::io::Cursor::new(bytes)))), Some("wav"), "test", |_, _, s| {
+            calls += 1;
+            got.extend_from_slice(s);
+            true
+        })
+        .unwrap();
+        assert_eq!((rate, ch), (22_050, 2));
+        assert_eq!(got.len(), 22_050 * 2);
+        assert!(calls > 1, "handed over in pieces");
+        assert!((got[2 * 1000] - 1000.0 / 32768.0).abs() < 1e-6);
+    }
+
     #[test]
     fn same_rate_passes_through() {
         let mut rc = Rechunk::new(48_000, 48_000, 2).unwrap();

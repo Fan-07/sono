@@ -195,6 +195,103 @@ pub fn fetch_if_needed(path: &Path, url: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Start an online song that isn't in the cache yet: it downloads and decodes at the
+/// same time, and the song is handed to the player as soon as a second and a half of it
+/// is in, the rest arriving while it plays (like any streaming app). The download is
+/// kept in the cache as it goes, so the next play starts from the file. Skipping the
+/// song stops its download.
+pub fn stream(app: &AppHandle, engine: &sono_core::engine::Engine, path: &Path, url: &str, expected: f64) -> Result<sono_core::engine::Prepared, String> {
+    let (prepared, mut feed) = engine.stream(expected);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (app, path, url) = (app.clone(), path.to_path_buf(), url.to_string());
+    std::thread::spawn(move || {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mp3".into());
+        let part = path.with_file_name(format!("stream-{}-{name}.part", std::process::id()));
+        let whole = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let result = (|| -> Result<(), String> {
+            let (body, _) = online::open_stream(&url)?;
+            if let Some(dir) = part.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let file = std::fs::File::create(&part).map_err(|e| format!("couldn't save the song ({e})"))?;
+            let tee = Tee { from: body, to: Some(file), whole: whole.clone() };
+            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+            let mut told = false;
+            sono_core::audio::decode_source(Box::new(sono_core::audio::Forward::new(tee)), ext.as_deref(), &name, |rate, ch, samples| {
+                if feed.push(rate, ch, samples).is_err() {
+                    return false;
+                }
+                if !told && feed.buffered() >= 1.5 {
+                    told = true;
+                    let _ = ready_tx.send(Ok(()));
+                }
+                !feed.abandoned()
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        let complete = result.is_ok() && whole.load(Ordering::Relaxed) && !feed.abandoned();
+        if complete && !path.exists() {
+            let _ = std::fs::rename(&part, &path);
+        }
+        let _ = std::fs::remove_file(&part);
+        match result {
+            Err(e) if feed.buffered() == 0.0 => {
+                let _ = ready_tx.send(Err(if e.contains("reach") || e.contains("long") { e.clone() } else { "couldn't play that song".into() }));
+                feed.fail(e);
+            }
+            // it played some and then the connection dropped: what's there plays out
+            Err(e) => feed.fail(e),
+            Ok(()) => {
+                feed.finish();
+                let _ = ready_tx.send(Ok(()));
+                if complete {
+                    crate::state::spawn_scan(&app, path);
+                    // the time bar can show the real length now
+                    let _ = app.emit("sono://status", crate::state::status(&app.state::<AppState>()));
+                }
+            }
+        }
+    });
+    match ready_rx.recv_timeout(std::time::Duration::from_secs(45)) {
+        Ok(Ok(())) => Ok(prepared),
+        Ok(Err(e)) => Err(e),
+        Err(_) => {
+            prepared.abandon();
+            Err("that song took too long to start".into())
+        }
+    }
+}
+
+/// Reads a download and keeps a copy of every byte in a file, noting whether the
+/// download ended cleanly.
+struct Tee {
+    from: Box<dyn std::io::Read + Send>,
+    to: Option<std::fs::File>,
+    whole: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::io::Read for Tee {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.from.read(buf) {
+            Ok(n) => {
+                if let Some(f) = self.to.as_mut()
+                    && std::io::Write::write_all(f, &buf[..n]).is_err()
+                {
+                    // the disk is full or similar: keep playing, just don't cache it
+                    self.to = None;
+                    self.whole.store(false, Ordering::Relaxed);
+                }
+                Ok(n)
+            }
+            Err(e) => {
+                self.whole.store(false, Ordering::Relaxed);
+                Err(e)
+            }
+        }
+    }
+}
+
 /// Fetch the next online song in the queue in the background, so it starts right away.
 pub fn prefetch_next(app: &AppHandle) {
     let st = app.state::<AppState>();
