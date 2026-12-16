@@ -397,7 +397,6 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     if query.is_empty() {
         return Found::default();
     }
-    type Job<'a> = (&'static str, Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + 'a>);
     let mut jobs: Vec<Job> = Vec::new();
     if sources.audius {
         jobs.push(("Audius", Box::new(move || audius_search(query, 30))));
@@ -405,10 +404,10 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     if sources.archive {
         jobs.push(("Internet Archive", Box::new(move || archive_search(query, 5, 6))));
     }
-    if sources.jamendo {
-        if let Some(k) = keys.jamendo.as_deref().filter(|k| !k.trim().is_empty()) {
-            jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30))));
-        }
+    if sources.jamendo
+        && let Some(k) = keys.jamendo.as_deref().filter(|k| !k.trim().is_empty())
+    {
+        jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30))));
     }
     let (lists, failed) = run_all(jobs);
     let mut tracks = interleave(lists);
@@ -416,7 +415,10 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     Found { tracks, failed }
 }
 
-fn run_all(jobs: Vec<(&'static str, Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + '_>)>) -> (Vec<Vec<WebTrack>>, Vec<String>) {
+/// A named lookup to run alongside others.
+type Job<'a> = (&'static str, Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + 'a>);
+
+fn run_all(jobs: Vec<Job<'_>>) -> (Vec<Vec<WebTrack>>, Vec<String>) {
     let results: Vec<(&str, Result<Vec<WebTrack>, String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = jobs.into_iter().map(|(name, job)| (name, scope.spawn(job))).collect();
         handles.into_iter().map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err("crashed".into())))).collect()
@@ -473,7 +475,6 @@ fn rank(tracks: &mut [WebTrack], query: &str) {
 /// With no taste, this week's most played.
 pub fn suggest(taste: &[String], keys: &Keys) -> Found {
     let taste: Vec<String> = taste.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(8).collect();
-    type Job<'a> = (&'static str, Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + 'a>);
     let mut jobs: Vec<Job> = Vec::new();
     if taste.is_empty() {
         jobs.push(("Audius", Box::new(|| audius_trending(None))));
@@ -571,17 +572,16 @@ pub fn find_free(title: &str, artist: &str, keys: &Keys) -> Option<WebTrack> {
     if q.is_empty() {
         return None;
     }
-    if let Ok(found) = audius_search(q, 10) {
-        if let Some(t) = best_match(title, artist, &found) {
-            return Some(t);
-        }
+    if let Ok(found) = audius_search(q, 10)
+        && let Some(t) = best_match(title, artist, &found)
+    {
+        return Some(t);
     }
-    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        if let Ok(found) = jamendo_search(k, q, 10) {
-            if let Some(t) = best_match(title, artist, &found) {
-                return Some(t);
-            }
-        }
+    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty())
+        && let Ok(found) = jamendo_search(k, q, 10)
+        && let Some(t) = best_match(title, artist, &found)
+    {
+        return Some(t);
     }
     None
 }
@@ -674,16 +674,18 @@ fn csv_row(line: &str) -> Vec<String> {
 pub fn split_artist_title(text: &str, fallback_artist: &str) -> Wanted {
     let clean = strip_video_words(text);
     for sep in [" - ", " – ", " — ", " | "] {
-        if let Some((a, t)) = clean.split_once(sep) {
-            if !a.trim().is_empty() && !t.trim().is_empty() {
-                return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0 };
-            }
-        }
-    }
-    if let Some((t, a)) = clean.rsplit_once(" by ") {
-        if !t.trim().is_empty() && !a.trim().is_empty() {
+        if let Some((a, t)) = clean.split_once(sep)
+            && !a.trim().is_empty()
+            && !t.trim().is_empty()
+        {
             return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0 };
         }
+    }
+    if let Some((t, a)) = clean.rsplit_once(" by ")
+        && !t.trim().is_empty()
+        && !a.trim().is_empty()
+    {
+        return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0 };
     }
     Wanted { title: clean.trim().to_string(), artist: fallback_artist.trim().to_string(), duration: 0.0 }
 }
@@ -879,11 +881,11 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
     if tag.album().is_none_or(|x| x.trim().is_empty()) {
         tag.set_album(if t.album.is_empty() { t.title.clone() } else { t.album.clone() });
     }
-    if let Some(jpg) = cover_jpeg {
-        if tag.pictures().is_empty() {
-            let mime = if jpg.starts_with(&[0x89, b'P']) { MimeType::Png } else { MimeType::Jpeg };
-            tag.push_picture(Picture::unchecked(jpg).pic_type(PictureType::CoverFront).mime_type(mime).build());
-        }
+    if let Some(jpg) = cover_jpeg
+        && tag.pictures().is_empty()
+    {
+        let mime = if jpg.starts_with(&[0x89, b'P']) { MimeType::Png } else { MimeType::Jpeg };
+        tag.push_picture(Picture::unchecked(jpg).pic_type(PictureType::CoverFront).mime_type(mime).build());
     }
     let _ = tag.save_to_path(path, WriteOptions::default());
 }
