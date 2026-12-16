@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark
+// Query options: ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -181,7 +181,7 @@ if (q.get("open")) {
   await web.init();
   web.openId = q.get("open");
 }
-if (screen === "cipher") {
+if (screen === "cipher" && !q.get("empty")) {
   const mode = (q.get("mode") ?? "reveal") as "reveal" | "hide";
   app.cipherRequest = { path: mode === "hide" ? carrier.path : cipher.path, mode, id: 1 };
 }
