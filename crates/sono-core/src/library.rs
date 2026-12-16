@@ -38,6 +38,20 @@ pub struct Library {
     pub tracks: Vec<Track>,
 }
 
+/// Replace the file at `path` with `bytes` all at once: written beside it under a name no
+/// other writer uses, then renamed over it.
+pub fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Short stable id from a string (FNV-1a).
 pub fn id_of(s: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -102,12 +116,16 @@ impl Library {
             .folders
             .iter()
             .flat_map(|f| walkdir::WalkDir::new(f).follow_links(true).into_iter().filter_map(Result::ok))
-            .filter(|e| e.file_type().is_file() && is_audio_path(e.path()))
+            // a name that isn't valid text (rare, from very old disks or zips) can't be written
+            // to library.json; one such file used to stop a whole folder from being added
+            .filter(|e| e.file_type().is_file() && is_audio_path(e.path()) && e.path().to_str().is_some())
             .map(|e| e.into_path())
             .collect();
+        // folders inside folders you've added find the same files twice: keep each once
+        let mut seen = std::collections::HashSet::new();
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| seen.insert(p.clone())).collect();
         let mut tracks = read_all(&paths);
         tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
-        tracks.dedup_by(|a, b| a.id == b.id);
         self.tracks = tracks;
     }
 
@@ -162,15 +180,27 @@ impl Library {
         v
     }
 
+    /// Read library.json. A damaged one is put aside as library.json.broken (instead of being
+    /// written over the next time the library saves), and Sono starts with an empty library.
     pub fn load(path: &Path) -> Library {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let Ok(bytes) = std::fs::read(path) else { return Library::default() };
+        match serde_json::from_slice(&bytes) {
+            Ok(lib) => lib,
+            Err(_) => {
+                let _ = std::fs::rename(path, path.with_extension("json.broken"));
+                Library::default()
+            }
+        }
     }
 
+    /// Write library.json: to a file of its own first, then moved into place, so a crash or a
+    /// second save at the same moment can't leave half a library behind.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::write(path, serde_json::to_vec(self).map_err(std::io::Error::other)?)
+        let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        write_replace(path, &json)
     }
 }
 
@@ -239,6 +269,57 @@ mod tests {
         lib.remove_folder(&dir);
         assert!(lib.tracks.is_empty());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn nested_folders_dont_double_songs_and_odd_names_dont_block_saving() {
+        let dir = std::env::temp_dir().join(format!("sono-nest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inner = dir.join("Album");
+        std::fs::create_dir_all(&inner).unwrap();
+        let a = crate::audio::Audio::new(8000, 1, vec![0.0; 800]);
+        // same tags (none), so they sort side by side only by luck: the old dedup missed these
+        crate::audio::write_wav(&inner.join("song.wav"), &a, 16).unwrap();
+        crate::audio::write_wav(&dir.join("song.wav"), &a, 16).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.wav");
+            crate::audio::write_wav(&inner.join(odd), &a, 16).unwrap();
+        }
+        let mut lib = Library { folders: vec![dir.clone(), inner.clone()], tracks: vec![] };
+        lib.scan();
+        assert_eq!(lib.tracks.len(), 2, "each file once, and the unreadable name left out");
+        lib.save(&dir.join("lib.json")).expect("saves despite the odd name");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_damaged_library_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("sono-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("library.json");
+        std::fs::write(&f, b"{\"folders\": [\"/mus").unwrap();
+        assert!(Library::load(&f).folders.is_empty());
+        assert!(dir.join("library.json.broken").exists(), "not lost: the next save would have overwritten it");
+        assert!(Library::load(&dir.join("missing.json")).tracks.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn saving_twice_at_once_leaves_a_whole_file() {
+        let dir = std::env::temp_dir().join(format!("sono-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("library.json");
+        let big = Library { folders: (0..2000).map(|i| PathBuf::from(format!("/music/{i}"))).collect(), tracks: vec![] };
+        std::thread::scope(|sc| {
+            for _ in 0..4 {
+                sc.spawn(|| big.save(&f).unwrap());
+            }
+        });
+        assert_eq!(Library::load(&f).folders.len(), 2000);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp files left");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

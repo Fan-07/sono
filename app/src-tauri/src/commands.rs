@@ -83,6 +83,9 @@ pub fn library_get(st: State<'_, AppState>) -> LibraryView {
 async fn rescan_with(app: AppHandle, change: impl FnOnce(&mut library::Library) + Send + 'static) -> Res<LibraryView> {
     blocking(move || {
         let st = app.state::<AppState>();
+        // one at a time: two folders added quickly (or a download landing mid-scan) used to
+        // have the slower scan put back a library without the other's songs
+        let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
         let mut lib = st.library.lock().unwrap().clone();
         change(&mut lib);
         lib.scan();
@@ -286,7 +289,9 @@ pub async fn play_index(app: AppHandle, index: usize) -> Res<Status> {
 #[tauri::command]
 pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
     let e = st.engine().map_err(fail)?;
-    e.toggle();
+    if state::play_or_start(&app, &e) {
+        e.toggle();
+    }
     let s = state::status(&st);
     let _ = app.emit("sono://status", s.clone());
     Ok(s)
