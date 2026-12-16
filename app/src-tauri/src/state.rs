@@ -289,7 +289,7 @@ pub fn status(st: &AppState) -> Status {
         repeat: q.repeat,
         index: q.at,
         count: q.items.len(),
-        loading: st.loading.load(Ordering::Relaxed),
+        loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
         up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
         hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
     }
@@ -351,7 +351,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
     };
     for _ in 0..n.max(1) {
-        let (path, url) = {
+        let (path, url, expected) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
                 drop(q);
@@ -359,7 +359,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             }
             q.at = at;
             match q.current() {
-                Some(i) => (i.path.clone(), i.url.clone()),
+                Some(i) => (i.path.clone(), i.url.clone(), i.duration),
                 None => {
                     drop(q);
                     return give_up(last_err, offline_skips);
@@ -375,14 +375,20 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
         st.loading.store(true, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
-        // online songs are fetched into the cache first
-        let fetched = crate::web::fetch_if_needed(&path, url.as_deref());
-        if needs_web && fetched.is_ok() {
+        // online songs not in the cache yet start playing as they download (and land in
+        // the cache as they go); everything else is decoded from its file
+        let prepared = match url.as_deref() {
+            Some(u) if !path.exists() => crate::web::stream(app, &engine, &path, u, expected),
+            _ => crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
+        };
+        if needs_web && prepared.is_ok() {
             crate::connection::worked(app);
         }
-        let prepared = fetched.and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
         if !current() {
             // someone asked for a different track while this one was decoding
+            if let Ok(p) = &prepared {
+                p.abandon();
+            }
             return Ok(());
         }
         st.loading.store(false, Ordering::Relaxed);
@@ -390,6 +396,9 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             Ok(p) => {
                 engine.load(p, true);
                 let _ = app.emit("sono://status", status(&st));
+                if let Some(item) = st.queue.lock().unwrap().current().cloned() {
+                    crate::history::record_play(app, &item);
+                }
                 spawn_scan(app, path);
                 crate::web::prefetch_next(app);
                 if offline_skips > 0 {
