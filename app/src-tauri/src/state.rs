@@ -206,6 +206,8 @@ pub struct Status {
     pub duration: f64,
     pub playing: bool,
     pub volume: f32,
+    /// Playback speed, 1.0 = normal.
+    pub speed: f64,
     pub shuffle: bool,
     pub repeat: Repeat,
     pub index: usize,
@@ -270,6 +272,7 @@ pub fn status(st: &AppState) -> Status {
         duration: e.as_ref().map_or(0.0, |e| e.duration()),
         playing: e.as_ref().is_some_and(|e| e.is_playing()),
         volume: e.as_ref().map_or(0.8, |e| e.volume()),
+        speed: e.as_ref().map_or(1.0, |e| e.speed()),
         shuffle: q.shuffle,
         repeat: q.repeat,
         index: q.at,
@@ -286,6 +289,7 @@ pub struct Now {
     pub position: f64,
     pub duration: f64,
     pub playing: bool,
+    pub speed: f64,
 }
 
 pub fn now(st: &AppState) -> Now {
@@ -296,6 +300,7 @@ pub fn now(st: &AppState) -> Now {
         position: e.as_ref().map_or(0.0, |e| e.position()),
         duration: e.as_ref().map_or(0.0, |e| e.duration()),
         playing: e.as_ref().is_some_and(|e| e.is_playing()),
+        speed: e.as_ref().map_or(1.0, |e| e.speed()),
     }
 }
 
