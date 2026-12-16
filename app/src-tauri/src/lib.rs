@@ -18,6 +18,8 @@ pub fn run() {
     // phones: fs opens the content:// links the file picker hands back, opener the browser
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac::menu).on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
     builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
