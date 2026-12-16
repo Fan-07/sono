@@ -60,9 +60,11 @@ jobs:
   # The Mac app, built the way a release builds it (one app for Apple Silicon and Intel Macs),
   # then installed with install.sh, opened, and photographed, so a Mac that won't start shows
   # up here. The .dmg and the screenshot are kept for a week under this run's "Artifacts".
+  # Runs on an Intel Mac: GitHub's Apple Silicon ones are often too busy to pick it up, and the
+  # app it builds is the same either way. (The arm64 half gets checked by Test (macos-latest).)
   mac:
     name: Mac app
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
