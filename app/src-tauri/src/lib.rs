@@ -2,6 +2,7 @@
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
 mod commands;
+mod connection;
 #[cfg(desktop)]
 mod media;
 mod phone;
@@ -67,6 +68,8 @@ pub fn run() {
             commands::restart_app,
             commands::open_github,
             phone::library_import,
+            connection::net_check,
+            connection::net_online,
             web::web_search,
             web::web_suggest,
             web::web_keys_get,
@@ -76,6 +79,7 @@ pub fn run() {
             web::web_queue,
             web::web_download,
             web::web_cipher_fetch,
+            web::web_offline_ready,
             web::playlists_get,
             web::playlist_save,
             web::playlist_delete,
