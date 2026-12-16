@@ -56,7 +56,6 @@ pub fn run() {
             commands::open_github,
             web::web_search,
             web::web_suggest,
-            web::web_art,
             web::web_keys_get,
             web::web_keys_set,
             web::web_open,
