@@ -3,7 +3,7 @@ name: Release
 # Every push to main releases a new version by itself, so the app can offer the update
 # right away:
 #   1. the version goes up by one (1.3.0 -> 1.3.1), committed back to main and tagged
-#   2. the installers for Windows, Linux and Android get built and attached to a hidden (draft) release
+#   2. the installers for Windows, macOS, Linux and Android get built and attached to a hidden (draft) release
 #   3. once every installer is there, the release goes public and Sono starts offering it
 # A push that only changes text (README, other .md files, docs/) doesn't release.
 # Put [skip release] in a commit message to skip one on purpose.
@@ -96,7 +96,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        include:
+          - os: ubuntu-22.04
+          # on Windows, ship the `sono` command inside the installer (it's built by beforeBuildCommand)
+          - os: windows-latest
+            args: --config src-tauri/bundle-windows.conf.json
+          # one Mac app for Apple Silicon and Intel ("universal"), with `sono` inside it
+          - os: macos-latest
+            args: --target universal-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ needs.version.outputs.tag }}
@@ -112,6 +120,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
 
       - uses: actions/setup-node@v4
@@ -130,8 +140,7 @@ jobs:
         with:
           projectPath: app
           releaseId: ${{ needs.version.outputs.id }}
-          # on Windows, ship the `sono` command inside the installer (it's built by beforeBuildCommand)
-          args: ${{ runner.os == 'Windows' && '--config src-tauri/bundle-windows.conf.json' || '' }}
+          args: ${{ matrix.args }}
 
       # named "terminal-only" so nobody mistakes it for the app (the app installers carry it too)
       - name: Attach the terminal-only version (Linux)
@@ -151,6 +160,17 @@ jobs:
           $name = "sono-terminal-only-$env:TAG-windows-x86_64.zip"
           Compress-Archive -Path target/release/sono.exe -DestinationPath $name
           gh release upload "$env:TAG" $name --clobber
+
+      # the Mac app again under a name that never changes, so a link to
+      # releases/latest/download/Sono-mac.dmg always gets the newest one; plus `sono` on its own
+      - name: Attach the Mac extras
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp target/universal-apple-darwin/release/bundle/dmg/Sono_*_universal.dmg Sono-mac.dmg
+          tar -C target/mac-terminal -czf "sono-terminal-only-${TAG}-macos-universal.tar.gz" sono
+          gh release upload "$TAG" Sono-mac.dmg "sono-terminal-only-${TAG}-macos-universal.tar.gz" --clobber
 
   # Arch: repackage the .deb from this release so it installs with pacman.
   arch:
