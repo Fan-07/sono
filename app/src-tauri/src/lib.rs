@@ -4,6 +4,7 @@
 mod commands;
 mod media;
 mod state;
+mod web;
 
 use tauri::{Manager, RunEvent};
 
@@ -12,6 +13,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
+            let music = app.path().audio_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Music"))).unwrap_or_else(|_| data.join("music"));
+            app.manage(web::WebState::new(&data, music.join("Sono")));
             let st = state::AppState::new(data);
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
@@ -51,6 +54,21 @@ pub fn run() {
             commands::update_check,
             commands::update_install,
             commands::open_github,
+            web::web_search,
+            web::web_suggest,
+            web::web_keys_get,
+            web::web_keys_set,
+            web::web_open,
+            web::web_play,
+            web::web_queue,
+            web::web_download,
+            web::playlists_get,
+            web::playlist_save,
+            web::playlist_delete,
+            web::playlist_add,
+            web::playlist_play,
+            web::playlist_import,
+            web::playlist_rematch,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Sono")
