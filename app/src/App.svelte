@@ -73,6 +73,19 @@
 
   function onkey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
+    // the way out when a theme makes Sono unusable (CSS that hides everything, a window that
+    // went black when made see-through): Ctrl+Shift+0 turns custom CSS off and makes the
+    // window solid again. Works from anywhere, even while typing.
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "Digit0" || e.key === ")")) {
+      e.preventDefault();
+      skin.set((s) => {
+        s.css.on = false;
+        s.window.opacity = 1;
+      });
+      app.fullscreenVis = false;
+      app.say("Custom CSS is off and the window is solid again. Turn CSS back on in Themes.");
+      return;
+    }
     if (t.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === " " && !t.closest("button, [role=slider]")) {
       e.preventDefault();
