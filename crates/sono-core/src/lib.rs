@@ -31,6 +31,7 @@ pub enum Error {
 pub mod engine;
 pub mod library;
 pub mod online;
+pub mod search;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub mod net;
 pub mod colormap;
