@@ -20,6 +20,14 @@
     const dir = await open({ directory: true, title: "Add a music folder" });
     if (typeof dir === "string") await app.withLibrary(api.libraryAddFolder(dir));
   }
+  let checking = $state(false);
+  async function checkNow() {
+    checking = true;
+    const info = await app.checkForUpdate(true);
+    checking = false;
+    if (info && !info.newer) app.say(`You have the newest Sono (${info.current})`);
+  }
+
   async function rescan() {
     forgetCovers();
     await app.withLibrary(api.libraryRescan());
@@ -69,16 +77,32 @@
   </div>
 
   <div class="group">
-    <h2>Terminal</h2>
+    <h2>Updates</h2>
+    <div class="row">
+      <span>Look for new versions when Sono starts</span>
+      <div class="seg" role="group" aria-label="Look for new versions">
+        <button aria-pressed={app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(true)}>On</button>
+        <button aria-pressed={!app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(false)}>Off</button>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="btn tonal small" onclick={checkNow} disabled={checking}>
+        <Icon name="refresh" size={16} />{checking ? "Checking…" : "Check now"}
+      </button>
+    </div>
+  </div>
+
+  <div class="group">
+    <h2>Terminal extra</h2>
     {#if cli?.path}
-      <p>The <code>sono</code> command is installed, so everything here also works from a terminal.</p>
+      <p>Sono comes with a terminal version too, the <code>sono</code> command. It's installed, so everything here also works from a terminal.</p>
       <pre><code>sono song.mp3
 sono hide song.mp3 -m "meet at nine" --lock
 sono reveal song.sono.wav
 sono graph song.sono.wav</code></pre>
       <p class="faint small">{cli.path}</p>
     {:else}
-      <p>Sono also comes as a terminal command, <code>sono</code>, for playing, hiding and revealing without this window. It isn't on your PATH yet: the installer adds it, or see the README for other ways to install it.</p>
+      <p>Sono also has a terminal version, the <code>sono</code> command, for playing, hiding and revealing without this window. It isn't on your PATH yet: the installer adds it, or see the README for other ways to install it.</p>
     {/if}
   </div>
 

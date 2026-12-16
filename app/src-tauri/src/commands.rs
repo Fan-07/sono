@@ -619,6 +619,51 @@ pub fn cli_status() -> CliStatus {
     CliStatus { path, version: env!("CARGO_PKG_VERSION") }
 }
 
+// ---------------------------------------------------------------- updates
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    current: &'static str,
+    latest: String,
+    newer: bool,
+    /// The release's page, with what's new.
+    page: String,
+    /// What to type in a terminal to update (Linux). None where the app updates itself (Windows).
+    command: Option<&'static str>,
+}
+
+/// Asks GitHub for the newest version. Runs off the main thread: it waits on the network.
+#[tauri::command]
+pub async fn update_check() -> Res<UpdateInfo> {
+    use sono_core::update as up;
+    let latest = blocking(|| up::latest_version().map_err(fail)).await?;
+    Ok(UpdateInfo {
+        current: up::CURRENT,
+        newer: up::is_newer(&latest, up::CURRENT),
+        page: up::release_page(&latest),
+        command: (!cfg!(windows)).then_some(up::UPDATE_COMMAND),
+        latest,
+    })
+}
+
+/// Windows: download the newest installer and open it.
+#[tauri::command]
+pub async fn update_install(version: String) -> Res<()> {
+    if !cfg!(windows) {
+        return Err(fail(format!("run `{}` in a terminal to update", sono_core::update::UPDATE_COMMAND)));
+    }
+    blocking(move || sono_core::update::start_windows_installer(&version).map_err(fail)).await
+}
+
+/// Opens one of Sono's own GitHub pages in the browser.
+#[tauri::command]
+pub fn open_github(url: String) -> Res<()> {
+    if !url.starts_with(sono_core::update::REPO_URL) {
+        return Err(fail("Sono only opens its own GitHub pages"));
+    }
+    sono_core::update::open_in_browser(&url).map_err(fail)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

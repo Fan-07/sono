@@ -63,21 +63,22 @@ jobs:
           # on Windows, ship the `sono` command inside the installer (it's built by beforeBuildCommand)
           args: ${{ runner.os == 'Windows' && '--config src-tauri/bundle-windows.conf.json' || '' }}
 
-      - name: Attach the terminal tool (Linux)
+      # named "terminal-only" so nobody mistakes it for the app (the app installers carry it too)
+      - name: Attach the terminal-only version (Linux)
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tar -C target/release -czf "sono-cli-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" sono
-          gh release upload "$GITHUB_REF_NAME" "sono-cli-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" --clobber
+          tar -C target/release -czf "sono-terminal-only-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" sono
+          gh release upload "$GITHUB_REF_NAME" "sono-terminal-only-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" --clobber
 
-      - name: Attach the terminal tool (Windows)
+      - name: Attach the terminal-only version (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $name = "sono-cli-$env:GITHUB_REF_NAME-windows-x86_64.zip"
+          $name = "sono-terminal-only-$env:GITHUB_REF_NAME-windows-x86_64.zip"
           Compress-Archive -Path target/release/sono.exe -DestinationPath $name
           gh release upload "$env:GITHUB_REF_NAME" $name --clobber
 

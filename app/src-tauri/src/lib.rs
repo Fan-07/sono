@@ -48,6 +48,9 @@ pub fn run() {
             commands::hide,
             commands::cli_status,
             commands::file_info,
+            commands::update_check,
+            commands::update_install,
+            commands::open_github,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Sono")
