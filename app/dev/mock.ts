@@ -143,7 +143,8 @@ mockIPC(
       case "carrier_open": return carrier;
       case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
       case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
-      case "update_install": case "open_github": return null;
+      case "update_install": return null;
+      case "open_github": case "restart_app": return null;
       case "web_search": case "web_suggest": return { tracks: webTracks, failed: [] };
       case "web_keys_get": return { jamendo: null };
       case "playlists_get": return playlists;

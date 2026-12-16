@@ -664,7 +664,7 @@ pub struct UpdateInfo {
     newer: bool,
     /// The release's page, with what's new.
     page: String,
-    /// What to type in a terminal to update (Linux). None where the app updates itself (Windows).
+    /// What to type in a terminal to update instead (Linux). None on Windows.
     command: Option<&'static str>,
 }
 
@@ -682,13 +682,26 @@ pub async fn update_check() -> Res<UpdateInfo> {
     })
 }
 
-/// Windows: download the newest installer and open it.
+/// Installs `version`. Windows: downloads the installer and opens it. Linux: runs the
+/// installer script, asking for the password in a pop-up if the system package needs it;
+/// Sono then needs a restart (`restart_app`) to run the new version.
 #[tauri::command]
 pub async fn update_install(version: String) -> Res<()> {
-    if !cfg!(windows) {
-        return Err(fail(format!("run `{}` in a terminal to update", sono_core::update::UPDATE_COMMAND)));
-    }
-    blocking(move || sono_core::update::start_windows_installer(&version).map_err(fail)).await
+    blocking(move || {
+        if cfg!(windows) {
+            sono_core::update::start_windows_installer(&version).map_err(fail)
+        } else {
+            sono_core::update::run_linux_update(&version).map_err(fail)
+        }
+    })
+    .await
+}
+
+/// Closes Sono and opens it again, running the version that's installed now.
+#[tauri::command]
+pub fn restart_app(app: tauri::AppHandle) {
+    state::save_session(&app.state::<state::AppState>());
+    app.restart();
 }
 
 /// Opens one of Sono's own GitHub pages in the browser.
