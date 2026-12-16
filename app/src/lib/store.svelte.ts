@@ -2,8 +2,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
+import { skin } from "./skin.svelte";
 
-export type Screen = "listen" | "library" | "cipher" | "settings";
+export type Screen = "listen" | "library" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
@@ -33,8 +34,24 @@ class App {
   /** Whether Sono looks for a new version by itself (once a day, at start). */
   autoUpdateCheck = $state(localStorage.getItem("sono.updates") !== "off");
 
-  get dark() {
+  /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
+  themesFocus = $state<string | null>(null);
+
+  /** Light or dark from Settings alone (System/Light/Dark). */
+  get settingsDark() {
     return this.theme === "dark" || (this.theme === "system" && this.systemDark);
+  }
+
+  /** Dark mode in effect: a preset theme can insist on one, otherwise Settings decides. */
+  get dark() {
+    const m = skin.mode;
+    return m ? m === "dark" : this.settingsDark;
+  }
+
+  /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */
+  openThemes(section?: string) {
+    this.themesFocus = section ?? null;
+    this.screen = "themes";
   }
 
   async init() {

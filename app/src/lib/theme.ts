@@ -1,10 +1,12 @@
-// Read design tokens from CSS for canvas drawing, cached per theme so animation
+// Read design tokens from CSS for canvas drawing, cached per theme (and custom theme) so animation
 // frames don't hit getComputedStyle.
 let cacheTheme = "";
 const cache = new Map<string, string>();
 
 export function cssVar(name: string): string {
-  const theme = document.documentElement.dataset.theme ?? "";
+  // the Themes screen changes colours without changing data-theme, so key on both
+  const d = document.documentElement.dataset;
+  const theme = `${d.theme ?? ""}|${d.skin ?? ""}`;
   if (theme !== cacheTheme) {
     cache.clear();
     cacheTheme = theme;

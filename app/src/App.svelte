@@ -10,12 +10,17 @@
   import Library from "./views/Library.svelte";
   import Cipher from "./views/Cipher.svelte";
   import Settings from "./views/Settings.svelte";
+  import Themes from "./views/Themes.svelte";
+  import Widgets from "./lib/Widgets.svelte";
+  import { skin, mountSkin } from "./lib/skin.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
   let pageHidden = $state(document.hidden);
   $effect(() => {
-    const mode = pageHidden ? 0 : app.screen === "listen" ? 2 : 1;
+    // (the Themes screen has a visualizer preview, and the mini visualizer widget is everywhere)
+    const full = app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
+    const mode = pageHidden ? 0 : full ? 2 : 1;
     api.setVisuals(mode).catch(() => {});
   });
 
@@ -30,6 +35,10 @@
   $effect(() => {
     document.documentElement.dataset.theme = app.dark ? "dark" : "light";
   });
+  $effect(() => {
+    skin.baseDark = app.settingsDark;
+  });
+  $effect(() => mountSkin());
 
   $effect(() => {
     app.init();
@@ -81,7 +90,12 @@
         <span class="label">{n.label}</span>
       </button>
     {/each}
+    <Widgets />
     <div class="grow"></div>
+    <button class="dest" aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
+      <span class="pill"><Icon name="themes" /></span>
+      <span class="label">Themes</span>
+    </button>
     <button class="dest" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}>
       <span class="pill"><Icon name="settings" /></span>
       <span class="label">Settings</span>
@@ -96,6 +110,8 @@
         <Library />
       {:else if app.screen === "cipher"}
         <Cipher />
+      {:else if app.screen === "themes"}
+        <Themes />
       {:else}
         <Settings />
       {/if}
@@ -134,6 +150,7 @@
   }
   .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
   .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
+  .rail { min-height: 0; overflow: hidden; }
   .grow { flex: 1; }
   .dest { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 72px; padding: 4px 0 6px; color: var(--ink-2); }
   .pill {
