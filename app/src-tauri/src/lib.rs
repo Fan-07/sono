@@ -54,6 +54,7 @@ pub fn run() {
             commands::file_info,
             commands::update_check,
             commands::update_install,
+            commands::restart_app,
             commands::open_github,
             web::web_search,
             web::web_suggest,

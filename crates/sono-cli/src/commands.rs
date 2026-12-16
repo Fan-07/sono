@@ -229,21 +229,10 @@ pub fn update(check: bool, force: bool) -> Result<()> {
 
     // Linux: run the one-line installer again. It picks pacman/apt/dnf/zypper or the AppImage,
     // whichever installed Sono in the first place, and asks for your password if it needs it.
-    let fetch = if which("curl") {
-        "curl -fsSL"
-    } else if which("wget") {
-        "wget -qO-"
-    } else {
-        bail!("please install curl first");
-    };
-    let script = format!("{fetch} {} | sh -s -- --version v{latest}", up::INSTALL_SCRIPT_URL);
+    let script = up::install_line(&latest).map_err(anyhow::Error::msg)?;
     let ok = std::process::Command::new("sh").args(["-c", &script]).status().context("couldn't start the installer")?.success();
     if !ok {
         bail!("the update didn't finish (see above)");
     }
     Ok(())
-}
-
-fn which(cmd: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }

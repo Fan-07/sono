@@ -81,7 +81,9 @@ export const api = {
   cliStatus: () => invoke<CliStatus>("cli_status"),
   fileInfo: (path: string) => invoke<{ name: string; size: number }>("file_info", { path }),
   updateCheck: () => invoke<UpdateInfo>("update_check"),
-  /** Windows only: downloads the newest installer and opens it. */
+  /** Installs that version: Linux runs the installer (maybe asking for the password), Windows opens it. */
   updateInstall: (version: string) => invoke<void>("update_install", { version }),
+  /** Closes Sono and opens it again, to run a version that was just installed. */
+  restartApp: () => invoke<void>("restart_app"),
   openGithub: (url: string) => invoke<void>("open_github", { url }),
 };
