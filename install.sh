@@ -189,6 +189,10 @@ mac_app_dir() {
 # A folder on your PATH that `sono` can go in: Homebrew's or /usr/local/bin when you can
 # write there, else ~/.local/bin (and a note about adding it to PATH).
 mac_bin_dir() {
+  # updating: keep it where it is (Sono's own updater runs this with a short PATH)
+  for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+    case "$(readlink "$d/sono" 2>/dev/null)" in */Sono.app/Contents/MacOS/sono) echo "$d"; return ;; esac
+  done
   for d in /opt/homebrew/bin /usr/local/bin; do
     case ":$PATH:" in *":$d:"*) [ -d "$d" ] && [ -w "$d" ] && { echo "$d"; return; } ;; esac
   done
@@ -232,10 +236,13 @@ install_mac() {
   if [ "$(readlink "$bin/sono" 2>/dev/null)" != "$cli" ]; then
     mkdir -p "$bin"
     ln -sf "$cli" "$bin/sono"
+    fresh=1
+  else
+    fresh=0
   fi
   case ":$PATH:" in
     *":$bin:"*) ;;
-    *) warn "add $bin to your PATH to use the \`sono\` command:  echo 'export PATH=\"$bin:\$PATH\"' >> ~/.zprofile" ;;
+    *) [ "$fresh" = 1 ] && warn "add $bin to your PATH to use the \`sono\` command:  echo 'export PATH=\"$bin:\$PATH\"' >> ~/.zprofile" ;;
   esac
 
   # what got installed where, so uninstall.sh knows
