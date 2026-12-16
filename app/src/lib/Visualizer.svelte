@@ -3,9 +3,12 @@
   // The dot-matrix spectrum. Each column is a band of frequencies, low on the left.
   // Lit dots climb with loudness; a small dot holds each column's peak, and the single
   // loudest peak is red, so one point of colour follows the music around.
+  // Its look (style, colours, size, smoothing...) comes from Themes → Visualizer (skin.vis).
   import { app } from "./store.svelte";
+  import { skin } from "./skin.svelte";
 
-  let { rows = 18 }: { rows?: number } = $props();
+  // rows: force a height in dots; leave it out to use the Themes setting
+  let { rows: rowsProp }: { rows?: number } = $props();
 
   let canvas: HTMLCanvasElement;
   let box: HTMLDivElement;
@@ -17,15 +20,16 @@
   // Dots are drawn in batches: one path per brightness level (plus the unlit and peak dots),
   // so a frame is ~15 fills instead of one per dot.
   const LEVELS = 12;
-  let drawn: { frame: unknown; dark: boolean; w: number; h: number } | null = null;
+  let drawn: { frame: unknown; dark: boolean; rev: number; w: number; h: number } | null = null;
   let settled = false; // every dot has finished easing to where the last frame put it
 
   function draw() {
     if (!canvas || w === 0) return;
     const frame = app.frame;
     const dark = app.dark;
-    if (settled && drawn && drawn.frame === frame && drawn.dark === dark && drawn.w === w && drawn.h === h) return;
-    drawn = { frame, dark, w, h };
+    const rev = skin.rev;
+    if (settled && drawn && drawn.frame === frame && drawn.dark === dark && drawn.rev === rev && drawn.w === w && drawn.h === h) return;
+    drawn = { frame, dark, rev, w, h };
 
     const dpr = window.devicePixelRatio || 1;
     if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
@@ -34,22 +38,126 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
 
+    const v = skin.vis;
+    const rows = rowsProp ?? v.rows;
+    const ink = v.color ?? cssVar("--ink");
+    const accent = v.peakColor ?? cssVar("--red");
+    const off = cssVar("--dot-off");
+    const sens = v.sensitivity;
+    // how far each dot moves toward its target per drawn frame (0.8 = the original feel)
+    const ease = Math.max(0.04, 1 - v.smoothing);
+    if (v.glow) {
+      g.shadowBlur = 14;
+      g.shadowColor = ink;
+    } else {
+      g.shadowBlur = 0;
+    }
+
     const bands = frame.bands;
     const peaks = frame.peaks;
     const cols = bands.length || 48;
+    const level = (c: number) => Math.min(1, ((bands[c] ?? 0) / 255) * sens);
+    const peakOf = (c: number) => Math.min(1, ((peaks[c] ?? 0) / 255) * sens);
+
+    let loudest = -1;
+    let best = 0.12; // ignore near-silence
+    for (let i = 0; i < peaks.length; i++) {
+      if (peakOf(i) > best) {
+        best = peakOf(i);
+        loudest = i;
+      }
+    }
+
+    if (v.style !== "dots") {
+      // bars, line and mirror ease one height per column
+      if (lit.length !== cols) lit = new Float32Array(cols);
+      settled = true;
+      for (let c = 0; c < cols; c++) {
+        const target = level(c);
+        let k = lit[c] + (target - lit[c]) * ease;
+        if (Math.abs(target - k) < 0.002) k = target;
+        else settled = false;
+        lit[c] = k;
+      }
+      const pitch = w / cols;
+      const pad = Math.max(8, h * 0.06);
+      const usable = h - pad * 2;
+      const mirror = v.style === "mirror";
+      const base = mirror ? h / 2 : h - pad;
+      const span = mirror ? usable / 2 : usable;
+
+      if (v.style === "line") {
+        const pts = Array.from({ length: cols }, (_, c) => [c * pitch + pitch / 2, base - Math.max(0.01, lit[c]) * span] as const);
+        const path = new Path2D();
+        path.moveTo(0, pts[0][1]);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x0, y0] = pts[i];
+          const [x1, y1] = pts[i + 1];
+          path.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+        }
+        path.lineTo(w, pts[pts.length - 1][1]);
+        const fill = new Path2D(path);
+        fill.lineTo(w, base);
+        fill.lineTo(0, base);
+        fill.closePath();
+        g.globalAlpha = 0.14;
+        g.fillStyle = ink;
+        g.fill(fill);
+        g.globalAlpha = 1;
+        g.strokeStyle = ink;
+        g.lineWidth = 2.5;
+        g.lineJoin = "round";
+        g.stroke(path);
+      } else {
+        const bw = Math.max(2, pitch * 0.62);
+        const r = Math.min(bw / 2, 6);
+        const bars = new Path2D();
+        const unlit = new Path2D();
+        for (let c = 0; c < cols; c++) {
+          const x = c * pitch + (pitch - bw) / 2;
+          const hh = Math.max(lit[c] * span, 0);
+          if (hh < 2) {
+            unlit.roundRect(x, mirror ? base - 1.5 : base - 3, bw, 3, 1.5);
+          } else if (mirror) {
+            bars.roundRect(x, base - hh, bw, hh * 2, r);
+          } else {
+            bars.roundRect(x, base - hh, bw, hh, [r, r, 2, 2]);
+          }
+        }
+        g.fillStyle = off;
+        g.fill(unlit);
+        g.fillStyle = ink;
+        g.fill(bars);
+      }
+
+      if (v.showPeaks && v.style !== "line") {
+        const capH = 3;
+        const bw = Math.max(2, pitch * 0.62);
+        const caps = new Path2D();
+        const red = new Path2D();
+        for (let c = 0; c < cols; c++) {
+          const p = peakOf(c);
+          if (p < 0.08 || p * span < lit[c] * span + 4) continue;
+          const x = c * pitch + (pitch - bw) / 2;
+          const path = c === loudest ? red : caps;
+          path.roundRect(x, base - p * span - capH - 2, bw, capH, 1.5);
+          if (mirror) path.roundRect(x, base + p * span + 2, bw, capH, 1.5);
+        }
+        g.fillStyle = cssVar("--ink-2");
+        g.globalAlpha = 0.8;
+        g.fill(caps);
+        g.globalAlpha = 1;
+        g.fillStyle = accent;
+        g.fill(red);
+      }
+      g.shadowBlur = 0;
+      return;
+    }
+
     const pitch = Math.min(w / cols, h / rows);
     const ox = (w - pitch * cols) / 2 + pitch / 2;
     const oy = (h - pitch * rows) / 2 + pitch / 2;
     if (lit.length !== cols * rows) lit = new Float32Array(cols * rows);
-
-    let loudest = -1;
-    let best = 0.12 * 255; // ignore near-silence
-    for (let i = 0; i < peaks.length; i++) {
-      if (peaks[i] > best) {
-        best = peaks[i];
-        loudest = i;
-      }
-    }
 
     const levels = Array.from({ length: LEVELS }, () => new Path2D());
     const unlit = new Path2D();
@@ -62,19 +170,19 @@
 
     settled = true;
     for (let c = 0; c < cols; c++) {
-      const height = ((bands[c] ?? 0) / 255) * rows;
-      const p = peaks[c] ?? 0;
-      const peakRow = Math.min(rows - 1, Math.floor((p / 255) * rows));
+      const height = level(c) * rows;
+      const p = peakOf(c);
+      const peakRow = Math.min(rows - 1, Math.floor(p * rows));
       const x = ox + c * pitch;
       for (let r = 0; r < rows; r++) {
         const i = c * rows + r;
         const target = Math.max(0, Math.min(1, height - r));
-        let k = lit[i] + (target - lit[i]) * 0.8;
+        let k = lit[i] + (target - lit[i]) * ease;
         if (Math.abs(target - k) < 0.004) k = target;
         else settled = false;
         lit[i] = k;
         const y = oy + (rows - 1 - r) * pitch;
-        if (r === peakRow && p > 20 && k < 0.5) {
+        if (v.showPeaks && r === peakRow && p > 0.08 && k < 0.5) {
           dot(c === loudest ? redPeak : peak, x, y, pitch * 0.3);
         } else if (k <= 0.02) {
           dot(unlit, x, y, pitch * 0.17);
@@ -85,9 +193,12 @@
       }
     }
 
-    g.fillStyle = cssVar("--dot-off");
+    const glow = g.shadowBlur;
+    g.shadowBlur = 0;
+    g.fillStyle = off;
     g.fill(unlit);
-    g.fillStyle = cssVar("--ink");
+    g.shadowBlur = glow;
+    g.fillStyle = ink;
     for (let b = 0; b < LEVELS; b++) {
       g.globalAlpha = 0.25 + 0.75 * ((b + 0.5) / LEVELS);
       g.fill(levels[b]);
@@ -95,8 +206,9 @@
     g.globalAlpha = 1;
     g.fillStyle = cssVar("--ink-2");
     g.fill(peak);
-    g.fillStyle = cssVar("--red");
+    g.fillStyle = accent;
     g.fill(redPeak);
+    g.shadowBlur = 0;
   }
 
   $effect(() => {
@@ -111,14 +223,14 @@
 
   // Frames arrive ~30 times a second; drawing runs on the screen's own clock and eases the
   // dots between frames, then stops once everything has settled.
-  // Capped at ~30 fps: the dots are a low-res display by design, and every repaint costs CPU
+  // Capped at ~30 fps unless Themes asks for 60: the dots are a low-res display by design, and every repaint costs CPU
   // in the web view, so twice the frames isn't worth twice the work.
   let raf = 0;
   let lastDraw = -1e9;
   let pending = false; // a new frame (or theme) is waiting to be drawn
   function tick(t: number) {
     raf = 0;
-    if (t - lastDraw >= 31) {
+    if (t - lastDraw >= (skin.vis.fps === 60 ? 15 : 31)) {
       lastDraw = t;
       pending = false;
       draw();
@@ -129,6 +241,7 @@
   $effect(() => {
     void app.frame;
     void app.dark;
+    void skin.rev;
     pending = true;
     if (!raf) raf = requestAnimationFrame(tick);
   });
