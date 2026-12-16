@@ -16,7 +16,7 @@ const TAP_LEN: usize = 1 << 15;
 
 struct State {
     /// Stereo, at the device's sample rate.
-    track: Option<Arc<Audio>>,
+    track: Option<Arc<Pcm>>,
     /// Where we are, in frames. Fractional, so the track can play faster or slower than
     /// the device's rate (see `speed`).
     pos: f64,
@@ -25,6 +25,95 @@ struct State {
     volume: f32,
     /// Playback speed: 1.0 is normal. Like a record player, faster is also higher.
     speed: f64,
+    /// Waiting for a song that's still downloading to catch up.
+    buffering: bool,
+}
+
+/// Frames per piece of a track's audio.
+const CHUNK: usize = 1 << 16;
+
+/// A track's audio, stereo at the device's rate, that can still be arriving while it
+/// plays: a song streams in as it downloads, and playback waits (silently) if it catches
+/// up with the download. Kept in fixed-size pieces, so adding to it never moves what's
+/// already there (the audio thread reads it at the same time).
+pub struct Pcm {
+    pieces: std::sync::RwLock<Vec<Vec<f32>>>,
+    frames: AtomicUsize,
+    /// How long it's expected to be, in frames, while it's still arriving.
+    expected: AtomicUsize,
+    done: std::sync::atomic::AtomicBool,
+    /// Nothing is listening any more (another song started): stop fetching.
+    abandoned: std::sync::atomic::AtomicBool,
+    failed: Mutex<Option<String>>,
+}
+
+impl Pcm {
+    fn new(expected: usize) -> Pcm {
+        Pcm {
+            pieces: std::sync::RwLock::new(Vec::new()),
+            frames: AtomicUsize::new(0),
+            expected: AtomicUsize::new(expected),
+            done: std::sync::atomic::AtomicBool::new(false),
+            abandoned: std::sync::atomic::AtomicBool::new(false),
+            failed: Mutex::new(None),
+        }
+    }
+
+    fn complete(samples: &[f32]) -> Pcm {
+        let p = Pcm::new(0);
+        p.push(samples);
+        p.finish();
+        p
+    }
+
+    /// Add interleaved stereo samples at the end.
+    pub fn push(&self, mut samples: &[f32]) {
+        let mut pieces = self.pieces.write().unwrap();
+        while samples.len() >= 2 {
+            if pieces.last().is_none_or(|p| p.len() >= CHUNK * 2) {
+                pieces.push(Vec::with_capacity(CHUNK * 2));
+            }
+            let last = pieces.last_mut().unwrap();
+            let room = CHUNK * 2 - last.len();
+            let n = room.min(samples.len() & !1);
+            last.extend_from_slice(&samples[..n]);
+            samples = &samples[n..];
+            self.frames.fetch_add(n / 2, Ordering::Release);
+        }
+    }
+
+    /// Everything has arrived.
+    pub fn finish(&self) {
+        self.done.store(true, Ordering::Release);
+    }
+
+    /// It stopped arriving partway: what's there still plays, then it ends.
+    pub fn fail(&self, why: String) {
+        *self.failed.lock().unwrap() = Some(why);
+        self.finish();
+    }
+
+    pub fn frames(&self) -> usize {
+        self.frames.load(Ordering::Acquire)
+    }
+    pub fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+    pub fn failed(&self) -> Option<String> {
+        self.failed.lock().unwrap().clone()
+    }
+    /// Whoever's filling it should stop: nobody will play it.
+    pub fn is_abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Relaxed)
+    }
+    pub fn abandon(&self) {
+        self.abandoned.store(true, Ordering::Relaxed);
+    }
+    /// Its length in frames: what's arrived once it's all in, the expected length before.
+    fn length(&self) -> usize {
+        let have = self.frames();
+        if self.is_done() { have } else { have.max(self.expected.load(Ordering::Relaxed)) }
+    }
 }
 
 /// The slowest and fastest Sono will play.
@@ -52,11 +141,59 @@ pub struct Engine {
 }
 
 /// A track decoded and converted for this engine; prepare it off the UI thread.
-pub struct Prepared(Arc<Audio>);
+pub struct Prepared(Arc<Pcm>, u32);
 
 impl Prepared {
     pub fn duration(&self) -> f64 {
-        self.0.duration()
+        self.0.length() as f64 / self.1 as f64
+    }
+}
+
+/// A song being fed to the engine as it downloads: see `Engine::stream`.
+pub struct Feed {
+    pcm: Arc<Pcm>,
+    resampler: Option<audio::Rechunk>,
+    stereo: Vec<f32>,
+    rate: u32,
+}
+
+impl Feed {
+    /// Add freshly decoded samples (any rate, any channel count).
+    pub fn push(&mut self, rate: u32, channels: usize, samples: &[f32]) -> Result<(), Error> {
+        if self.resampler.is_none() {
+            self.resampler = Some(audio::Rechunk::new(rate, self.rate, 2)?);
+        }
+        self.stereo.clear();
+        match channels {
+            1 => self.stereo.extend(samples.iter().flat_map(|&s| [s, s])),
+            2 => self.stereo.extend_from_slice(samples),
+            n => self.stereo.extend(samples.chunks(n).flat_map(|f| [f[0], f[1]])),
+        }
+        let pcm = &self.pcm;
+        self.resampler.as_mut().unwrap().push(&self.stereo, &mut |p| pcm.push(p))
+    }
+
+    /// The download and decode finished.
+    pub fn finish(mut self) {
+        let pcm = self.pcm.clone();
+        if let Some(r) = self.resampler.as_mut() {
+            let _ = r.finish(&mut |p| pcm.push(p));
+        }
+        pcm.finish();
+    }
+
+    pub fn fail(self, why: String) {
+        self.pcm.fail(why);
+    }
+
+    /// Seconds of audio in so far.
+    pub fn buffered(&self) -> f64 {
+        self.pcm.frames() as f64 / self.rate as f64
+    }
+
+    /// Whether the song was skipped: stop downloading it.
+    pub fn abandoned(&self) -> bool {
+        self.pcm.is_abandoned()
     }
 }
 
@@ -82,7 +219,7 @@ impl Engine {
     /// Open the default output, or the first device whose name contains `device`.
     pub fn new(device: Option<&str>) -> Result<Engine, Error> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { track: None, pos: 0.0, playing: false, finished: false, volume: 0.8, speed: 1.0 }),
+            state: Mutex::new(State { track: None, pos: 0.0, playing: false, finished: false, volume: 0.8, speed: 1.0, buffering: false }),
             tap: Mutex::new(Tap { ring: vec![0.0; TAP_LEN], written: 0 }),
             latency: AtomicUsize::new(0),
             error: Mutex::new(None),
@@ -144,13 +281,26 @@ impl Engine {
     }
 
     pub fn prepare_audio(&self, a: &Audio) -> Result<Prepared, Error> {
-        Ok(Prepared(Arc::new(audio::resample(&a.to_stereo(), self.sample_rate)?)))
+        let a = audio::resample(&a.to_stereo(), self.sample_rate)?;
+        Ok(Prepared(Arc::new(Pcm::complete(&a.samples)), self.sample_rate))
+    }
+
+    /// A track that will arrive bit by bit (a song as it downloads): feed the `Feed`
+    /// from another thread, and `load` the `Prepared` once a little has arrived.
+    /// `expected_secs` is how long the song is said to be, for the time bar meanwhile.
+    pub fn stream(&self, expected_secs: f64) -> (Prepared, Feed) {
+        let expected = (expected_secs.max(0.0) * self.sample_rate as f64) as usize;
+        let pcm = Arc::new(Pcm::new(expected));
+        (Prepared(pcm.clone(), self.sample_rate), Feed { pcm, resampler: None, stereo: Vec::new(), rate: self.sample_rate })
     }
 
     /// Swap in a prepared track and start playing it from the beginning.
     pub fn load(&self, p: Prepared, autoplay: bool) {
         let mut s = self.shared.state.lock().unwrap();
-        s.track = Some(p.0);
+        if let Some(old) = s.track.replace(p.0) {
+            old.abandon();
+        }
+        s.buffering = false;
         s.pos = 0.0;
         s.finished = false;
         s.playing = autoplay;
@@ -158,7 +308,9 @@ impl Engine {
 
     pub fn unload(&self) {
         let mut s = self.shared.state.lock().unwrap();
-        s.track = None;
+        if let Some(old) = s.track.take() {
+            old.abandon();
+        }
         s.playing = false;
         s.pos = 0.0;
     }
@@ -192,11 +344,19 @@ impl Engine {
     }
     pub fn duration(&self) -> f64 {
         let s = self.shared.state.lock().unwrap();
-        s.track.as_ref().map_or(0.0, |t| t.duration())
+        s.track.as_ref().map_or(0.0, |t| t.length() as f64 / self.sample_rate as f64)
+    }
+    /// Waiting for a downloading song to catch up.
+    pub fn is_buffering(&self) -> bool {
+        self.shared.state.lock().unwrap().buffering
+    }
+    /// Why the playing song stopped arriving partway, if it did.
+    pub fn stream_error(&self) -> Option<String> {
+        self.shared.state.lock().unwrap().track.as_ref().and_then(|t| t.failed())
     }
     pub fn seek_to(&self, secs: f64) {
         let mut s = self.shared.state.lock().unwrap();
-        let frames = s.track.as_ref().map_or(0, |t| t.frames());
+        let frames = s.track.as_ref().map_or(0, |t| t.length());
         s.pos = (secs.max(0.0) * self.sample_rate as f64).min(frames as f64);
         s.finished = s.pos >= frames as f64 && frames > 0;
         if s.finished {
@@ -239,20 +399,24 @@ impl Engine {
     }
 }
 
-/// The stereo sample at a fractional frame position, blending the two nearest frames
-/// (silence past the end).
-fn sample_at(t: &Audio, pos: f64) -> (f32, f32) {
-    let n = t.frames();
+/// The stereo sample at a fractional frame position in `n` frames held in `pieces`,
+/// blending the two nearest frames (silence past the end).
+fn sample_at(pieces: &[Vec<f32>], n: usize, pos: f64) -> (f32, f32) {
     if pos < 0.0 || pos >= n as f64 {
         return (0.0, 0.0);
     }
     let i = pos as usize;
     let k = (pos - i as f64) as f32;
-    let a = (t.samples[i * 2], t.samples[i * 2 + 1]);
+    let at = |i: usize| {
+        let p = &pieces[i / CHUNK];
+        let j = (i % CHUNK) * 2;
+        (p[j], p[j + 1])
+    };
+    let a = at(i);
     if k == 0.0 || i + 1 >= n {
         return a;
     }
-    let b = (t.samples[i * 2 + 2], t.samples[i * 2 + 3]);
+    let b = at(i + 1);
     (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
 }
 
@@ -276,16 +440,25 @@ where
                 let mut s = sh.state.lock().unwrap();
                 let vol = s.volume;
                 let speed = s.speed;
-                let active = s.playing && s.track.is_some();
                 let track = s.track.clone();
+                let active = s.playing && track.is_some();
+                let pieces = track.as_ref().map(|t| t.pieces.read().unwrap());
+                let have = track.as_ref().map_or(0, |t| t.frames());
+                let done = track.as_ref().is_none_or(|t| t.is_done());
+                let mut waiting = false;
                 for f in 0..frames {
                     let (l, r) = if active {
-                        let t = track.as_ref().unwrap();
-                        let (l, r) = sample_at(t, s.pos);
-                        if s.pos < t.frames() as f64 {
-                            s.pos += speed;
+                        // a song still downloading: wait for it rather than run off the end
+                        if !done && s.pos + 1.0 >= have as f64 {
+                            waiting = true;
+                            (0.0, 0.0)
+                        } else {
+                            let (l, r) = sample_at(pieces.as_ref().unwrap(), have, s.pos);
+                            if s.pos < have as f64 {
+                                s.pos += speed;
+                            }
+                            (l, r)
                         }
-                        (l, r)
                     } else {
                         (0.0, 0.0)
                     };
@@ -304,7 +477,9 @@ where
                         mono.push((l + r) * 0.5 * vol);
                     }
                 }
-                if active && s.pos >= s.track.as_ref().unwrap().frames() as f64 {
+                drop(pieces);
+                s.buffering = waiting;
+                if active && done && s.pos >= have as f64 {
                     s.finished = true;
                     s.playing = false;
                 }
@@ -331,12 +506,38 @@ mod tests {
 
     #[test]
     fn in_between_samples_are_blended() {
-        let t = Audio::new(48_000, 2, vec![0.0, 1.0, 1.0, 0.0, 0.5, 0.5]);
-        assert_eq!(sample_at(&t, 0.0), (0.0, 1.0));
-        assert_eq!(sample_at(&t, 0.5), (0.5, 0.5));
-        assert_eq!(sample_at(&t, 1.25), (0.875, 0.125));
-        assert_eq!(sample_at(&t, 2.0), (0.5, 0.5), "the last frame plays as is");
-        assert_eq!(sample_at(&t, 3.0), (0.0, 0.0), "past the end is silence");
-        assert_eq!(sample_at(&t, -1.0), (0.0, 0.0));
+        let p = Pcm::complete(&[0.0, 1.0, 1.0, 0.0, 0.5, 0.5]);
+        let t = p.pieces.read().unwrap();
+        assert_eq!(sample_at(&t, 3, 0.0), (0.0, 1.0));
+        assert_eq!(sample_at(&t, 3, 0.5), (0.5, 0.5));
+        assert_eq!(sample_at(&t, 3, 1.25), (0.875, 0.125));
+        assert_eq!(sample_at(&t, 3, 2.0), (0.5, 0.5), "the last frame plays as is");
+        assert_eq!(sample_at(&t, 3, 3.0), (0.0, 0.0), "past the end is silence");
+        assert_eq!(sample_at(&t, 3, -1.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn audio_arriving_in_pieces_lines_up() {
+        let p = Pcm::new(10);
+        assert_eq!(p.length(), 10, "the expected length while it arrives");
+        let mut want = Vec::new();
+        // more than one piece's worth, in odd-sized bits
+        let total = CHUNK + CHUNK / 2 + 7;
+        let mut i = 0;
+        while i < total {
+            let n = (1000 + i % 333).min(total - i);
+            let bit: Vec<f32> = (i..i + n).flat_map(|f| [f as f32, -(f as f32)]).collect();
+            want.extend_from_slice(&bit);
+            p.push(&bit);
+            i += n;
+        }
+        p.finish();
+        assert_eq!(p.frames(), total);
+        assert_eq!(p.length(), total);
+        let t = p.pieces.read().unwrap();
+        assert_eq!(t.len(), 2);
+        for f in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, total - 1] {
+            assert_eq!(sample_at(&t, total, f as f64), (f as f32, -(f as f32)), "frame {f}");
+        }
     }
 }
