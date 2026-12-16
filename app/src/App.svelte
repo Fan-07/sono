@@ -17,6 +17,8 @@
   import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
+  import { closeOnBack } from "./lib/back.svelte";
+  import { web } from "./lib/web.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -29,6 +31,12 @@
   });
 
   let dropping = $state(false);
+
+  // phones: back closes menus first, then goes back to Listen, then leaves Sono
+  closeOnBack(() => app.screen !== "listen", () => (app.screen = "listen"));
+  closeOnBack(() => !!app.menu, () => (app.menu = null));
+  closeOnBack(() => !!web.menu, () => (web.menu = null));
+  closeOnBack(() => !!web.picker, () => (web.picker = null));
 
   const nav: { id: Screen; label: string; icon: string }[] = [
     { id: "listen", label: "Listen", icon: "listen" },

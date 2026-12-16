@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { closeOnBack } from "../lib/back.svelte";
   // Your playlists: make them, decorate them, fill them with your own songs and free online
   // ones, or bring one over from Spotify / YouTube Music by pasting its link.
   import { app } from "../lib/store.svelte";
@@ -22,6 +23,7 @@
     web.init();
   });
 
+  closeOnBack(() => !!web.openId, () => (web.openId = null));
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
