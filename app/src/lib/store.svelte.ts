@@ -50,6 +50,11 @@ class App {
   /** Whether Sono looks for a new version by itself (once a day, at start). */
   autoUpdateCheck = $state(localStorage.getItem("sono.updates") !== "off");
 
+  /** The fullscreen visualizer is open. It lives above everything (see App.svelte), and the
+   *  rest of the window is hidden under it, so a see-through theme never shows a second
+   *  visualizer (or anything else) behind it. */
+  fullscreenVis = $state(false);
+
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
 
@@ -91,6 +96,7 @@ class App {
 
   /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */
   openThemes(section?: string) {
+    this.fullscreenVis = false;
     this.themesFocus = section ?? null;
     this.screen = "themes";
   }
