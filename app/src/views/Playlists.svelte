@@ -300,6 +300,9 @@
   @media (hover: none) { .acts, .grip { opacity: 1; } }
 
   @media (max-width: 700px) {
+    /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .pinfo h1 { font-size: 30px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
