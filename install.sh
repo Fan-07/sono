@@ -145,6 +145,9 @@ EOF
 }
 
 # --- pick one ----------------------------------------------------------------------------
+# updating a home-folder install? keep it in the home folder
+if grep -qs '^method=user' "${XDG_DATA_HOME:-$HOME/.local/share}/sono/installed"; then USER_MODE=1; fi
+
 if [ "$USER_MODE" = 1 ]; then
   install_user
 elif has pacman && need_root; then
