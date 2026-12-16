@@ -45,7 +45,7 @@
 <svelte:window onkeydowncapture={key} onresize={close} />
 
 {#if app.menu}
-  {@const ids = app.menu.ids}
+  {@const ids = app.menu?.ids ?? []}
   {@const oneFile = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
@@ -55,7 +55,7 @@
     <button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>
     {#if oneFile}
       <div class="sep" role="separator"></div>
-      <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Look for a hidden message</button>
+      <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
     {/if}
   </div>
@@ -66,7 +66,7 @@
   .menu {
     position: fixed;
     z-index: 61;
-    min-width: 200px;
+    min-width: 240px;
     padding: 6px;
     border-radius: var(--r-m);
     background: var(--surface-2);

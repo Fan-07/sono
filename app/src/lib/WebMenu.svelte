@@ -41,17 +41,18 @@
       items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     }
   }
+  // run first, then close: the menu's songs are gone once it closes
   function then(f: () => void) {
-    close();
     f();
+    close();
   }
 </script>
 
 <svelte:window onkeydowncapture={key} onresize={close} />
 
 {#if web.menu}
-  {@const tracks = web.menu.tracks}
-  {@const local = web.menu.local ?? []}
+  {@const tracks = web.menu?.tracks ?? []}
+  {@const local = web.menu?.local ?? []}
   {@const one = tracks.length === 1 && !local.length ? tracks[0] : null}
   {@const oneFile = local.length === 1 && !tracks.length ? app.library.tracks.find((t) => t.id === local[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -72,7 +73,7 @@
         </button>
       {/if}
       <div class="sep" role="separator"></div>
-      <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Look for a hidden message</button>
+      <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       {#if one.downloadable}
         <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
       {/if}
@@ -81,7 +82,7 @@
       {/if}
     {:else if oneFile}
       <div class="sep" role="separator"></div>
-      <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Look for a hidden message</button>
+      <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
     {/if}
   </div>
@@ -92,7 +93,7 @@
   .menu {
     position: fixed;
     z-index: 61;
-    min-width: 220px;
+    min-width: 240px;
     padding: 6px;
     border-radius: var(--r-m);
     background: var(--surface-2);
