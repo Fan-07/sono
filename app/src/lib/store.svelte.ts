@@ -214,8 +214,10 @@ class App {
     localStorage.setItem("sono.updates", on ? "on" : "off");
   }
 
-  /** Change the volume and remember it for next time. */
-  setVolume(v: number) {
+  /** Change the volume and remember it for next time. Any change by hand (slider, arrow
+   *  keys) ends a mute, so the mute button never "unmutes" to an old volume. */
+  setVolume(v: number, muting = false) {
+    if (!muting) this.mutedFrom = null;
     this.status = { ...this.status, volume: v };
     localStorage.setItem("sono.volume", String(v));
     this.run(api.setVolume(v));
@@ -231,7 +233,7 @@ class App {
       this.setVolume(back);
     } else {
       this.mutedFrom = this.status.volume || 0.8;
-      this.setVolume(0);
+      this.setVolume(0, true);
     }
   }
 
