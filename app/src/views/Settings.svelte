@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type ThemeChoice } from "../lib/store.svelte";
-  import { api, type CliStatus } from "../lib/api";
+  import { api, type CliStatus, type Storage } from "../lib/api";
+  import * as fmt from "../lib/format";
   import Icon from "../lib/Icon.svelte";
   import { forgetCovers } from "../lib/Cover.svelte";
   import { phone } from "../lib/platform";
@@ -18,6 +19,18 @@
   ];
 
   const addFolder = () => app.addMusic();
+
+  // phones: how much room Sono takes, and a way to give some back
+  let storage = $state<Storage | null>(null);
+  $effect(() => {
+    if (!phone) return;
+    void app.library.tracks.length; // again after songs come or go
+    api.storageInfo().then((s) => (storage = s)).catch(() => {});
+  });
+  async function clearCache() {
+    storage = (await app.run(api.storageClearCache())) ?? storage;
+    app.say("Cleared. Saved songs are still here.");
+  }
   let checking = $state(false);
   let checked = $state(false);
   async function checkNow() {
@@ -55,7 +68,19 @@
 
   <div class="group">
     <h2>{phone ? "Your songs" : "Music folders"}</h2>
-    {#each app.library.folders as f (f)}
+    {#if phone}
+      <!-- phones: one folder inside Sono holds everything, so just say how much is there -->
+      {#if app.library.tracks.length}
+        <div class="row folder">
+          <Icon name="music" size={20} />
+          <span class="ftext">
+            <span class="fname">{app.library.tracks.length} {app.library.tracks.length === 1 ? "song" : "songs"} in Sono</span>
+            <span class="fpath">Added from your phone, or downloaded in Discover</span>
+          </span>
+        </div>
+      {/if}
+    {/if}
+    {#each phone ? [] : app.library.folders as f (f)}
       <div class="row folder">
         <Icon name="folder" size={20} />
         <span class="ftext" title={f}>
@@ -67,7 +92,7 @@
         </button>
       </div>
     {:else}
-      <p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>
+      {#if !phone || !app.library.tracks.length}<p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>{/if}
     {/each}
     <div class="btns">
       <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />{phone ? "Add songs" : "Add folder"}</button>
@@ -78,6 +103,20 @@
       {/if}
     </div>
   </div>
+
+  {#if phone && storage}
+    <div class="group">
+      <h2>Storage</h2>
+      <div class="row">
+        <span>Songs ({storage.song_count})</span>
+        <span class="muted">{fmt.bytes(storage.songs)}</span>
+      </div>
+      <div class="row">
+        <span>Recently streamed, so they start at once<br /><span class="faint small">Sono tidies this up by itself</span></span>
+        <button class="btn tonal small" onclick={clearCache} disabled={!storage.cache}>Clear {fmt.bytes(storage.cache)}</button>
+      </div>
+    </div>
+  {/if}
 
   <div class="group" id="updates">
     <h2>Updates</h2>
@@ -142,7 +181,7 @@ sono graph song.sono.wav</code></pre>
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
   .narrow-only { display: none; }
-  @media (max-width: 700px) { .narrow-only { display: flex; } }
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) { .narrow-only { display: flex; } }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
@@ -170,7 +209,7 @@ sono graph song.sono.wav</code></pre>
   pre { margin: 0 0 10px; padding: 14px 18px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto; user-select: text; -webkit-user-select: text; }
   pre code { background: none; padding: 0; line-height: 1.7; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .settings { padding: 18px 16px 28px; }
     .row { flex-wrap: wrap; row-gap: 6px; }
     .update-box { flex-wrap: wrap; }

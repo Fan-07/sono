@@ -206,3 +206,10 @@ h1 {
     transition-duration: 1ms !important;
   }
 }
+
+/* phones: taps shouldn't flash a blue box, and fields big enough that the keyboard doesn't zoom */
+@media (pointer: coarse) {
+  button, a, [role="button"], [role="menuitem"], label { -webkit-tap-highlight-color: transparent; }
+  input, textarea, select { font-size: max(16px, 1em); }
+}
+

@@ -17,6 +17,11 @@
   import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
+  import { closeOnBack } from "./lib/back.svelte";
+  import { phone } from "./lib/platform";
+  import { toHex } from "./lib/color";
+  import { listen } from "@tauri-apps/api/event";
+  import { web } from "./lib/web.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -30,6 +35,39 @@
   });
 
   let dropping = $state(false);
+
+  // phones: the status and navigation bars take the theme's background, with icons that show on it
+  $effect(() => {
+    if (!phone) return;
+    void app.dark;
+    JSON.stringify(skin.s); // any theme change
+    // after the theme's colours are on the page
+    requestAnimationFrame(() => {
+      const bg = getComputedStyle(document.body).backgroundColor;
+      api.phoneBars(toHex(bg), app.dark).catch(() => {});
+    });
+  });
+
+  // phones: a song opened with Sono from another app (Files, a chat...) or shared to it plays
+  $effect(() => {
+    if (!phone) return;
+    const play = () =>
+      api.phoneTakeOpened().then((uri) => {
+        if (!uri) return;
+        app.apply(api.playFiles([uri]));
+        app.screen = "listen";
+      }).catch(() => {});
+    play();
+    const un = listen("sono://opened", play);
+    return () => void un.then((f) => f());
+  });
+
+  // phones: back closes menus first, then goes back to Listen, then leaves Sono
+  closeOnBack(() => app.screen !== "listen", () => (app.screen = "listen"));
+  closeOnBack(() => !!app.menu, () => (app.menu = null));
+  closeOnBack(() => !!web.menu, () => (web.menu = null));
+  closeOnBack(() => !!web.picker, () => (web.picker = null));
+  closeOnBack(() => app.fullscreenVis, () => (app.fullscreenVis = false));
 
   const nav: { id: Screen; label: string; icon: string }[] = [
     { id: "listen", label: "Listen", icon: "listen" },
@@ -240,7 +278,7 @@
 
   /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
      phone apps. Themes moves into Settings. */
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
     main { grid-row: 1; margin: 0; border-radius: 0 0 var(--r-l) var(--r-l); }
     .rail { grid-row: 2; flex-direction: row; justify-content: space-around; gap: 0; padding: 6px 4px 8px; }

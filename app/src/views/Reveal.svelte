@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from "../lib/platform";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/store.svelte";
   import { api, asFail, type RevealView } from "../lib/api";
@@ -128,7 +129,7 @@
         {/each}
       </span>
       <span class="dz-title">Open a track to look inside it</span>
-      <span class="muted">Sono draws its sound as a picture and outlines anything hidden in it. You can also drop a file here.</span>
+      <span class="muted">Sono draws its sound as a picture and outlines anything hidden in it. {phone ? "" : "You can also drop a file here."}</span>
       <span class="btn small">Choose a file</span>
     {/if}
   </button>
