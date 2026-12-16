@@ -1,5 +1,5 @@
 #!/bin/sh
-# Removes every trace of the installed Sono app from this computer (Linux):
+# Removes every trace of the installed Sono app from this computer (Linux and macOS):
 # the app, the `sono` command, its menu entry and icon, and its saved settings,
 # library list and cache. Your music files and the source code folder are never touched.
 #
@@ -25,6 +25,72 @@ for arg in "$@"; do
   esac
 done
 
+# asks before going ahead (on the terminal, even when this script is piped in through curl)
+confirm() {
+  say "this will remove:$found"
+  say "your music files and any Sono source folder stay where they are."
+  [ "$YES" = 1 ] && return 0
+  if (exec </dev/tty) 2>/dev/null; then
+    printf 'sono: go ahead? [Y/n] ' >/dev/tty
+    read -r answer </dev/tty || answer=""
+    case "$answer" in [Nn]*) say "nothing removed."; exit 0 ;; esac
+  fi
+}
+
+found=""
+add() { found="$found
+  - $*"; }
+APP_ID="io.github.fan07.sono"
+
+# --- macOS -------------------------------------------------------------------------------
+if [ "$(uname -s)" = Darwin ]; then
+  NOTE="$HOME/Library/Application Support/sono-installer"
+  APPS=""
+  for a in /Applications/Sono.app "$HOME/Applications/Sono.app"; do
+    if [ -d "$a" ]; then APPS="$APPS
+$a"; add "$a"; fi
+  done
+  # the `sono` command: only links that point into a Sono.app are ours
+  LINKS=""
+  for l in /opt/homebrew/bin/sono /usr/local/bin/sono "$HOME/.local/bin/sono"; do
+    case "$(readlink "$l" 2>/dev/null)" in */Sono.app/Contents/MacOS/sono) LINKS="$LINKS
+$l"; add "the \`sono\` command ($l)" ;; esac
+  done
+  DATA_DIRS=""
+  if [ "$KEEP_DATA" = 0 ]; then
+    L="$HOME/Library"
+    for d in "$L/Application Support/$APP_ID" "$L/Caches/$APP_ID" "$L/WebKit/$APP_ID" \
+             "$L/HTTPStorages/$APP_ID" "$L/Logs/$APP_ID" "$L/Saved Application State/$APP_ID.savedState" \
+             "$L/Preferences/$APP_ID.plist"; do
+      [ -e "$d" ] && DATA_DIRS="$DATA_DIRS
+$d"
+    done
+    [ -n "$DATA_DIRS" ] && add "Sono's settings, library list and cache (in ~/Library)"
+  fi
+  [ -d "$NOTE" ] && DATA_DIRS="$DATA_DIRS
+$NOTE"
+
+  if [ -z "$found" ]; then
+    say "Sono isn't installed here, nothing to remove."
+    exit 0
+  fi
+  confirm
+  osascript -e 'quit app "Sono"' >/dev/null 2>&1 || true
+  # one path per line: the names have spaces in them
+  echo "$APPS
+$LINKS
+$DATA_DIRS" | while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if ! rm -rf "$f" 2>/dev/null; then
+      say "$f needs your password to remove"
+      sudo rm -rf "$f"
+    fi
+  done
+  say "Sono is gone."
+  exit 0
+fi
+
+# --- Linux -------------------------------------------------------------------------------
 if [ "$(id -u)" = 0 ]; then SUDO=""
 elif has sudo; then SUDO="sudo"
 elif has doas; then SUDO="doas"
@@ -34,12 +100,8 @@ fi
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
-APP_ID="io.github.fan07.sono"
 
 # --- find what's installed ---------------------------------------------------------------
-found=""
-add() { found="$found
-  - $*"; }
 
 PKG=""
 if has pacman && pacman -Q sono-bin >/dev/null 2>&1; then
@@ -84,16 +146,7 @@ if [ -z "$found" ]; then
   exit 0
 fi
 
-say "this will remove:$found"
-say "your music files and any Sono source folder stay where they are."
-# ask on the terminal even when this script is piped in through curl
-if [ "$YES" = 0 ]; then
-  if (exec </dev/tty) 2>/dev/null; then
-    printf 'sono: go ahead? [Y/n] ' >/dev/tty
-    read -r answer </dev/tty || answer=""
-    case "$answer" in [Nn]*) say "nothing removed."; exit 0 ;; esac
-  fi
-fi
+confirm
 
 # --- remove ------------------------------------------------------------------------------
 case "$PKG" in
