@@ -6,10 +6,13 @@
   import Cover from "../lib/Cover.svelte";
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
+  import VolumeControl from "../lib/VolumeControl.svelte";
+  import SpeedControl from "../lib/SpeedControl.svelte";
+  import FullscreenVisualizer from "../lib/FullscreenVisualizer.svelte";
   import * as fmt from "../lib/format";
 
   let queueOpen = $state(false);
-  let muteFrom = $state<number | null>(null);
+  let fullscreen = $state(false);
 
   const s = $derived(app.status);
   const t = $derived(s.track);
@@ -27,23 +30,27 @@
   const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
   const repeatLabel: Record<Repeat, string> = { off: "Repeat off", all: "Repeat all", one: "Repeat this song" };
 
-  function setVolume(v: number) {
-    muteFrom = null;
-    app.setVolume(v);
-  }
-  function toggleMute() {
-    if (muteFrom !== null) {
-      setVolume(muteFrom);
-    } else {
-      const was = s.volume;
-      setVolume(0);
-      muteFrom = was || 0.8;
-    }
+  // F: fullscreen visualizer. Up/Down: volume. Shift+N / Shift+P: next / previous song.
+  function onkey(e: KeyboardEvent) {
+    const el = e.target as HTMLElement;
+    if (fullscreen || el.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "f" || e.key === "F") fullscreen = true;
+    else if (e.key === "ArrowUp" && t) app.setVolume(Math.min(1, Math.round((s.volume + 0.05) * 100) / 100));
+    else if (e.key === "ArrowDown" && t) app.setVolume(Math.max(0, Math.round((s.volume - 0.05) * 100) / 100));
+    else if (e.key === "N" && e.shiftKey) app.skip(1);
+    else if (e.key === "P" && e.shiftKey) app.skip(-1);
+    else return;
+    e.preventDefault();
   }
 </script>
 
+<svelte:window onkeydown={onkey} />
+
 <section class="listen" class:empty={!t}>
   <div class="top">
+    <button class="icon-btn" onclick={() => (fullscreen = true)} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
+      <Icon name="expand" />
+    </button>
     {#if t}
       <button class="icon-btn" class:on={queueOpen} onclick={() => (queueOpen = !queueOpen)} aria-label="Up next" title="Up next">
         <Icon name="queue" />
@@ -87,29 +94,17 @@
         <button class="icon-btn" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} title={repeatLabel[s.repeat]}>
           <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} />
         </button>
+        <SpeedControl />
       </div>
       <div class="main">
-        <button class="skip" onclick={() => app.apply(api.prev())} aria-label="Previous"><Icon name="prev" size={26} /></button>
+        <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={26} /></button>
         <button class="play" class:playing={s.playing} onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
           <Icon name={s.playing ? "pause" : "play"} size={30} />
         </button>
-        <button class="skip" onclick={() => app.apply(api.next())} aria-label="Next"><Icon name="next" size={26} /></button>
+        <button class="skip" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={26} /></button>
       </div>
       <div class="side right">
-        <button class="icon-btn" onclick={toggleMute} aria-label={s.volume === 0 ? "Unmute" : "Mute"}>
-          <Icon name={s.volume === 0 ? "mute" : "volume"} />
-        </button>
-        <input
-          class="vol"
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          value={s.volume}
-          oninput={(e) => setVolume(Number(e.currentTarget.value))}
-          aria-label="Volume"
-          style="--v:{s.volume * 100}%"
-        />
+        <VolumeControl />
       </div>
     </div>
   {:else}
@@ -121,6 +116,10 @@
         <button class="btn tonal" onclick={() => (app.screen = "library")}>Go to library</button>
       </div>
     </div>
+  {/if}
+
+  {#if fullscreen}
+    <FullscreenVisualizer onclose={() => (fullscreen = false)} />
   {/if}
 
   {#if queueOpen && t}
@@ -162,7 +161,7 @@
     gap: 18px;
     position: relative;
   }
-  .top { display: flex; justify-content: flex-end; min-height: 40px; }
+  .top { display: flex; justify-content: flex-end; gap: 4px; min-height: 40px; }
   .stage { flex: 1; min-height: 140px; padding: 0 8px; }
   .listen.empty .stage { flex: 1.2; opacity: 0.9; }
 
@@ -198,14 +197,9 @@
   .play.playing { border-radius: 22px; }
   .play:active { transform: scale(0.96); }
 
-  .vol {
-    appearance: none; -webkit-appearance: none;
-    width: 120px; height: 6px; border-radius: 3px; outline-offset: 6px;
-    background: linear-gradient(to right, var(--ink) var(--v), var(--surface-3) var(--v));
-    cursor: pointer;
-  }
-  .vol::-webkit-slider-thumb { -webkit-appearance: none; width: 6px; height: 20px; border-radius: 3px; background: var(--ink); }
-  .vol::-moz-range-thumb { width: 6px; height: 20px; border: 0; border-radius: 3px; background: var(--ink); }
+  .skip.busy { animation: blink 0.9s var(--ease) infinite; }
+  @keyframes blink { 50% { opacity: 0.4; } }
+  @media (prefers-reduced-motion: reduce) { .skip.busy { animation: none; } }
 
   .idle { padding: 0 8px 24px; max-width: 520px; }
   .idle p { margin: 10px 0 22px; font-size: 15px; }

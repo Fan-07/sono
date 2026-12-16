@@ -16,6 +16,7 @@
   let box: HTMLDivElement;
   let w = $state(0);
   let dragging = $state<number | null>(null); // fraction while dragging
+  let hover = $state<number | null>(null); // fraction under the mouse, for the time bubble
   let amp = 0;
   let phase = 0;
   let raf = 0;
@@ -118,6 +119,14 @@
   }
   function move(e: PointerEvent) {
     if (dragging !== null) dragging = at(e);
+    if (e.pointerType === "mouse") hover = at(e);
+  }
+  // scrolling over the bar skips through the song, 5 seconds a notch
+  function wheel(e: WheelEvent) {
+    if (duration <= 0) return;
+    e.preventDefault();
+    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? -e.deltaY : e.deltaX;
+    onseek(Math.min(duration, Math.max(0, position + Math.sign(d) * 5)));
   }
   function up() {
     if (dragging === null) return;
@@ -149,9 +158,14 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={() => (dragging = null)}
+    onpointerleave={() => (hover = null)}
+    onwheel={wheel}
     onkeydown={key}
   >
     <canvas bind:this={canvas} style="width:{w}px;height:{H}px"></canvas>
+    {#if (dragging ?? hover) !== null && duration > 0}
+      <span class="tip" style="left:{6 + (w - 12) * (dragging ?? hover ?? 0)}px">{fmt.time((dragging ?? hover ?? 0) * duration)}</span>
+    {/if}
   </div>
   <span class="t right">{fmt.time(duration)}</span>
 </div>
@@ -160,6 +174,13 @@
   .row { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; gap: 10px; }
   .track { height: 36px; cursor: pointer; touch-action: none; position: relative; }
   canvas { display: block; position: absolute; inset: 0; }
+  .tip {
+    position: absolute; bottom: calc(100% + 2px); translate: -50% 0;
+    padding: 3px 8px; border-radius: 8px;
+    background: var(--ink); color: var(--on-ink);
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+    pointer-events: none; white-space: nowrap;
+  }
   .t { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .right { text-align: right; }
 </style>
