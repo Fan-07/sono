@@ -147,6 +147,10 @@ impl Prepared {
     pub fn duration(&self) -> f64 {
         self.0.length() as f64 / self.1 as f64
     }
+    /// It won't be played after all: a song streaming into it stops downloading.
+    pub fn abandon(&self) {
+        self.0.abandon();
+    }
 }
 
 /// A song being fed to the engine as it downloads: see `Engine::stream`.
