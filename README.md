@@ -83,7 +83,7 @@ It shows what it found and asks once, then removes the app, the `sono` command, 
 | what | size |
 |---|---|
 | the download (Linux package) | about 8 MB |
-| **Sono installed** (the app and the `sono` command) | **about 19 MB** (app 13 MB, `sono` command 5.6 MB) |
+| **Sono installed** (the app and the `sono` command) | **about 21 MB** (app 15 MB, `sono` command 5.6 MB) |
 | the AppImage, if Sono went into your home folder | about 84 MB (it carries its own copies of the libraries) |
 | the Windows installer download | about 6 MB |
 | the Android app (`Sono-android.apk`) | about 15 MB |
