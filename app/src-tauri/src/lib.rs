@@ -3,6 +3,7 @@
 
 mod commands;
 mod connection;
+mod history;
 #[cfg(desktop)]
 mod media;
 mod phone;
@@ -29,6 +30,7 @@ pub fn run() {
             #[cfg(mobile)]
             let music = phone::music_dir(app.handle());
             app.manage(web::WebState::new(&data, music.join("Sono")));
+            app.manage(history::History::new(&data));
             let st = state::AppState::new(data);
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
@@ -83,6 +85,15 @@ pub fn run() {
             phone_media::phone_bars,
             phone_media::phone_immersive,
             web::web_search,
+            web::web_search_live,
+            web::web_artist,
+            history::search_history,
+            history::search_history_add,
+            history::search_history_remove,
+            history::search_history_clear,
+            history::recent_get,
+            history::recent_forget,
+            history::recent_play,
             web::web_suggest,
             web::web_keys_get,
             web::web_keys_set,
