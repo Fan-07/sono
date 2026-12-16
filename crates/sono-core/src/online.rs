@@ -88,7 +88,10 @@ const APP_NAME: &str = "sono";
 // ---------------------------------------------------------------- http
 
 /// GET a page or API answer.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unreachable_code))]
 pub fn get(url: &str, headers: &[&str]) -> Result<Vec<u8>, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return crate::net::get(url, headers, UA);
     let mut c = curl();
     c.args(["-fsSL", "--compressed", "--max-time", "25", "-A", UA]);
     for h in headers {
@@ -114,6 +117,9 @@ pub fn download(url: &str, to: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
     let tmp = to.with_extension("part");
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let ok = crate::net::download(url, &tmp, UA).is_ok();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let ok = curl()
         .args(["-fsSL", "--max-time", "600", "--retry", "2", "-A", UA, "-o"])
         .arg(&tmp)
