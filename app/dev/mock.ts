@@ -138,9 +138,9 @@ mockIPC(
       }
       case "queue_remove": status.up_next = status.up_next.filter((_: any, i: number) => i !== a.index - status.index - 1); return status;
       case "queue_clear": status.up_next = []; return status;
-      case "cipher_open": return cipher;
+      case "cipher_open": return a.path ? { ...cipher, path: a.path, name: String(a.path).split("/").pop() } : cipher;
       case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);
-      case "carrier_open": return carrier;
+      case "carrier_open": return a.path ? { ...carrier, path: a.path, name: String(a.path).split("/").pop() } : carrier;
       case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
       case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
       case "update_install": return null;
@@ -160,6 +160,11 @@ mockIPC(
       }
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
       case "web_play": case "playlist_play": return status;
+      case "web_cipher_fetch": {
+        if (a.hide && !a.track.downloadable) throw "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it";
+        // a moment, like a real download; ?fetch=slow keeps it going for screenshots
+        return new Promise((ok) => setTimeout(() => ok(`/cache/${a.track.artist} - ${a.track.title}.mp3`), q.get("fetch") === "slow" ? 60_000 : 900));
+      }
       case "plugin:window|theme": return q.get("theme") ?? "dark";
       default: return null;
     }

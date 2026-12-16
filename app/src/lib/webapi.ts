@@ -28,6 +28,8 @@ export const webapi = {
   play: (tracks: WebTrack[], start: number) => invoke<Status>("web_play", { tracks, start }),
   queue: (tracks: WebTrack[], next: boolean) => invoke<Status>("web_queue", { tracks, next }),
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
+  /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
+  cipherFetch: (track: WebTrack, hide: boolean) => invoke<string>("web_cipher_fetch", { track, hide }),
   playlists: () => invoke<Playlist[]>("playlists_get"),
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
