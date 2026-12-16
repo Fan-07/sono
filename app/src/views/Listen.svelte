@@ -264,7 +264,7 @@
   .qd { color: var(--ink-3); font-size: 13px; }
   .qempty { padding: 8px 14px; }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
     .now { gap: 14px; }
@@ -273,5 +273,11 @@
     .main { grid-column: 1 / -1; justify-content: center; }
     .queue { width: auto; left: 8px; right: 8px; }
     .actions { flex-wrap: wrap; }
+  }
+
+  /* phones on their side: little height, so the visualizer shrinks and the rest scrolls */
+  @media (pointer: coarse) and (max-height: 500px) {
+    .listen { overflow-y: auto; }
+    .stage { flex: none; height: 150px; min-height: 0; }
   }
 </style>

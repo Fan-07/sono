@@ -299,7 +299,7 @@
   .acts .icon-btn { width: 36px; height: 36px; }
   @media (hover: none) { .acts, .grip { opacity: 1; } }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .pinfo h1 { font-size: 30px; }

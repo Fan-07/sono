@@ -240,7 +240,7 @@
 
   /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
      phone apps. Themes moves into Settings. */
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
     main { grid-row: 1; margin: 0; border-radius: 0 0 var(--r-l) var(--r-l); }
     .rail { grid-row: 2; flex-direction: row; justify-content: space-around; gap: 0; padding: 6px 4px 8px; }
