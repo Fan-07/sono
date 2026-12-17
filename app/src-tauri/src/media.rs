@@ -45,9 +45,17 @@ fn handle(app: &AppHandle, event: MediaControlEvent) {
     let st = app.state::<AppState>();
     let Ok(engine) = st.engine() else { return };
     match event {
-        MediaControlEvent::Play => engine.play(),
+        MediaControlEvent::Play => {
+            if crate::state::play_or_start(app, &engine) {
+                engine.play();
+            }
+        }
         MediaControlEvent::Pause | MediaControlEvent::Stop => engine.pause(),
-        MediaControlEvent::Toggle => engine.toggle(),
+        MediaControlEvent::Toggle => {
+            if crate::state::play_or_start(app, &engine) {
+                engine.toggle();
+            }
+        }
         MediaControlEvent::Next | MediaControlEvent::Previous => {
             // decoding can take a moment; don't hold up the OS's media service while it does
             let app = app.clone();

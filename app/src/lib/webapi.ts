@@ -47,6 +47,8 @@ export const webapi = {
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
   /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
   cipherFetch: (track: WebTrack, hide: boolean) => invoke<string>("web_cipher_fetch", { track, hide }),
+  /** Which of these online songs play with no internet (downloaded, or in the cache), by id. */
+  offlineReady: (tracks: WebTrack[]) => invoke<string[]>("web_offline_ready", { tracks }),
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),

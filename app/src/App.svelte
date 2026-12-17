@@ -111,6 +111,19 @@
 
   function onkey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
+    // the way out when a theme makes Sono unusable (CSS that hides everything, a window that
+    // went black when made see-through): Ctrl+Shift+0 turns custom CSS off and makes the
+    // window solid again. Works from anywhere, even while typing.
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === "Digit0" || e.key === ")")) {
+      e.preventDefault();
+      skin.set((s) => {
+        s.css.on = false;
+        s.window.opacity = 1;
+      });
+      app.fullscreenVis = false;
+      app.say("Custom CSS is off and the window is solid again. Turn CSS back on in Themes.");
+      return;
+    }
     // Ctrl+K (⌘K on a Mac), or "/" when not typing: jump to search
     const typing = !!t.closest("input, textarea, [contenteditable]");
     if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
@@ -123,6 +136,8 @@
     if (e.key === " " && !t.closest("button, [role=slider]")) {
       e.preventDefault();
       if (app.status.track) app.apply(api.toggle());
+    } else if (e.key.startsWith("Arrow") && t.closest(".queue, [role=menu], [role=slider], [role=listbox], select")) {
+      return;
     } else if (e.key === "ArrowRight" && app.status.track && app.screen === "listen") {
       api.seek(app.frame.position + 5);
     } else if (e.key === "ArrowLeft" && app.status.track && app.screen === "listen") {

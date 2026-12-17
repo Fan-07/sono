@@ -73,6 +73,16 @@ impl Audio {
     }
 }
 
+/// Append interleaved `from`-channel audio to `out` as `to` channels: each frame is mixed
+/// down to one value and copied to every output channel, except that stereo-from-mono and
+/// the reverse keep their usual meaning.
+fn remix_into(src: &[f32], from: usize, to: usize, out: &mut Vec<f32>) {
+    for f in src.chunks_exact(from) {
+        let m = f.iter().sum::<f32>() / from as f32;
+        out.extend(std::iter::repeat_n(m, to));
+    }
+}
+
 /// Decode a whole file into memory.
 pub fn decode(path: &Path) -> Result<Audio, Error> {
     let file = File::open(path).map_err(|e| Error::Io(path.display().to_string(), e))?;
@@ -150,6 +160,7 @@ pub fn decode_source(src: Box<dyn MediaSource>, ext: Option<&str>, name: &str, m
     let mut rate = params.sample_rate.unwrap_or(0);
     let mut channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(0);
     let mut chunk: Vec<f32> = Vec::new();
+    let mut remix: Vec<f32> = Vec::new();
     let mut any = false;
 
     loop {
@@ -165,10 +176,25 @@ pub fn decode_source(src: Box<dyn MediaSource>, ext: Option<&str>, name: &str, m
         }
         match decoder.decode(&packet) {
             Ok(buf) => {
-                rate = buf.spec().rate();
-                channels = buf.spec().channels().count();
+                let (r, c) = (buf.spec().rate(), buf.spec().channels().count());
+                if buf.frames() == 0 || c == 0 {
+                    continue;
+                }
+                // the first sound decides the format; a stream that changes part way (spliced
+                // files, radio rips) is made to fit instead of playing garbled
+                if !any {
+                    rate = r;
+                    channels = c;
+                } else if r != rate {
+                    continue; // can't be blended in without resampling: rare, and skipped
+                }
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk);
+                if c != channels {
+                    remix.clear();
+                    remix_into(&chunk, c, channels, &mut remix);
+                    std::mem::swap(&mut chunk, &mut remix);
+                }
                 if chunk.is_empty() || rate == 0 || channels == 0 {
                     continue;
                 }
@@ -322,6 +348,36 @@ pub fn resample(audio: &Audio, rate: u32) -> Result<Audio, Error> {
         .map_err(|e| err(&e))?;
     let out = rs.process_all(&input, frames, None).map_err(|e| err(&e))?;
     Ok(Audio::new(rate, c, out.take_data()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remixing_keeps_frames_lined_up() {
+        let mut out = vec![];
+        remix_into(&[0.2, 0.4], 1, 2, &mut out);
+        assert_eq!(out, [0.2, 0.2, 0.4, 0.4], "mono becomes both sides");
+        out.clear();
+        remix_into(&[1.0, 0.0, 0.5, 0.5], 2, 1, &mut out);
+        assert_eq!(out, [0.5, 0.5], "stereo becomes its average");
+        out.clear();
+        remix_into(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0], 6, 2, &mut out);
+        assert_eq!(out.len(), 2, "one frame in, one frame out");
+    }
+
+    #[test]
+    fn written_wavs_decode_back() {
+        let dir = std::env::temp_dir().join(format!("sono-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.wav");
+        let a = Audio::new(8000, 2, (0..1600).map(|i| (i as f32 / 1600.0) - 0.5).collect());
+        write_wav(&f, &a, 16).unwrap();
+        let b = decode(&f).unwrap();
+        assert_eq!((b.sample_rate, b.channels, b.samples.len()), (8000, 2, 1600));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 #[cfg(test)]
