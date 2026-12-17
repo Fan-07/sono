@@ -63,6 +63,21 @@
     return () => void un.then((f) => f());
   });
 
+  // computers: songs opened with Sono (double-clicked in Finder, dropped on the Dock icon,
+  // "Open with" in a file manager) play, the same as dropping them on the window
+  $effect(() => {
+    if (phone) return;
+    const play = () =>
+      api.desktopTakeOpened().then((paths) => {
+        if (!paths.length) return;
+        app.apply(api.playFiles(paths));
+        app.screen = "listen";
+      }).catch(() => {});
+    play();
+    const un = listen("sono://opened", play);
+    return () => void un.then((f) => f());
+  });
+
   // phones: back closes menus first, then goes back to Listen, then leaves Sono
   closeOnBack(() => app.screen !== "listen", () => (app.screen = "listen"));
   closeOnBack(() => !!app.menu, () => (app.menu = null));

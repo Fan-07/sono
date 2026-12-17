@@ -130,6 +130,7 @@ mockIPC(
       case "status": return status;
       case "library_get": case "library_import": return library;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
+      case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
       case "library_delete_own": return library;
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
