@@ -36,7 +36,7 @@
     {:else}
       <span class="icon-btn off" title="The artist allows streaming only"><Icon name="stream" size={20} /></span>
     {/if}
-    <button class="icon-btn" onclick={() => (web.picker = { localIds: [], tracks: [t] })} aria-label="Add to playlist" title="Add to playlist"><Icon name="playlist-add" size={20} /></button>
+    <button class="icon-btn add" onclick={() => (web.picker = { localIds: [], tracks: [t] })} aria-label="Add to playlist" title="Add to playlist"><Icon name="playlist-add" size={20} /></button>
     <button class="icon-btn" onclick={(e) => web.openMenu(e, [t])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
   </div>
 </div>
@@ -62,4 +62,9 @@
   .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (max-width: 900px) { .src { display: none; } }
+  /* phones: the name gets the room. "Add to playlist" is still in the ⋯ menu */
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    .len, .add { display: none; }
+    .main { gap: 12px; padding: 6px 6px; }
+  }
 </style>
