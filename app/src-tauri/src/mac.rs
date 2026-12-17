@@ -45,6 +45,11 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )?;
     // after Sono, File, Edit, View; before Window and Help
     menu.insert(&controls, 4)?;
+    // Settings… under About in the Sono menu, on ⌘, like every Mac app
+    if let Some(app_menu) = menu.items()?.first().and_then(|m| m.as_submenu().cloned()) {
+        app_menu.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+        app_menu.insert(&item("settings", "Settings…", Some("Cmd+Comma"))?, 2)?;
+    }
     Ok(menu)
 }
 
