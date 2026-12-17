@@ -42,6 +42,21 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item("mute", "Mute", Some("Cmd+Alt+Down"))?,
         ],
     )?;
+    // the sleep timer, like the moon button by the speed pill
+    let sleep = Submenu::with_items(
+        app,
+        "Sleep Timer",
+        true,
+        &[
+            &MenuItem::with_id(app, "sleep:15", "In 15 Minutes", true, None::<&str>)?,
+            &MenuItem::with_id(app, "sleep:30", "In 30 Minutes", true, None::<&str>)?,
+            &MenuItem::with_id(app, "sleep:60", "In 1 Hour", true, None::<&str>)?,
+            &MenuItem::with_id(app, "sleep:song", "At the End of This Song", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "sleep:off", "Turn Off", true, None::<&str>)?,
+        ],
+    )?;
+    controls.append_items(&[&PredefinedMenuItem::separator(app)?, &sleep])?;
     // after Sono, File, Edit, View; before Window and Help
     menu.insert(&controls, 4)?;
     Ok(menu)
@@ -51,5 +66,12 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 pub fn on_menu(app: &AppHandle, id: &str) {
     if let Some(action) = id.strip_prefix("sono:") {
         let _ = app.emit("sono://menu", action);
+    } else if let Some(when) = id.strip_prefix("sleep:") {
+        // (sleep_set tells the interface itself)
+        let _ = match when {
+            "song" => crate::sleep::sleep_set(app.clone(), None, true),
+            "off" => crate::sleep::sleep_set(app.clone(), None, false),
+            m => crate::sleep::sleep_set(app.clone(), m.parse().ok(), false),
+        };
     }
 }
