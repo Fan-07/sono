@@ -3,13 +3,40 @@
     "beforeBuildCommand": "npm run build && sh ../scripts/mac-terminal-sono.sh"
   },
   "bundle": {
-    "targets": ["app", "dmg"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",
       "files": {
         "MacOS/sono": "../../target/mac-terminal/sono"
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "mp3",
+          "flac",
+          "wav",
+          "ogg",
+          "opus",
+          "m4a",
+          "aac",
+          "aiff",
+          "aif",
+          "wv",
+          "mka"
+        ],
+        "contentTypes": [
+          "public.audio"
+        ],
+        "name": "Audio",
+        "description": "A song",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   }
 }
