@@ -10,6 +10,17 @@ Sono started as a normal music player: library, albums, queue, and a dot-matrix 
 
 On their end, Sono draws the song as a picture (time going right, pitch going up, loudness as brightness) and puts dotted red boxes around anything hidden. Click reveal, type the passphrase, and the message comes back. It's a desktop app for Linux, macOS and Windows (and there's an Android version), and it comes with a terminal version too. It also plays free music from open online libraries, with no ads and no account.
 
+## See it move
+
+<p align="center"><img src="docs/gifs/listen.gif" width="800" alt="The dot-matrix visualizer dancing along to a song"></p>
+<p align="center"><sub>the visualizer, doing its thing</sub></p>
+
+<p align="center"><img src="docs/gifs/discover.gif" width="800" alt="Typing an artist's name in Discover and getting songs back right away"></p>
+<p align="center"><sub>searching the free online library as you type</sub></p>
+
+<p align="center"><img src="docs/gifs/cipher.gif" width="800" alt="Opening a song in Cipher, seeing the hidden copies boxed in red, and revealing the message"></p>
+<p align="center"><sub>finding a hidden message in a song and reading it</sub></p>
+
 ## Install
 
 Pick your system. Each one is a single step, and nothing gets compiled, so it takes about a minute.
