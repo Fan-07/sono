@@ -21,6 +21,9 @@ On their end, Sono draws the song as a picture (time going right, pitch going up
 <p align="center"><img src="docs/gifs/cipher.gif" width="800" alt="Opening a song in Cipher, seeing the hidden copies boxed in red, and revealing the message"></p>
 <p align="center"><sub>finding a hidden message in a song and reading it</sub></p>
 
+<p align="center"><img src="docs/gifs/themes.gif" width="800" alt="Flipping through the preset themes, then the player in the Rose theme"></p>
+<p align="center"><sub>trying on themes</sub></p>
+
 ## Install
 
 Pick your system. Each one is a single step, and nothing gets compiled, so it takes about a minute.
