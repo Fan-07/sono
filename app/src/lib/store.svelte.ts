@@ -256,6 +256,16 @@ class App {
     else if (action === "quieter") this.setVolume(Math.max(0, Math.round((v - 0.05) * 100) / 100));
     else if (action === "mute") this.toggleMute();
     else if (action === "settings") this.screen = "settings";
+    else if (action === "shuffle") {
+      if (this.status.track) this.apply(api.setShuffle(!this.status.shuffle));
+    } else if (action === "repeat") {
+      const next = { off: "all", all: "one", one: "off" } as const;
+      this.apply(api.setRepeat(next[this.status.repeat]));
+    } else if (action === "nowplaying") this.screen = "listen";
+    else if (action === "search") {
+      this.screen = "discover";
+      setTimeout(() => document.querySelector<HTMLInputElement>("form[role=search] input")?.focus(), 30);
+    }
   }
 
   /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */

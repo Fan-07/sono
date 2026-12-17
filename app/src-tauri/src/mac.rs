@@ -41,6 +41,12 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item("louder", "Volume Up", Some("Cmd+Up"))?,
             &item("quieter", "Volume Down", Some("Cmd+Down"))?,
             &item("mute", "Mute", Some("Cmd+Alt+Down"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("shuffle", "Shuffle", None)?,
+            &item("repeat", "Repeat (Off, All, One)", None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("nowplaying", "Go to Current Song", Some("Cmd+L"))?,
+            &item("search", "Search…", Some("Cmd+F"))?,
         ],
     )?;
     // the sleep timer, like the moon button by the speed pill
