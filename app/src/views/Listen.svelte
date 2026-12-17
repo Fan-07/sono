@@ -8,6 +8,7 @@
   import Visualizer from "../lib/Visualizer.svelte";
   import VolumeControl from "../lib/VolumeControl.svelte";
   import SpeedControl from "../lib/SpeedControl.svelte";
+  import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import { closeOnBack } from "../lib/back.svelte";
   import { phone } from "../lib/platform";
@@ -103,6 +104,7 @@
           <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} />
         </button>
         <SpeedControl />
+        <SleepControl />
       </div>
       <div class="main">
         <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={26} /></button>

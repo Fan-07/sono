@@ -26,6 +26,8 @@ const library: LibraryView = {
   tracks,
 };
 const playing = q.get("screen") === "listen";
+// ?sleep=30 starts with the sleep timer set
+let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60_000 : null, end_of_song: false };
 const status: Status = {
   track: playing ? { ...tracks[0] } : null,
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
@@ -136,6 +138,10 @@ mockIPC(
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
       case "set_speed": status.speed = a.speed; return status;
+      case "sleep_get": return sleep;
+      case "sleep_set":
+        sleep = a.endOfSong ? { ends_at: null, end_of_song: true } : a.minutes ? { ends_at: Date.now() + a.minutes * 60_000, end_of_song: false } : { ends_at: null, end_of_song: false };
+        return sleep;
       case "next": case "prev": {
         if (!status.up_next.length) return status;
         const i = library.tracks.findIndex((t: any) => t.id === status.track?.id);
