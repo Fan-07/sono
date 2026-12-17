@@ -2,7 +2,7 @@
 
 use objc2_app_kit::{NSWindow, NSWindowTitleVisibility};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, TitleBarStyle, WebviewWindow, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewWindow, WindowEvent, Wry};
 
 /// Lets the Sono window run all the way up under the red/yellow/green buttons, like Music and
 /// Finder do, instead of sitting below a grey title bar. That way "App transparency" covers
@@ -51,5 +51,39 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 pub fn on_menu(app: &AppHandle, id: &str) {
     if let Some(action) = id.strip_prefix("sono:") {
         let _ = app.emit("sono://menu", action);
+    }
+}
+
+/// What a Mac app does that others don't:
+/// - the red button hides the window and the music keeps playing (like Music and Spotify);
+///   clicking Sono in the Dock brings it back, and ⌘Q really quits
+/// - songs opened from Finder, or dropped on the Dock icon, get played
+pub fn on_event(app: &AppHandle, event: &RunEvent) {
+    match event {
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+            api.prevent_close();
+            if let Some(w) = app.get_webview_window("main") {
+                // leave fullscreen first, or macOS hides the window but keeps its empty Space
+                if w.is_fullscreen().unwrap_or(false) {
+                    let _ = w.set_fullscreen(false);
+                }
+                let _ = w.hide();
+            }
+        }
+        RunEvent::Reopen { has_visible_windows: false, .. } => show(app),
+        RunEvent::Opened { urls } => {
+            let files = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+            crate::opened::add(app, files);
+            show(app);
+        }
+        _ => {}
+    }
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
     }
 }
