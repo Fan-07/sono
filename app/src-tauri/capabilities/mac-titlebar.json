@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mac-titlebar",
+  "description": "On a Mac the window has no title bar of its own, so the sidebar moves it around",
+  "windows": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

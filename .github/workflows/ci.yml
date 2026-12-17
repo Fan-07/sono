@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +56,74 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+  # The Mac app, built the way a release builds it (one app for Apple Silicon and Intel Macs),
+  # then installed with install.sh, opened, and photographed, so a Mac that won't start shows
+  # up here. The .dmg and the screenshot are kept for a week under this run's "Artifacts".
+  # Runs on an Intel Mac: GitHub's Apple Silicon ones are often too busy to pick it up, and the
+  # app it builds is the same either way. (The arm64 half gets checked by Test (macos-latest).)
+  mac:
+    name: Mac app
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mac-universal
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build the Mac app
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri build --target universal-apple-darwin
+          mkdir -p ../out
+          cp ../target/universal-apple-darwin/release/bundle/dmg/*.dmg ../out/
+          ls -la ../out ../target/universal-apple-darwin/release/bundle/macos
+          du -sh ../target/universal-apple-darwin/release/bundle/macos/Sono.app
+
+      - name: Install it with install.sh
+        run: |
+          sh install.sh --from out/*.dmg
+          test -d /Applications/Sono.app
+          lipo -archs /Applications/Sono.app/Contents/MacOS/sono-desktop
+          lipo -archs /Applications/Sono.app/Contents/MacOS/sono
+          codesign --verify --deep --strict --verbose=2 /Applications/Sono.app
+          sono --version
+          sono update --check || true
+
+      - name: Open it
+        run: |
+          open /Applications/Sono.app
+          sleep 20
+          pgrep -x sono-desktop || { echo "Sono didn't stay open"; exit 1; }
+          mkdir -p out
+          screencapture -x out/mac-screenshot.png || true
+
+      - name: Uninstall it
+        run: |
+          osascript -e 'quit app "Sono"' || true
+          sleep 3
+          sh uninstall.sh --yes
+          test ! -e /Applications/Sono.app
+          ! command -v sono
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Sono-mac-test
+          path: out/
+          retention-days: 7
 
   # The phone app: builds the Android app, so a change that breaks it shows up here.
   # The .apk is kept for a week under this run's "Artifacts", to try on a phone.

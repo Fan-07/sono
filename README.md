@@ -8,7 +8,7 @@
 
 Sono started as a normal music player: library, albums, queue, and a dot-matrix visualizer that's honestly the main character. Then it got a second job. Type a message (or pick a file), choose a song, and Sono tucks it into the music as tiny tones way up high where your ears barely care. Lock it with a passphrase if you want, and send the song to someone.
 
-On their end, Sono draws the song as a picture (time going right, pitch going up, loudness as brightness) and puts dotted red boxes around anything hidden. Click reveal, type the passphrase, and the message comes back. It's a desktop app for Linux and Windows, and it comes with a terminal version too. It also plays free music from open online libraries, with no ads and no account.
+On their end, Sono draws the song as a picture (time going right, pitch going up, loudness as brightness) and puts dotted red boxes around anything hidden. Click reveal, type the passphrase, and the message comes back. It's a desktop app for Linux, macOS and Windows (and there's an Android version), and it comes with a terminal version too. It also plays free music from open online libraries, with no ads and no account.
 
 ## Install
 
@@ -41,21 +41,39 @@ Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/
 
 On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md).
 
-### macOS and iPhone
+### macOS 11 or newer
 
-Not yet, sorry. Both need Apple's tools and a paid Apple developer account to build.
+Open **Terminal** (press ⌘ Space, type `terminal`, press Enter), paste this and press Enter:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+```
+
+Yes, the same line as Linux. Sono lands in your Applications folder (open it from Launchpad or Spotlight like any app) and the `sono` command goes on your PATH. No password, and nothing to click through. It's one app for every Mac: Apple Silicon (M1 and newer) and the older Intel ones both run it natively.
+
+**Rather not use Terminal?** Download **[Sono-mac.dmg](https://github.com/Fan-07/sono/releases/latest/download/Sono-mac.dmg)**, open it and drag Sono into Applications. The first time you open it, macOS says it "can't check it for malicious software", because Sono isn't signed by Apple (that costs $99 a year). That's expected. To open it anyway:
+
+1. Right-click (or Control-click) Sono in Applications and pick **Open**.
+2. Click **Open** in the box that pops up.
+
+On macOS 15 (Sequoia) and newer that box has no Open button. Click **Done**, then go to System Settings → Privacy & Security, scroll down to "Sono was blocked", and click **Open Anyway**. Or paste `xattr -dr com.apple.quarantine /Applications/Sono.app` into Terminal. You only do this once; after that it opens normally. (The Terminal line above skips all this.)
+
+### iPhone
+
+Not yet, sorry. An iPhone app needs a paid Apple developer account to install anywhere but the builder's own phone.
 
 ---
 
-Either way you get **Sono** in your app menu, plus its terminal version, the `sono` command (on Windows, open a new terminal after installing). Only want the terminal version? Grab `sono-terminal-only-…` from the releases page and put `sono` somewhere on your PATH.
+Either way you get **Sono** in your app menu (Launchpad on a Mac), plus its terminal version, the `sono` command (on Windows, open a new terminal after installing). Only want the terminal version? Grab `sono-terminal-only-…` from the releases page and put `sono` somewhere on your PATH.
 
 <details>
 <summary>Install script options</summary>
 
 Put them after `sh -s --`, like `curl -fsSL …/install.sh | sh -s -- --user`.
 
-- `--user` puts Sono in your home folder (AppImage) even when your system has a package manager, no password needed
-- `--version v1.3.0` installs that version instead of the newest
+- `--user` (Linux) puts Sono in your home folder (AppImage) even when your system has a package manager, no password needed
+- `--version v1.4.0` installs that version instead of the newest
+- `--from Sono_1.4.0_universal.dmg` (macOS) installs from a .dmg you already downloaded
 
 </details>
 
@@ -64,19 +82,22 @@ Put them after `sh -s --`, like `curl -fsSL …/install.sh | sh -s -- --user`.
 Sono looks for a new version when it starts, and every few hours while it's open (you can turn that off in Settings). When there's one, a small card shows up in the corner and a red dot appears on **Settings**. Click **Update now**, either on the card or in Settings → Updates.
 
 - **Linux:** Sono installs the update itself. It may ask for your password in a pop-up, and then offers to restart. You can also run `sono update` in a terminal.
+- **macOS:** Sono swaps itself for the new version (no password) and offers to restart. `sono update` in Terminal does the same.
 - **Windows:** the new installer opens, and you click through it.
 
 ### Uninstalling
 
-**Linux:** paste this into a terminal.
+**Linux and macOS:** paste this into a terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/uninstall.sh | sh
 ```
 
-It shows what it found and asks once, then removes the app, the `sono` command, the menu entry and icon, and Sono's settings, library list and cache. It never touches your music, or a copy of Sono's source code if you have one. Put `-s -- --keep-data` after `sh` to keep your settings for a later reinstall.
+It shows what it found and asks once, then removes the app, the `sono` command, the menu entry and icon (on a Mac: Sono.app and everything Sono kept in `~/Library`), and Sono's settings, library list and cache. It never touches your music, or a copy of Sono's source code if you have one. Put `-s -- --keep-data` after `sh` to keep your settings for a later reinstall.
 
 **Windows:** Settings → Apps → Sono → Uninstall, and tick "Delete the application data".
+
+**Mac, by hand:** drag Sono from Applications to the Bin. That leaves its settings behind in `~/Library/Application Support/io.github.fan07.sono` (a few KB); the script above clears those too.
 
 ### How much space it takes
 
@@ -86,10 +107,12 @@ It shows what it found and asks once, then removes the app, the `sono` command, 
 | **Sono installed** (the app and the `sono` command) | **about 21 MB** (app 15 MB, `sono` command 5.6 MB) |
 | the AppImage, if Sono went into your home folder | about 84 MB (it carries its own copies of the libraries) |
 | the Windows installer download | about 6 MB |
+| the Mac download (`Sono-mac.dmg`) | about 16 MB |
+| **Sono installed on a Mac** (`Sono.app`, with `sono` inside) | **about 35 MB** (it holds both an Apple Silicon and an Intel copy, so it runs natively on any Mac) |
 | the Android app (`Sono-android.apk`) | about 15 MB |
 | your settings and library list | a few KB |
 
-Sono draws its window with your system's web view (WebKitGTK on Linux, WebView2 on Windows). Most desktops already have it. If yours doesn't, the installer adds it: on a bare Ubuntu 24.04 with nothing graphical installed, that was about 177 MB of extra libraries.
+Sono draws its window with your system's web view (WebKitGTK on Linux, WebView2 on Windows, Safari's WebKit on a Mac, which every Mac has). Most desktops already have it. If yours doesn't, the installer adds it: on a bare Ubuntu 24.04 with nothing graphical installed, that was about 177 MB of extra libraries.
 
 ## The app
 
@@ -111,7 +134,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus.
 
 **Where the free music comes from:** [Audius](https://audius.co) (artists upload their own music to stream free), [Openverse](https://openverse.org) (WordPress's search over openly licensed music from lots of sites, Jamendo and Wikimedia Commons included), [ccMixter](https://ccmixter.org) (Creative Commons songs and remixes), the [Internet Archive](https://archive.org/details/audio) (Creative Commons and public-domain music, plus live recordings from bands that allow taping) and, if you paste a free key in Discover's settings, [Jamendo](https://www.jamendo.com) (Creative Commons). No ads, no account. Imported Spotify/YouTube playlists are only read as a list of song names: each song is then looked up on those free libraries, and nothing is ever taken from Spotify or YouTube themselves. So a big-label hit usually won't be found (it isn't free anywhere); it stays in the playlist greyed out, and **Find missing** looks again later. Downloads land in `Music/Sono` and show up in your Library.
 
-Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
+Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout, the Mac's Now Playing in Control Center and the menu bar, and AirPods taps). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 
 The graph in Cipher is fully poke-able. Scroll to zoom, drag to move around, hover for exact time/pitch/loudness, click a red box to zoom into it, and double-click to see the whole song again. Flip to **Log** if you want the low end spread out like a piano.
 
@@ -159,7 +182,7 @@ Roughly 4 KB fits per minute of music, so texts are easy, files need to be small
 
 This part is for working on Sono's code. To just use Sono, the install command above is much quicker: building from source compiles a few hundred libraries, takes 5+ minutes, and leaves several GB in `target/` (`cargo clean` frees it).
 
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+. On Linux you also need the WebKit and ALSA dev packages (`sudo apt install libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev`, or `webkit2gtk-4.1 alsa-lib` on Arch). On Windows you need the "Desktop development with C++" part of Visual Studio Build Tools.
+You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+. On Linux you also need the WebKit and ALSA dev packages (`sudo apt install libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev`, or `webkit2gtk-4.1 alsa-lib` on Arch). On Windows you need the "Desktop development with C++" part of Visual Studio Build Tools. On a Mac you need Apple's command line tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/Fan-07/sono && cd sono/app
@@ -167,6 +190,8 @@ npm ci
 npm run tauri dev       # opens the app and reloads as you edit. the quickest way in
 npm run tauri build     # the real installers, in target/release/bundle (slow: it optimises everything)
 ```
+
+On a Mac, `npm run tauri build` makes `Sono.app` and a `.dmg` for your kind of Mac. For the one-app-for-every-Mac build that releases ship, run `rustup target add aarch64-apple-darwin x86_64-apple-darwin` once, then `npm run tauri build -- --target universal-apple-darwin`.
 
 `cargo run -p sono-cli -- --help` runs the terminal version from source.
 

@@ -124,6 +124,7 @@ class App {
       this.status = e.payload;
     });
     await listen<string>("sono://toast", (e) => this.say(e.payload));
+    await listen<string>("sono://menu", (e) => this.menuAction(e.payload));
     const saved = localStorage.getItem("sono.volume");
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
@@ -242,6 +243,18 @@ class App {
     const speed = Math.min(10, Math.max(0.1, v));
     this.status = { ...this.status, speed };
     this.run(api.setSpeed(speed));
+  }
+
+  /** The Mac menu bar's Controls menu: the same as the buttons and keys in the window. */
+  menuAction(action: string) {
+    const v = this.status.volume;
+    if (action === "toggle") {
+      if (this.status.track) this.apply(api.toggle());
+    } else if (action === "next") this.skip(1);
+    else if (action === "prev") this.skip(-1);
+    else if (action === "louder") this.setVolume(Math.min(1, Math.round((v + 0.05) * 100) / 100));
+    else if (action === "quieter") this.setVolume(Math.max(0, Math.round((v - 0.05) * 100) / 100));
+    else if (action === "mute") this.toggleMute();
   }
 
   /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */

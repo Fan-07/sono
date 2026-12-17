@@ -23,6 +23,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { web } from "./lib/web.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
+  import { mac } from "./lib/platform";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -150,9 +151,10 @@
 <svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
 <!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
-     theme it would otherwise show through, visualizer and all -->
-<div class="shell" class:under={app.fullscreenVis} inert={app.fullscreenVis}>
-  <nav class="rail" aria-label="Sections">
+     theme it would otherwise show through, visualizer and all.
+     On a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
+<div class="shell" class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
+  <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
       <button class="dest" aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
@@ -234,6 +236,8 @@
     padding: 22px 0 18px;
   }
   .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
+  /* room for the Mac's red/yellow/green window buttons, which sit over the top-left corner */
+  @media (min-width: 701px) { :global(html.mac) .rail { padding-top: 40px; } }
   .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
   .rail { min-height: 0; overflow: hidden; }
   .grow { flex: 1; }

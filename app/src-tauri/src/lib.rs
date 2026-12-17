@@ -4,6 +4,8 @@
 mod commands;
 mod connection;
 mod history;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(desktop)]
 mod media;
 mod phone;
@@ -22,6 +24,8 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(phone_media::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac::menu).on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
     builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
@@ -38,6 +42,10 @@ pub fn run() {
             media::spawn(app.handle().clone());
             #[cfg(mobile)]
             phone_media::spawn(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            if let Some(w) = app.get_webview_window("main") {
+                mac::window_style(&w);
+            }
             state::restore_session(app.handle());
             Ok(())
         })

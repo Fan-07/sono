@@ -1,5 +1,6 @@
-//! System media controls: media keys, the Linux MPRIS widgets (GNOME, KDE, waybar, playerctl…)
-//! and the Windows media overlay. They drive the same playback code as the app's own buttons.
+//! System media controls: media keys, the Linux MPRIS widgets (GNOME, KDE, waybar, playerctl…),
+//! the Windows media overlay and the Mac's Now Playing (menu bar, Control Center, AirPods,
+//! the Touch Bar). They drive the same playback code as the app's own buttons.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,12 +21,7 @@ pub fn spawn(app: AppHandle) {
     let hwnd: Option<usize> = None;
 
     let _ = std::thread::Builder::new().name("sono-media".into()).spawn(move || {
-        let config = PlatformConfig {
-            dbus_name: "sono",
-            display_name: "Sono",
-            hwnd: hwnd.map(|h| h as *mut std::ffi::c_void),
-        };
-        let mut controls = match MediaControls::new(config) {
+        let mut controls = match MediaControls::new(config(hwnd)) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("sono: media controls unavailable: {e:?}");
@@ -33,12 +29,49 @@ pub fn spawn(app: AppHandle) {
             }
         };
         let handler_app = app.clone();
-        if let Err(e) = controls.attach(move |event| handle(&handler_app, event)) {
-            eprintln!("sono: media controls unavailable: {e:?}");
+        let attached = on_controls(&app, &mut controls, move |c| {
+            if let Err(e) = c.attach(move |event| handle(&handler_app, event)) {
+                eprintln!("sono: media controls unavailable: {e:?}");
+                return false;
+            }
+            true
+        });
+        if attached == Some(false) {
             return;
         }
         run(&app, &mut controls);
     });
+}
+
+fn config(hwnd: Option<usize>) -> PlatformConfig<'static> {
+    PlatformConfig {
+        dbus_name: "sono",
+        display_name: "Sono",
+        hwnd: hwnd.map(|h| h as *mut std::ffi::c_void),
+    }
+}
+
+/// Runs `f` on the media controls.
+///
+/// On a Mac, Now Playing and the media keys belong to the main thread: that's where macOS
+/// delivers the key presses, and where each change gets cleaned up after (a background thread
+/// would quietly pile up a little memory every second). So there `f` is handed over to the
+/// main thread and this returns None straight away; elsewhere it runs right here.
+#[cfg(target_os = "macos")]
+fn on_controls<R: Send + 'static>(app: &AppHandle, _: &mut MediaControls, f: impl FnOnce(&mut MediaControls) -> R + Send + 'static) -> Option<R> {
+    let _ = app.run_on_main_thread(move || {
+        // a Mac's controls hold nothing of their own (the system keeps it all), so a fresh
+        // handle on the main thread talks to the very same Now Playing entry
+        if let Ok(mut c) = MediaControls::new(config(None)) {
+            f(&mut c);
+        }
+    });
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn on_controls<R: Send + 'static>(_: &AppHandle, controls: &mut MediaControls, f: impl FnOnce(&mut MediaControls) -> R + Send + 'static) -> Option<R> {
+    Some(f(controls))
 }
 
 fn handle(app: &AppHandle, event: MediaControlEvent) {
@@ -116,22 +149,28 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
             if let Some(old) = shown_cover.take() {
                 let _ = std::fs::remove_file(old);
             }
-            match &s.track {
-                Some(t) => {
-                    shown_cover = covers.as_ref().and_then(|dir| write_cover(dir, &t.id, &t.path));
-                    let url = shown_cover.as_ref().map(|p| file_url(p));
-                    let _ = controls.set_metadata(MediaMetadata {
-                        title: Some(&t.title),
-                        artist: Some(t.artist.as_str()).filter(|a| !a.is_empty()),
-                        album: Some(t.album.as_str()).filter(|a| !a.is_empty()),
-                        cover_url: url.as_deref(),
-                        duration: (s.duration > 0.0).then(|| Duration::from_secs_f64(s.duration)),
-                    });
+            let meta = s.track.as_ref().map(|t| {
+                shown_cover = covers.as_ref().and_then(|dir| write_cover(dir, &t.id, &t.path));
+                Meta {
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    cover: shown_cover.as_ref().map(|p| file_url(p)),
+                    duration: (s.duration > 0.0).then(|| Duration::from_secs_f64(s.duration)),
                 }
-                None => {
-                    let _ = controls.set_metadata(MediaMetadata::default());
-                }
-            }
+            });
+            on_controls(app, controls, move |c| {
+                let _ = match &meta {
+                    Some(m) => c.set_metadata(MediaMetadata {
+                        title: Some(&m.title),
+                        artist: Some(m.artist.as_str()).filter(|a| !a.is_empty()),
+                        album: Some(m.album.as_str()).filter(|a| !a.is_empty()),
+                        cover_url: m.cover.as_deref(),
+                        duration: m.duration,
+                    }),
+                    None => c.set_metadata(MediaMetadata::default()),
+                };
+            });
             shown_playing = None; // resend the playback state for the new track
         }
 
@@ -146,10 +185,21 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
                 (Some(_), true) => MediaPlayback::Playing { progress },
                 (Some(_), false) => MediaPlayback::Paused { progress },
             };
-            let _ = controls.set_playback(playback);
+            on_controls(app, controls, move |c| {
+                let _ = c.set_playback(playback);
+            });
         }
         expected = s.position + if s.playing { tick.as_secs_f64() * s.speed } else { 0.0 };
     }
+}
+
+/// What's playing, as the OS gets told it. Owned, so it can be sent to another thread.
+struct Meta {
+    title: String,
+    artist: String,
+    album: String,
+    cover: Option<String>,
+    duration: Option<Duration>,
 }
 
 /// A small JPEG of the track's cover in the cache folder, for the OS to show.
