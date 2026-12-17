@@ -277,10 +277,23 @@
     .actions { flex-wrap: wrap; }
   }
 
-  /* phones on their side: little height, so the visualizer shrinks and the rest scrolls */
+  /* phones on their side: the visualizer takes the left half, the song and buttons the right,
+     so everything fits without scrolling */
   @media (pointer: coarse) and (max-height: 500px) {
-    .listen { overflow-y: auto; }
-    .stage { flex: none; height: 150px; min-height: 0; }
+    .listen {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: center;
+      column-gap: 28px; row-gap: 10px; padding: 8px 20px 10px; overflow-y: auto;
+    }
+    .listen > :global(*) { grid-column: 2; }
+    .stage { grid-column: 1; grid-row: 1 / span 4; height: 100%; min-height: 0; padding: 0; }
+    .top { min-height: 0; margin-bottom: -6px; }
+    .now :global(.cover) { width: 52px !important; height: 52px !important; border-radius: 14px !important; }
+    .title { font-size: 22px; }
+    .by { font-size: 13px; margin-top: 2px; }
+    .skip { width: 46px; height: 46px; }
+    .play { width: 72px; height: 56px; }
+    .controls { row-gap: 6px; }
+    .side.right { display: none; } /* volume: the phone's own buttons do it */
   }
   /* phones: swipe the song sideways to skip; it springs back when let go */
   .now { transition: translate 260ms var(--ease-out); }

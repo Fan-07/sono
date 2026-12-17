@@ -39,7 +39,15 @@ export function swipe(node: HTMLElement, opts: SwipeOptions) {
     const dir = swipeDirection(e.clientX - start.x, e.clientY - start.y, e.timeStamp - start.t);
     start = null;
     o.onmove?.(0);
-    if (dir) o.onswipe(dir);
+    if (!dir) return;
+    o.onswipe(dir);
+    // the lift that ended a swipe isn't also a tap (a swipe on the mini player mustn't open Listen)
+    const eat = (c: Event) => {
+      c.stopPropagation();
+      c.preventDefault();
+    };
+    node.addEventListener("click", eat, { capture: true, once: true });
+    setTimeout(() => node.removeEventListener("click", eat, { capture: true }), 400);
   }
   function cancel() {
     start = null;

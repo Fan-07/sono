@@ -142,7 +142,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus.
 | **Themes** | make Sono look your way: ready-made themes (Midnight, Synth, Forest, Ocean, Paper…), your own colours, a background picture, fonts, window see-through, clock and now-playing widgets in the sidebar, and every visualizer setting. there's even a custom CSS editor if you want to go all the way. every section has its own **Reset** |
 | **Settings** | light / dark / follow the system, your music folders, **Updates**, and whether `sono` is installed |
 
-**Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer.
+**Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer. The moon next to the speed sets a **sleep timer**: the music fades out and pauses after 5 minutes to 1.5 hours, or when the song ends.
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
 
@@ -150,7 +150,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus.
 
 Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout, the Mac's Now Playing in Control Center and the menu bar, and AirPods taps). Close it and it reopens on the same song, same spot, paused.
 
-On a Mac, Sono behaves like a Mac music app: the red button only hides the window and the music keeps going (click Sono in the Dock to bring it back, ⌘Q to really quit), the menu bar has a **Controls** menu (⌘→ / ⌘← for next and previous, ⌘↑ / ⌘↓ for volume), and you can drop songs on Sono's Dock icon, or right-click a song in Finder → Open With → Sono, to play them.
+On a Mac, Sono behaves like a Mac music app: the red button only hides the window and the music keeps going (click Sono in the Dock to bring it back, ⌘Q to really quit), the menu bar has a **Controls** menu (⌘→ / ⌘← for next and previous, ⌘↑ / ⌘↓ for volume, ⌘L for the song that's playing, ⌘F to search, plus shuffle, repeat and a sleep timer), and you can drop songs on Sono's Dock icon, or right-click a song in Finder → Open With → Sono, to play them.
 
 And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 

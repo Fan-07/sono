@@ -21,6 +21,10 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.
 - Sono **pauses by itself** for phone calls (and carries on after), when another app starts playing, and when you unplug your headphones.
 - The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to Listen, and only then leaves Sono.
+- **Swipe the song sideways** (on Listen, or on the little player at the bottom of other screens) to skip to the next or previous one. **Long-press** any song for its menu.
+- The **moon** next to the speed sets a sleep timer; it keeps counting with the screen off and fades the music out at the end.
+- Turn your phone **sideways** and Listen puts the visualizer on one side and the controls on the other.
+- Settings → **Storage** shows how much room Sono takes, and clears the stream cache.
 - Swiping Sono away from your recent apps stops the music.
 - No terminal version.
 

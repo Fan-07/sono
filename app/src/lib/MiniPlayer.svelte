@@ -5,6 +5,8 @@
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import VolumeControl from "./VolumeControl.svelte";
+  import { buzz, phone } from "./platform";
+  import { swipe } from "./swipe";
 
   const t = $derived(app.status.track);
   const duration = $derived(app.status.duration);
@@ -49,7 +51,8 @@
 
 {#if t}
   <div class="mini">
-    <button class="who" onclick={() => (app.screen = "listen")} title="Open player">
+    <!-- phones: swipe the song sideways to skip, like on Listen -->
+    <button class="who" onclick={() => (app.screen = "listen")} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
       <Cover id={t.album_id} size="44px" radius="12px" />
       <span class="text">
         <span class="title">{t.title}</span>
@@ -62,7 +65,8 @@
         <Icon name={app.status.playing ? "pause" : "play"} size={20} />
       </button>
       <button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>
-      <VolumeControl variant="pop" />
+      <!-- (phones have volume buttons on the side) -->
+      {#if !phone}<VolumeControl variant="pop" />{/if}
     </div>
     <div
       class="seek"

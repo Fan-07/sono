@@ -25,7 +25,7 @@ const library: LibraryView = {
   albums: albums.map((a) => ({ ...a, tracks: tracks.filter((t) => t.album_id === a.id).map((t) => t.id), duration: 600 })),
   tracks,
 };
-const playing = q.get("screen") === "listen";
+const playing = q.get("screen") === "listen" || q.get("play") === "1"; // ?play=1: something playing on any screen
 // ?sleep=30 starts with the sleep timer set
 let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60_000 : null, end_of_song: false };
 const status: Status = {
