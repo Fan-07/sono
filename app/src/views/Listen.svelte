@@ -38,6 +38,9 @@
   function onkey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
     if (app.fullscreenVis || el.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    // arrows belong to whatever has focus when it uses them itself: the Up next list scrolls,
+    // menus move between items, sliders slide
+    if (e.key.startsWith("Arrow") && el.closest(".queue, [role=menu], [role=slider], [role=listbox], select")) return;
     if (e.key === "f" || e.key === "F") app.fullscreenVis = true;
     else if (e.key === "ArrowUp" && t) app.setVolume(Math.min(1, Math.round((s.volume + 0.05) * 100) / 100));
     else if (e.key === "ArrowDown" && t) app.setVolume(Math.max(0, Math.round((s.volume - 0.05) * 100) / 100));

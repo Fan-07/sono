@@ -2,6 +2,7 @@
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
 mod commands;
+mod connection;
 mod history;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -83,6 +84,8 @@ pub fn run() {
             commands::restart_app,
             commands::open_github,
             phone::library_import,
+            connection::net_check,
+            connection::net_online,
             phone::library_delete_own,
             phone::storage_info,
             phone::storage_clear_cache,
@@ -107,6 +110,7 @@ pub fn run() {
             web::web_queue,
             web::web_download,
             web::web_cipher_fetch,
+            web::web_offline_ready,
             web::playlists_get,
             web::playlist_save,
             web::playlist_delete,
