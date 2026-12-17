@@ -10,6 +10,7 @@ mod mac;
 mod media;
 mod phone;
 mod phone_media;
+mod sleep;
 mod state;
 mod web;
 
@@ -67,6 +68,8 @@ pub fn run() {
             commands::seek,
             commands::set_visuals,
             commands::set_volume,
+            sleep::sleep_set,
+            sleep::sleep_get,
             commands::set_speed,
             commands::set_shuffle,
             commands::set_repeat,

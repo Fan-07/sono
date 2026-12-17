@@ -644,7 +644,12 @@ pub fn spawn_ticker(app: AppHandle) {
                     saved_at = Instant::now();
                 }
 
-                if engine.is_finished() && !st.loading.load(Ordering::Relaxed) && !st.advancing.load(Ordering::SeqCst) {
+                crate::sleep::tick(&app, &engine);
+                if engine.is_finished()
+                    && !st.loading.load(Ordering::Relaxed)
+                    && !st.advancing.load(Ordering::SeqCst)
+                    && !crate::sleep::song_ended(&app, &engine)
+                {
                     let next = st.queue.lock().unwrap().after_end();
                     let one = st.queue.lock().unwrap().repeat == Repeat::One;
                     match next {
