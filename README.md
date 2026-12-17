@@ -107,6 +107,8 @@ It shows what it found and asks once, then removes the app, the `sono` command, 
 | **Sono installed** (the app and the `sono` command) | **about 21 MB** (app 15 MB, `sono` command 5.6 MB) |
 | the AppImage, if Sono went into your home folder | about 84 MB (it carries its own copies of the libraries) |
 | the Windows installer download | about 6 MB |
+| the Mac download (`Sono-mac.dmg`) | about 16 MB |
+| **Sono installed on a Mac** (`Sono.app`, with `sono` inside) | **about 35 MB** (it holds both an Apple Silicon and an Intel copy, so it runs natively on any Mac) |
 | the Android app (`Sono-android.apk`) | about 15 MB |
 | your settings and library list | a few KB |
 
