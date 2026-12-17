@@ -26,14 +26,15 @@
   const emojis = ["🎵", "🎧", "🔥", "🌙", "☀️", "🌧️", "🌊", "🌸", "🍂", "❄️", "💜", "🖤", "⚡", "🚗", "🏃", "🧘", "📚", "☕", "🎮", "🎉", "😴", "💔", "🎸", "🎹", "🥁", "🎤", "🎻", "🪩", "🌌", "🍕"];
 
   async function pick(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = ""; // so the same picture can be picked again later
     if (!f) return;
     try {
       picture = await squareImage(f);
     } catch (err) {
       app.say(String((err as Error).message ?? err));
     }
-    (e.currentTarget as HTMLInputElement).value = "";
   }
 
   async function save() {

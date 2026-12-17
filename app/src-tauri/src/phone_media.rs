@@ -100,9 +100,11 @@ fn press(app: &AppHandle, p: Press) {
     let st = app.state::<AppState>();
     let Ok(engine) = st.engine() else { return };
     match p.cmd.as_str() {
-        "play" => engine.play(),
+        // (a song that never loaded, after a restore that couldn't open it, starts properly)
+        "play" if crate::state::play_or_start(app, &engine) => engine.play(),
+        "toggle" if crate::state::play_or_start(app, &engine) => engine.toggle(),
+        "play" | "toggle" => {}
         "pause" => engine.pause(),
-        "toggle" => engine.toggle(),
         "seek" => engine.seek_to(p.position.max(0.0)),
         "next" | "prev" => {
             // decoding can take a moment: not on Android's thread

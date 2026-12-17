@@ -118,8 +118,8 @@
       </div>
     {:else}
       <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => (tab = "albums")}>Albums</button>
-        <button aria-pressed={tab === "songs"} onclick={() => (tab = "songs")}>Songs</button>
+        <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0))}>Albums</button>
+        <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
       </div>
 
       {#if tab === "albums"}
@@ -248,6 +248,13 @@
     .search { flex: 1 1 0; width: 0; min-width: 0; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    /* the big picture goes on top: beside it, the name had room for one letter a line */
+    .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .ahead > :first-child { width: min(200px, 56vw); }
+    .ahead > :first-child :global(> *) { width: 100% !important; }
+    .ainfo { width: 100%; }
+    .ainfo h1 { font-size: 28px; }
+    .abtns { flex-wrap: wrap; }
     .empty { padding: 24px 16px; }
   }
 </style>
