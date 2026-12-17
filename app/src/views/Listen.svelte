@@ -8,9 +8,10 @@
   import Visualizer from "../lib/Visualizer.svelte";
   import VolumeControl from "../lib/VolumeControl.svelte";
   import SpeedControl from "../lib/SpeedControl.svelte";
+  import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import { closeOnBack } from "../lib/back.svelte";
-  import { phone } from "../lib/platform";
+  import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
 
   let queueOpen = $state(false);
@@ -71,7 +72,7 @@
   </div>
 
   {#if t}
-    <div class="now" use:swipe={{ onswipe: (d) => app.skip(d), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
+    <div class="now" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
       <Cover id={t.album_id} size="72px" radius="18px" />
       <div class="meta">
         <h1 class="title" title={t.title}>{t.title}</h1>
@@ -103,6 +104,7 @@
           <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} />
         </button>
         <SpeedControl />
+        <SleepControl />
       </div>
       <div class="main">
         <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={26} /></button>

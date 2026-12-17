@@ -11,6 +11,7 @@ mod media;
 mod opened;
 mod phone;
 mod phone_media;
+mod sleep;
 mod state;
 mod web;
 
@@ -25,6 +26,16 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(phone_media::init());
+    // computers: open where it was left, at that size (not fullscreen: that's the visualizer's)
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_window_state::Builder::default()
+            .with_state_flags({
+                use tauri_plugin_window_state::StateFlags;
+                StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
+            })
+            .build(),
+    );
     #[cfg(target_os = "macos")]
     let builder = builder.menu(mac::menu).on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
     builder
@@ -71,6 +82,8 @@ pub fn run() {
             commands::seek,
             commands::set_visuals,
             commands::set_volume,
+            sleep::sleep_set,
+            sleep::sleep_get,
             commands::set_speed,
             commands::set_shuffle,
             commands::set_repeat,

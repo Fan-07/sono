@@ -7,7 +7,7 @@
     type Section, type ColorKey, type FontChoice, type VisStyle,
   } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
-  import { mac } from "../lib/platform";
+  import { keys, linux, mac } from "../lib/platform";
   import Visualizer from "../lib/Visualizer.svelte";
   import CssEditor from "../lib/CssEditor.svelte";
 
@@ -291,7 +291,7 @@
       {@render onoff("Frosted", s.window.blur, (v) => skin.set((x) => (x.window.blur = v)), "blurs what's behind, like the Mac's own sidebars")}
       <p class="note">Lost the window in a theme? ⌘⇧0 from anywhere makes it solid again.</p>
     {:else}
-      <p class="note">On Linux this needs a desktop with effects on (KDE, GNOME and most others are fine). If the window goes black instead, set it back to Solid, or press Ctrl+Shift+0 from anywhere.</p>
+      <p class="note">{linux ? "This needs a desktop with effects on (KDE, GNOME and most others are fine). " : ""}If the window goes black instead, set it back to Solid, or press {keys.safeMode} from anywhere.</p>
     {/if}
   </div>
 
@@ -338,7 +338,7 @@
 
   <!-- custom css -->
   <div class="group" id="t-css">
-    {@render head("Custom CSS", "css", "For full control: write CSS yourself, or load a theme someone made (a .css file, or a folder with CSS, pictures and fonts). If a theme ever hides everything, Ctrl+Shift+0 switches custom CSS off.")}
+    {@render head("Custom CSS", "css", `For full control: write CSS yourself, or load a theme someone made (a .css file, or a folder with CSS, pictures and fonts). If a theme ever hides everything, ${keys.safeMode} switches custom CSS off.`)}
     {#if s.css.folder}
       <div class="row loaded">
         <span class="lbl"><span><Icon name="folder" size={16} /> {s.css.folder.name}</span><span class="hint">loaded theme</span></span>

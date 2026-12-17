@@ -369,6 +369,7 @@ pub fn seek(st: State<'_, AppState>, seconds: f64) -> Res<()> {
 #[tauri::command]
 pub fn set_volume(st: State<'_, AppState>, volume: f32) -> Res<()> {
     st.engine().map_err(fail)?.set_volume(volume);
+    crate::sleep::volume_set(volume);
     Ok(())
 }
 

@@ -5,6 +5,7 @@
   import { web } from "../lib/web.svelte";
   import { webapi, type Found, type Sources } from "../lib/webapi";
   import Icon from "../lib/Icon.svelte";
+  import { keys, phone } from "../lib/platform";
   import WebRow from "../lib/WebRow.svelte";
   import OfflineNote from "../lib/OfflineNote.svelte";
   import { net } from "../lib/net.svelte";
@@ -92,7 +93,7 @@
     <h1>Discover</h1>
     <form class="search" role="search" onsubmit={(e) => { e.preventDefault(); search.submit(sources); }}>
       <Icon name="search" size={18} />
-      <input placeholder="What do you want to play?" title="Search (Ctrl+K or /)" value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
+      <input placeholder="What do you want to play?" title={phone ? undefined : `Search (${keys.search} or /)`} value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
       {#if query}<button type="button" class="clear" onclick={clear} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
     </form>
     <button class="icon-btn" class:on={showSources} onclick={() => { showSources = !showSources; jamendoDraft = web.keys.jamendo ?? ""; }} aria-label="Sources" title="Where songs come from"><Icon name="settings" /></button>

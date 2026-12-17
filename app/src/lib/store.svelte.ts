@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
-import { phone, AUDIO_EXTENSIONS } from "./platform";
+import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
 import { open } from "@tauri-apps/plugin-dialog";
 import { webapi, type WebTrack } from "./webapi";
 import { net } from "./net.svelte";
@@ -275,6 +275,7 @@ class App {
   openMenu(e: MouseEvent, ids: string[]) {
     e.preventDefault();
     e.stopPropagation();
+    if (e.type === "contextmenu") buzz(); // a long-press on a phone
     // from a keyboard-activated button there's no pointer position; use the button's corner
     let { clientX: x, clientY: y } = e;
     if (!x && !y && e.currentTarget instanceof HTMLElement) {

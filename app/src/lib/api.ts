@@ -10,6 +10,9 @@ export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] 
 export type Storage = { songs: number; song_count: number; cache: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number };
 export type Repeat = "off" | "all" | "one";
+/** The sleep timer: when it stops (ms since 1970), or at the end of the song, or neither (off). */
+export type SleepView = { ends_at: number | null; end_of_song: boolean };
+
 export type Status = {
   track: QItem | null; position: number; duration: number; playing: boolean; volume: number;
   /** Playback speed: 1 is normal, 0.1 to 10. */
@@ -69,6 +72,9 @@ export const api = {
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setSpeed: (speed: number) => invoke<Status>("set_speed", { speed }),
+  /** Stop after `minutes`, or when this song ends, or (neither) turn the timer off. */
+  sleepSet: (minutes: number | null, endOfSong = false) => invoke<SleepView>("sleep_set", { minutes, endOfSong }),
+  sleepGet: () => invoke<SleepView>("sleep_get"),
   setShuffle: (on: boolean) => invoke<Status>("set_shuffle", { on }),
   setRepeat: (repeat: Repeat) => invoke<Status>("set_repeat", { repeat }),
   status: () => invoke<Status>("status"),
