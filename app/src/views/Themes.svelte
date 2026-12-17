@@ -7,6 +7,7 @@
     type Section, type ColorKey, type FontChoice, type VisStyle,
   } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
+  import { mac } from "../lib/platform";
   import Visualizer from "../lib/Visualizer.svelte";
   import CssEditor from "../lib/CssEditor.svelte";
 
@@ -286,7 +287,12 @@
   <div class="group" id="t-window">
     {@render head("App transparency", "window", "Lets your desktop show through the Sono window. Text stays solid.")}
     {@render slider("Window", s.window.opacity, 0.3, 1, 0.01, s.window.opacity >= 1 ? "Solid" : pct(1 - s.window.opacity) + " clear", (v) => skin.set((x) => (x.window.opacity = v)))}
-    <p class="note">On Linux this needs a desktop with effects on (KDE, GNOME and most others are fine). If the window goes black instead, set it back to Solid, or press Ctrl+Shift+0 from anywhere.</p>
+    {#if mac}
+      {@render onoff("Frosted", s.window.blur, (v) => skin.set((x) => (x.window.blur = v)), "blurs what's behind, like the Mac's own sidebars")}
+      <p class="note">Lost the window in a theme? ⌘⇧0 from anywhere makes it solid again.</p>
+    {:else}
+      <p class="note">On Linux this needs a desktop with effects on (KDE, GNOME and most others are fine). If the window goes black instead, set it back to Solid, or press Ctrl+Shift+0 from anywhere.</p>
+    {/if}
   </div>
 
   <!-- widgets -->
