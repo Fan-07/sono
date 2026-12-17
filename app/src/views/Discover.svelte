@@ -6,6 +6,8 @@
   import { webapi, type Found, type Sources } from "../lib/webapi";
   import Icon from "../lib/Icon.svelte";
   import WebRow from "../lib/WebRow.svelte";
+  import OfflineNote from "../lib/OfflineNote.svelte";
+  import { net } from "../lib/net.svelte";
 
   import { search } from "../lib/search.svelte";
   import SearchResults from "../lib/SearchResults.svelte";
@@ -28,6 +30,13 @@
     web.init().then(() => web.loadForYou());
     search.init();
   });
+  // back online: carry on where things were
+  $effect(() =>
+    net.onBack(() => {
+      if (web.forYou && !web.forYou.tracks.length) web.loadForYou(true);
+      if (query.trim() && (!search.update || search.update.offline)) search.run(false, sources);
+    }),
+  );
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") clear();
@@ -202,7 +211,10 @@
           <button class="icon-btn" onclick={() => web.loadForYou(true)} aria-label="Refresh" title="Something different"><Icon name="refresh" size={20} /></button>
         </div>
       </div>
-      {#if !web.forYou}
+      {#if !net.online && !web.forYou?.tracks.length}
+        <!-- (recent searches and recently played above still work offline) -->
+        <OfflineNote what="“For you”" />
+      {:else if !web.forYou}
         <div class="loading"><span class="spin"></span>Picking songs…</div>
       {:else if !web.forYou.tracks.length}
         <p class="warn">{web.forYou.failed.length ? "Couldn't reach the music libraries. Check your internet connection." : "Nothing came up for that taste. Try other words."}</p>

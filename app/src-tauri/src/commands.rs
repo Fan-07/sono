@@ -21,7 +21,7 @@ use crate::state::{self, AppState, Loaded, QItem, Repeat, Status};
 #[derive(Debug, Serialize)]
 pub struct Fail {
     code: &'static str,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl From<CoreError> for Fail {
@@ -42,6 +42,12 @@ impl From<CoreError> for Fail {
 
 pub(crate) fn fail(message: impl Into<String>) -> Fail {
     Fail { code: "error", message: message.into() }
+}
+
+impl Fail {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Fail {
+        Fail { code, message: message.into() }
+    }
 }
 
 type Res<T> = Result<T, Fail>;
@@ -77,6 +83,9 @@ pub fn library_get(st: State<'_, AppState>) -> LibraryView {
 async fn rescan_with(app: AppHandle, change: impl FnOnce(&mut library::Library) + Send + 'static) -> Res<LibraryView> {
     blocking(move || {
         let st = app.state::<AppState>();
+        // one at a time: two folders added quickly (or a download landing mid-scan) used to
+        // have the slower scan put back a library without the other's songs
+        let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
         let mut lib = st.library.lock().unwrap().clone();
         change(&mut lib);
         lib.scan();
@@ -280,7 +289,9 @@ pub async fn play_index(app: AppHandle, index: usize) -> Res<Status> {
 #[tauri::command]
 pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
     let e = st.engine().map_err(fail)?;
-    e.toggle();
+    if state::play_or_start(&app, &e) {
+        e.toggle();
+    }
     let s = state::status(&st);
     let _ = app.emit("sono://status", s.clone());
     Ok(s)
@@ -688,9 +699,16 @@ pub struct UpdateInfo {
 
 /// Asks GitHub for the newest version. Runs off the main thread: it waits on the network.
 #[tauri::command]
-pub async fn update_check() -> Res<UpdateInfo> {
+pub async fn update_check(app: AppHandle) -> Res<UpdateInfo> {
     use sono_core::update as up;
-    let latest = blocking(|| up::latest_version().map_err(fail)).await?;
+    let latest = blocking(move || match up::latest_version() {
+        Ok(v) => {
+            crate::connection::worked(&app);
+            Ok(v)
+        }
+        Err(e) => Err(crate::connection::explain(&app, e)),
+    })
+    .await?;
     let newer = up::is_newer(&latest, up::CURRENT);
     // phones: only once the new Android app is attached to the release
     #[cfg(target_os = "android")]

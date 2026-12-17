@@ -11,6 +11,7 @@
   import PlaylistArt from "../lib/PlaylistArt.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import * as fmt from "../lib/format";
+  import { net } from "../lib/net.svelte";
 
   let editing = $state<Playlist | null>(null);
   let importOpen = $state(false);
@@ -37,6 +38,20 @@
     return { playable, missing, length };
   });
   const playingId = $derived(app.status.track?.id);
+
+  // offline: which online songs here can still play (downloaded, or in the cache)
+  let ready = $state<Set<string> | null>(null);
+  $effect(() => {
+    const p = open;
+    if (net.online || !p) {
+      ready = null;
+      return;
+    }
+    let live = true;
+    const songs = p.items.flatMap((i) => (i.web && !i.local ? [i.web] : []));
+    webapi.offlineReady(songs).then((ids) => live && (ready = new Set(ids)), () => {});
+    return () => (live = false);
+  });
 
   function blank(): Playlist {
     return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
@@ -90,9 +105,11 @@
     }
   }
   async function readTextFile(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    // (grab the input now: after the await below the event no longer knows it)
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = ""; // so picking the same file again still counts
     if (f) importText = await f.text();
-    (e.currentTarget as HTMLInputElement).value = "";
   }
 </script>
 
@@ -135,8 +152,10 @@
           {#each open.items as it, n (n + rowId(it))}
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
+            {@const away = kind === "web" && !!ready && !ready.has(it.web!.id)}
             <li
-              class:over={dragOver === n && dragFrom !== n}
+              class:over={dragOver === n && dragFrom !== null && dragFrom > n}
+              class:under={dragOver === n && dragFrom !== null && dragFrom < n}
               class:dragging={dragFrom === n}
               draggable="true"
               ondragstart={(e) => { dragFrom = n; e.dataTransfer?.setData("text/plain", String(n)); }}
@@ -144,7 +163,7 @@
               ondrop={(e) => { e.preventDefault(); drop(n); }}
               ondragend={reset}
             >
-              <button class="trow" class:missing={kind === "missing"} class:current={rowId(it) === playingId} disabled={kind === "missing"} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
                 <span class="grip" aria-hidden="true">⋮⋮</span>
                 {#if kind === "web"}
                   <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
@@ -158,7 +177,7 @@
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
                 <span class="where">
-                  {#if kind === "missing"}Not on free libraries{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
+                  {#if kind === "missing"}Not on free libraries{:else if away}Needs internet{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -280,7 +299,9 @@
   .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }
   li { position: relative; display: flex; align-items: center; border-radius: 14px; }
   li:hover { background: var(--surface-3); }
+  /* the line shows where the song lands: above when moving up, below when moving down */
   li.over { box-shadow: inset 0 2px 0 var(--ink); }
+  li.under { box-shadow: inset 0 -2px 0 var(--ink); }
   li.dragging { opacity: 0.4; }
   .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; height: 56px; text-align: left; border-radius: 14px; }
   .trow.missing { cursor: default; }
@@ -297,7 +318,8 @@
   .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
   li:hover .acts, .acts:focus-within { opacity: 1; }
   .acts .icon-btn { width: 36px; height: 36px; }
-  @media (hover: none) { .acts, .grip { opacity: 1; } }
+  /* touch screens: the ⋯ and × always show; dragging to reorder needs a mouse, so no grip */
+  @media (hover: none) { .acts { opacity: 1; } .grip { display: none; } }
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
@@ -306,6 +328,13 @@
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    /* the big picture goes on top: beside it, the name had room for one letter a line */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .phead > :first-child { width: min(200px, 56vw); }
+    .phead > :first-child :global(> *) { width: 100% !important; }
+    .pinfo { width: 100%; }
+    .pinfo h1 { font-size: 28px; }
+    .pbtns { flex-wrap: wrap; }
     .where { display: none; }
   }
 </style>

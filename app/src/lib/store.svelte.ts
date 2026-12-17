@@ -6,6 +6,7 @@ import { skin } from "./skin.svelte";
 import { phone, AUDIO_EXTENSIONS } from "./platform";
 import { open } from "@tauri-apps/plugin-dialog";
 import { webapi, type WebTrack } from "./webapi";
+import { net } from "./net.svelte";
 
 export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
@@ -102,6 +103,9 @@ class App {
   }
 
   async init() {
+    net.init();
+    // back online: look for an update if one's due (the check at start may have missed)
+    net.onBack(() => this.checkForUpdate(false));
     const mq = matchMedia("(prefers-color-scheme: dark)");
     this.systemDark = mq.matches;
     mq.addEventListener("change", (e) => (this.systemDark = e.matches));
@@ -137,7 +141,7 @@ class App {
    */
   async checkForUpdate(manual: boolean): Promise<UpdateInfo | null> {
     if (!manual) {
-      if (!this.autoUpdateCheck) return null;
+      if (!this.autoUpdateCheck || !net.online) return null;
       const last = Number(localStorage.getItem("sono.updates.checkedAt") ?? 0);
       if (Date.now() - last < UPDATE_EVERY - 60_000) return null;
     }
@@ -152,7 +156,9 @@ class App {
       }
       return info;
     } catch (e) {
-      if (manual) this.say(asFail(e).message);
+      const f = asFail(e);
+      if (f.code === "offline") net.set(false);
+      if (manual) this.say(f.code === "offline" ? "You're offline, so Sono can't look for updates right now" : f.message);
       return null;
     }
   }
@@ -209,8 +215,10 @@ class App {
     localStorage.setItem("sono.updates", on ? "on" : "off");
   }
 
-  /** Change the volume and remember it for next time. */
-  setVolume(v: number) {
+  /** Change the volume and remember it for next time. Any change by hand (slider, arrow
+   *  keys) ends a mute, so the mute button never "unmutes" to an old volume. */
+  setVolume(v: number, muting = false) {
+    if (!muting) this.mutedFrom = null;
     this.status = { ...this.status, volume: v };
     localStorage.setItem("sono.volume", String(v));
     this.run(api.setVolume(v));
@@ -226,7 +234,7 @@ class App {
       this.setVolume(back);
     } else {
       this.mutedFrom = this.status.volume || 0.8;
-      this.setVolume(0);
+      this.setVolume(0, true);
     }
   }
 
@@ -299,10 +307,19 @@ class App {
     try {
       return await p;
     } catch (e) {
-      this.say(asFail(e).message);
+      const f = asFail(e);
+      if (f.code === "offline") {
+        net.set(false);
+        // one "you're offline" is plenty, however many things tried the web just now (and
+        // Discover says it on screen already)
+        if (this.screen === "discover" || Date.now() - this.saidOffline < 30_000) return undefined;
+        this.saidOffline = Date.now();
+      }
+      this.say(f.message);
       return undefined;
     }
   }
+  private saidOffline = 0;
 
   async apply(p: Promise<Status>) {
     const s = await this.run(p);
