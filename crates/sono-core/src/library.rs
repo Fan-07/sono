@@ -281,7 +281,9 @@ mod tests {
         // same tags (none), so they sort side by side only by luck: the old dedup missed these
         crate::audio::write_wav(&inner.join("song.wav"), &a, 16).unwrap();
         crate::audio::write_wav(&dir.join("song.wav"), &a, 16).unwrap();
-        #[cfg(unix)]
+        // a name that isn't valid UTF-8 (old Linux disks have these). A Mac's own disks refuse
+        // to even create one, so there's nothing to test there
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             use std::os::unix::ffi::OsStrExt;
             let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.wav");
