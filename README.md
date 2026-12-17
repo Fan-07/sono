@@ -134,7 +134,11 @@ Everything is in the rail on the left. Nothing important is hidden in menus.
 
 **Where the free music comes from:** [Audius](https://audius.co) (artists upload their own music to stream free), [Openverse](https://openverse.org) (WordPress's search over openly licensed music from lots of sites, Jamendo and Wikimedia Commons included), [ccMixter](https://ccmixter.org) (Creative Commons songs and remixes), the [Internet Archive](https://archive.org/details/audio) (Creative Commons and public-domain music, plus live recordings from bands that allow taping) and, if you paste a free key in Discover's settings, [Jamendo](https://www.jamendo.com) (Creative Commons). No ads, no account. Imported Spotify/YouTube playlists are only read as a list of song names: each song is then looked up on those free libraries, and nothing is ever taken from Spotify or YouTube themselves. So a big-label hit usually won't be found (it isn't free anywhere); it stays in the playlist greyed out, and **Find missing** looks again later. Downloads land in `Music/Sono` and show up in your Library.
 
-Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout, the Mac's Now Playing in Control Center and the menu bar, and AirPods taps). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
+Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout, the Mac's Now Playing in Control Center and the menu bar, and AirPods taps). Close it and it reopens on the same song, same spot, paused.
+
+On a Mac, Sono behaves like a Mac music app: the red button only hides the window and the music keeps going (click Sono in the Dock to bring it back, ⌘Q to really quit), the menu bar has a **Controls** menu (⌘→ / ⌘← for next and previous, ⌘↑ / ⌘↓ for volume), and you can drop songs on Sono's Dock icon, or right-click a song in Finder → Open With → Sono, to play them.
+
+And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 
 The graph in Cipher is fully poke-able. Scroll to zoom, drag to move around, hover for exact time/pitch/loudness, click a red box to zoom into it, and double-click to see the whole song again. Flip to **Log** if you want the low end spread out like a piano.
 

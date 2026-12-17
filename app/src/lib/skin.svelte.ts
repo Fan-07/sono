@@ -61,7 +61,8 @@ export type Settings = {
     file: { name: string; data: string } | null; // an uploaded font file
     zoom: number;
   };
-  window: { opacity: number };
+  /** blur: Mac only, frost the desktop behind the see-through window */
+  window: { opacity: number; blur: boolean };
   widgets: { clock: boolean; date: boolean; nowPlaying: boolean; miniVis: boolean };
   vis: VisSettings;
   css: { custom: string; folder: { name: string; css: string } | null; on: boolean };
@@ -105,7 +106,7 @@ export function defaults(): Settings {
     colors: {},
     background: { image: null, name: "", dim: 0.35, blur: 0, see: 0.25 },
     font: { body: "inter", display: "doto", custom: "", file: null, zoom: 1 },
-    window: { opacity: 1 },
+    window: { opacity: 1, blur: true },
     widgets: { clock: false, date: false, nowPlaying: false, miniVis: false },
     vis: { style: "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
     css: { custom: "", folder: null, on: true },
@@ -220,6 +221,8 @@ function fontStack(f: Settings["font"], which: FontChoice): string {
 }
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { api } from "./api";
+import { mac } from "./platform";
 
 // ---- the store ----
 
@@ -388,6 +391,14 @@ export function mountSkin(): () => void {
       user.textContent = skin.userCss();
       // canvases cache colours by this; see theme.ts
       document.documentElement.dataset.skin = `${skin.rev}.${skin.baseDark ? 1 : 0}`;
+    });
+    // Mac: frost the desktop behind the window while it's see-through
+    let blurred = false;
+    $effect(() => {
+      const on = mac && skin.s.window.opacity < 1 && skin.s.window.blur;
+      if (on === blurred) return;
+      blurred = on;
+      api.windowBlur(on).catch(() => {});
     });
     let zoom = 1;
     $effect(() => {

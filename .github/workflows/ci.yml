@@ -109,6 +109,12 @@ jobs:
           pgrep -x sono-desktop || { echo "Sono didn't stay open"; exit 1; }
           mkdir -p out
           screencapture -x out/mac-screenshot.png || true
+          # a song opened from Finder goes to the Sono that's already open, which must survive it
+          say -o "$RUNNER_TEMP/hello.aiff" "hello from the mac test"
+          open -a /Applications/Sono.app "$RUNNER_TEMP/hello.aiff"
+          sleep 8
+          pgrep -x sono-desktop || { echo "Sono quit after opening a song"; exit 1; }
+          screencapture -x out/mac-screenshot-song.png || true
 
       - name: Uninstall it
         run: |
