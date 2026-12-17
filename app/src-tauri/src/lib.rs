@@ -8,6 +8,7 @@ mod history;
 mod mac;
 #[cfg(desktop)]
 mod media;
+mod opened;
 mod phone;
 mod phone_media;
 mod sleep;
@@ -57,6 +58,9 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 mac::window_style(&w);
             }
+            // Linux: a file manager starts Sono with the songs to play after its name
+            #[cfg(desktop)]
+            opened::add(app.handle(), opened::from_args(std::env::args().skip(1)));
             state::restore_session(app.handle());
             Ok(())
         })
@@ -92,6 +96,7 @@ pub fn run() {
             commands::hide,
             commands::cli_status,
             commands::file_info,
+            commands::window_blur,
             commands::update_check,
             commands::update_install,
             commands::restart_app,
@@ -103,6 +108,7 @@ pub fn run() {
             phone::storage_info,
             phone::storage_clear_cache,
             phone_media::phone_take_opened,
+            opened::desktop_take_opened,
             phone_media::phone_bars,
             phone_media::phone_immersive,
             web::web_search,
@@ -135,6 +141,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting Sono")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            mac::on_event(app, &event);
             if let RunEvent::Exit = event {
                 state::save_session(&app.state::<state::AppState>());
             }

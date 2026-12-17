@@ -163,9 +163,8 @@ pub struct AppState {
     pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
     /// What the interface needs from the ticker: see `VISUALS_*`.
     pub visuals: AtomicU8,
-    /// Bumped by every request to start a track, so a slow decode that's been overtaken
-    /// by a newer click doesn't load over it.
-    pub generation: AtomicU64,
+    /// Who gets to change the song: the newest request to start one (see `Starts`).
+    pub starts: Starts,
     /// The next song is being started after one ran out (see `advance`).
     pub advancing: AtomicBool,
     /// Held for a whole library rescan or addition, so two can't overwrite each other's work.
@@ -189,7 +188,7 @@ impl AppState {
             loading: AtomicBool::new(false),
             hidden: Mutex::new(HashMap::new()),
             visuals: AtomicU8::new(VISUALS_FULL),
-            generation: AtomicU64::new(0),
+            starts: Starts::default(),
             advancing: AtomicBool::new(false),
             scanning: Mutex::new(()),
         }
@@ -208,6 +207,40 @@ impl AppState {
 
     pub fn engine_if_open(&self) -> Option<Arc<Engine>> {
         self.engine.lock().unwrap().clone()
+    }
+}
+
+/// Every request to change the song (Next, a click, a song running out) takes a ticket,
+/// and only the newest ticket may touch the player. Checking the ticket and acting on it
+/// happen under one lock: otherwise a slow, older request could pass its check, then a
+/// newer one load its song, and then the older one load right over it, so the song you
+/// picked never plays.
+#[derive(Default)]
+pub struct Starts {
+    newest: AtomicU64,
+    turn: Mutex<()>,
+}
+
+impl Starts {
+    /// A new request: every older one stops counting.
+    pub fn begin(&self) -> u64 {
+        self.newest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The newest ticket so far (to act later only if nothing has changed the song since).
+    pub fn latest(&self) -> u64 {
+        self.newest.load(Ordering::SeqCst)
+    }
+
+    pub fn is_current(&self, ticket: u64) -> bool {
+        self.newest.load(Ordering::SeqCst) == ticket
+    }
+
+    /// Run `f` only if `ticket` is still the newest. A newer request that begins meanwhile
+    /// waits its turn, so it always acts after this, never before.
+    pub fn if_current<R>(&self, ticket: u64, f: impl FnOnce() -> R) -> Option<R> {
+        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_current(ticket).then(f)
     }
 }
 
@@ -322,8 +355,8 @@ pub fn now(st: &AppState) -> Now {
 pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let st = app.state::<AppState>();
     let engine = st.engine()?;
-    let generation = st.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let current = || st.generation.load(Ordering::SeqCst) == generation;
+    let ticket = st.starts.begin();
+    let current = || st.starts.is_current(ticket);
     let (n, was_at) = {
         let q = st.queue.lock().unwrap();
         (q.items.len(), q.at)
@@ -334,15 +367,20 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     // a toast per song
     let mut offline_skips = 0usize;
     let give_up = |last_err: String, offline_skips: usize| {
-        // nothing new could start, so the song that was playing carries on: point the queue
-        // back at it, or the screen would name a song that isn't the one you hear
-        if current() {
+        // nothing new could start: point the queue back at the song you were on (still
+        // loaded, paused if a try silenced it), or the screen would name a song that
+        // isn't the one in the player
+        // (a newer request owns the queue and the spinner now: leave them be)
+        let mine = st.starts.if_current(ticket, || {
             let mut q = st.queue.lock().unwrap();
             if was_at < q.order.len() {
                 q.at = was_at;
             }
+            st.loading.store(false, Ordering::Relaxed);
+        });
+        if mine.is_none() {
+            return Ok(());
         }
-        st.loading.store(false, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
         if offline_skips > 0 {
             Err(OFFLINE_NOTHING.to_string())
@@ -351,6 +389,9 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
     };
     for _ in 0..n.max(1) {
+        if !current() {
+            return Ok(()); // something newer was picked while the last try failed
+        }
         let (path, url, expected) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
@@ -373,7 +414,16 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             at += 1;
             continue;
         }
-        st.loading.store(true, Ordering::Relaxed);
+        // the song you're leaving goes quiet right away, instead of playing on while the new
+        // one opens (which, for an online song, can take a while): skipping should sound
+        // like skipping. It's paused, not unloaded, in case nothing else can start.
+        let hushed = st.starts.if_current(ticket, || {
+            engine.pause();
+            st.loading.store(true, Ordering::Relaxed);
+        });
+        if hushed.is_none() {
+            return Ok(());
+        }
         let _ = app.emit("sono://status", status(&st));
         // online songs not in the cache yet start playing as they download (and land in
         // the cache as they go); everything else is decoded from its file
@@ -384,17 +434,33 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         if needs_web && prepared.is_ok() {
             crate::connection::worked(app);
         }
-        if !current() {
-            // someone asked for a different track while this one was decoding
-            if let Ok(p) = &prepared {
-                p.abandon();
-            }
-            return Ok(());
-        }
-        st.loading.store(false, Ordering::Relaxed);
-        match prepared {
+        let prepared = match prepared {
             Ok(p) => {
-                engine.load(p, true);
+                // swapped in only if nobody picked another song while this one opened
+                // (checked and loaded in one go: see `Starts`)
+                let mut p = Some(p);
+                let loaded = st.starts.if_current(ticket, || {
+                    engine.load(p.take().unwrap(), true);
+                    st.loading.store(false, Ordering::Relaxed);
+                });
+                if loaded.is_none() {
+                    // overtaken: a song still downloading stops
+                    if let Some(p) = p {
+                        p.abandon();
+                    }
+                    return Ok(());
+                }
+                Ok(())
+            }
+            Err(e) => {
+                if !current() {
+                    return Ok(());
+                }
+                Err(e)
+            }
+        };
+        match prepared {
+            Ok(()) => {
                 let _ = app.emit("sono://status", status(&st));
                 if let Some(item) = st.queue.lock().unwrap().current().cloned() {
                     crate::history::record_play(app, &item);
@@ -436,7 +502,7 @@ fn offline_skipped(n: usize) -> String {
 fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
     let st = app.state::<AppState>();
     let (pos, volume, speed) = (old.position(), old.volume(), old.speed());
-    let generation = st.generation.load(Ordering::SeqCst);
+    let ticket = st.starts.latest();
     {
         let mut e = st.engine.lock().unwrap();
         if !e.as_ref().is_some_and(|e| Arc::ptr_eq(e, &old)) {
@@ -458,10 +524,11 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
     let path = st.queue.lock().unwrap().current().map(|i| i.path.clone());
     if let Some(path) = path
         && let Ok(p) = engine.prepare(&path)
-        && st.generation.load(Ordering::SeqCst) == generation
     {
-        engine.load(p, true);
-        engine.seek_to(pos);
+        st.starts.if_current(ticket, || {
+            engine.load(p, true);
+            engine.seek_to(pos);
+        });
     }
     let _ = app.emit("sono://toast", format!("Sound moved to {}", engine.device_name));
     let _ = app.emit("sono://status", status(&st));
@@ -578,15 +645,17 @@ pub fn restore_session(app: &AppHandle) {
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
         // read first: a song picked while the sound device opens must win
-        let generation = st.generation.load(Ordering::SeqCst);
+        let ticket = st.starts.latest();
         let Ok(engine) = st.engine() else { return };
         let Ok(prepared) = engine.prepare(&path) else { return };
         // if a song was picked while this one decoded, that one wins
-        if st.generation.load(Ordering::SeqCst) != generation {
+        let loaded = st.starts.if_current(ticket, || {
+            engine.load(prepared, false);
+            engine.seek_to(session.position);
+        });
+        if loaded.is_none() {
             return;
         }
-        engine.load(prepared, false);
-        engine.seek_to(session.position);
         let _ = app.emit("sono://status", status(&st));
         spawn_scan(&app, path);
     });
@@ -742,6 +811,43 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn only_the_newest_pick_gets_to_play() {
+        let starts = Starts::default();
+        let first = starts.begin();
+        assert_eq!(starts.if_current(first, || "first"), Some("first"));
+        let second = starts.begin();
+        // the first pick finished opening after the second was made: it mustn't load
+        assert_eq!(starts.if_current(first, || "first"), None);
+        assert_eq!(starts.if_current(second, || "second"), Some("second"));
+        assert_eq!(starts.latest(), second);
+    }
+
+    #[test]
+    fn an_older_pick_never_loads_over_a_newer_one() {
+        // many picks racing, each "loading" its own song as soon as it's done opening: the
+        // song left in the player must always be the last one picked
+        for _ in 0..200 {
+            let starts = Arc::new(Starts::default());
+            let player = Arc::new(Mutex::new(0u64));
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let (starts, player) = (starts.clone(), player.clone());
+                    std::thread::spawn(move || {
+                        let me = starts.begin();
+                        std::thread::yield_now();
+                        starts.if_current(me, || *player.lock().unwrap() = me);
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            // whoever's ticket is newest got there (nobody overwrote it afterwards)
+            assert_eq!(*player.lock().unwrap(), starts.latest());
+        }
     }
 
     #[test]

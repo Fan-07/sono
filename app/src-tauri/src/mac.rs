@@ -2,7 +2,8 @@
 
 use objc2_app_kit::{NSWindow, NSWindowTitleVisibility};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, TitleBarStyle, WebviewWindow, Wry};
+use tauri::window::{Effect, EffectState, EffectsBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewWindow, WindowEvent, Wry};
 
 /// Lets the Sono window run all the way up under the red/yellow/green buttons, like Music and
 /// Finder do, instead of sitting below a grey title bar. That way "App transparency" covers
@@ -59,6 +60,11 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     controls.append_items(&[&PredefinedMenuItem::separator(app)?, &sleep])?;
     // after Sono, File, Edit, View; before Window and Help
     menu.insert(&controls, 4)?;
+    // Settings… under About in the Sono menu, on ⌘, like every Mac app
+    if let Some(app_menu) = menu.items()?.first().and_then(|m| m.as_submenu().cloned()) {
+        app_menu.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+        app_menu.insert(&item("settings", "Settings…", Some("Cmd+Comma"))?, 2)?;
+    }
     Ok(menu)
 }
 
@@ -74,4 +80,45 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             m => crate::sleep::sleep_set(app.clone(), m.parse().ok(), false),
         };
     }
+}
+
+/// What a Mac app does that others don't:
+/// - the red button hides the window and the music keeps playing (like Music and Spotify);
+///   clicking Sono in the Dock brings it back, and ⌘Q really quits
+/// - songs opened from Finder, or dropped on the Dock icon, get played
+pub fn on_event(app: &AppHandle, event: &RunEvent) {
+    match event {
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+            api.prevent_close();
+            if let Some(w) = app.get_webview_window("main") {
+                // leave fullscreen first, or macOS hides the window but keeps its empty Space
+                if w.is_fullscreen().unwrap_or(false) {
+                    let _ = w.set_fullscreen(false);
+                }
+                let _ = w.hide();
+            }
+        }
+        RunEvent::Reopen { has_visible_windows: false, .. } => show(app),
+        RunEvent::Opened { urls } => {
+            let files = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+            crate::opened::add(app, files);
+            show(app);
+        }
+        _ => {}
+    }
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Frosts whatever is behind a see-through Sono window, the way the Mac's own sidebars and
+/// Control Center do, so the desktop shows through soft instead of sharp.
+pub fn blur(w: &WebviewWindow, on: bool) {
+    let fx = on.then(|| EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::FollowsWindowActiveState).build());
+    let _ = w.set_effects(fx);
 }

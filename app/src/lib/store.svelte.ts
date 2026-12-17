@@ -255,6 +255,7 @@ class App {
     else if (action === "louder") this.setVolume(Math.min(1, Math.round((v + 0.05) * 100) / 100));
     else if (action === "quieter") this.setVolume(Math.max(0, Math.round((v - 0.05) * 100) / 100));
     else if (action === "mute") this.toggleMute();
+    else if (action === "settings") this.screen = "settings";
   }
 
   /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */
