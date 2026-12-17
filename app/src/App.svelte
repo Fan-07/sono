@@ -172,7 +172,7 @@
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
-      <button class="dest" aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
+      <button class="dest" aria-label={n.label} aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
         <span class="pill"><Icon name={n.icon} /></span>
         <span class="label">{n.label}</span>
       </button>
@@ -183,7 +183,7 @@
       <span class="pill"><Icon name="themes" /></span>
       <span class="label">Themes</span>
     </button>
-    <button class="dest" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
+    <button class="dest" aria-label="Settings" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
       title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : undefined}>
       <span class="pill">
         <Icon name="settings" />
@@ -330,5 +330,11 @@
     .badge { right: 10px; }
     .label { font-size: 11px; }
     .toast { bottom: 96px; max-width: 90vw; }
+  }
+  /* phones on their side: height is precious, so the bar keeps just its icons */
+  @media (pointer: coarse) and (max-height: 500px) {
+    .rail { padding: 4px 4px 6px; }
+    .label { display: none; }
+    .toast { bottom: 64px; }
   }
 </style>
