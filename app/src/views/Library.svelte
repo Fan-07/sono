@@ -256,5 +256,8 @@
     .ainfo h1 { font-size: 28px; }
     .abtns { flex-wrap: wrap; }
     .empty { padding: 24px 16px; }
+    /* songs: the name gets the room; the album column would squeeze it to a few letters */
+    .salb { display: none; }
+    .srow, .trow { gap: 12px; padding-left: 8px; }
   }
 </style>
