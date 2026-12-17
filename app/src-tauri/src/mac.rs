@@ -2,6 +2,7 @@
 
 use objc2_app_kit::{NSWindow, NSWindowTitleVisibility};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewWindow, WindowEvent, Wry};
 
 /// Lets the Sono window run all the way up under the red/yellow/green buttons, like Music and
@@ -86,4 +87,11 @@ fn show(app: &AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// Frosts whatever is behind a see-through Sono window, the way the Mac's own sidebars and
+/// Control Center do, so the desktop shows through soft instead of sharp.
+pub fn blur(w: &WebviewWindow, on: bool) {
+    let fx = on.then(|| EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::FollowsWindowActiveState).build());
+    let _ = w.set_effects(fx);
 }

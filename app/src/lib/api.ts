@@ -98,6 +98,8 @@ export const api = {
   /** Phones: a song opened with Sono or shared to it (a content:// link), once. */
   phoneTakeOpened: () => invoke<string | null>("phone_take_opened"),
   /** Computers: songs opened with Sono (Finder, the Dock icon, a file manager), once. */
+  /** Mac: frost what's behind the see-through window. False where there's no such thing. */
+  windowBlur: (on: boolean) => invoke<boolean>("window_blur", { on }),
   desktopTakeOpened: () => invoke<string[]>("desktop_take_opened"),
   /** Phones: colour behind the status/navigation bars and dark or light icons on them. */
   phoneBars: (background: string, dark: boolean) => invoke<void>("phone_bars", { background, dark }),

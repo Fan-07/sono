@@ -83,6 +83,7 @@ pub fn run() {
             commands::hide,
             commands::cli_status,
             commands::file_info,
+            commands::window_blur,
             commands::update_check,
             commands::update_install,
             commands::restart_app,

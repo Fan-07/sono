@@ -684,6 +684,22 @@ pub fn cli_status() -> CliStatus {
     CliStatus { path, version: env!("CARGO_PKG_VERSION") }
 }
 
+/// Mac: frosts the desktop behind a see-through window (see `mac::blur`). Elsewhere there's no
+/// such thing to switch on, so it does nothing and says so (false).
+#[tauri::command]
+pub fn window_blur(window: tauri::WebviewWindow, on: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac::blur(&window, on);
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, on);
+        false
+    }
+}
+
 // ---------------------------------------------------------------- updates
 
 #[derive(Serialize)]
