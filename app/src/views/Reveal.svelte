@@ -256,4 +256,11 @@
     user-select: text;
     -webkit-user-select: text;
   }
+
+  /* phones: the song's name gets its own line, the buttons go under it */
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    .bar { flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+    .file { flex: 1 0 100%; }
+    .tools { flex: 1; justify-content: space-between; }
+  }
 </style>
