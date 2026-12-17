@@ -2,6 +2,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
+import { buzz } from "./platform";
 import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
@@ -45,6 +46,7 @@ class Web {
   openMenu(e: MouseEvent, tracks: WebTrack[], local?: string[]) {
     e.preventDefault();
     e.stopPropagation();
+    if (e.type === "contextmenu") buzz(); // a long-press on a phone
     let { clientX: x, clientY: y } = e;
     if (!x && !y && e.currentTarget instanceof HTMLElement) {
       const r = e.currentTarget.getBoundingClientRect();

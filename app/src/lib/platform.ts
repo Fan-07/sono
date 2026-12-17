@@ -15,5 +15,11 @@ export const keys = {
   safeMode: mac ? "⌘⇧0" : "Ctrl+Shift+0",
 };
 
+/** A tiny tap of the phone's vibration, for a long-press or a swipe that did something.
+ *  Does nothing on computers. */
+export function buzz(ms = 12) {
+  if (phone && typeof navigator.vibrate === "function") navigator.vibrate(ms);
+}
+
 /** The audio types the file pickers offer. */
 export const AUDIO_EXTENSIONS = ["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff", "aif", "alac", "wv", "mka", "webm"];
