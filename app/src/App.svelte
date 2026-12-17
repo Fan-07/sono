@@ -112,7 +112,15 @@
 
   function onkey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
-    if (t.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Ctrl+K (⌘K on a Mac), or "/" when not typing: jump to search
+    const typing = !!t.closest("input, textarea, [contenteditable]");
+    if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+      e.preventDefault();
+      app.screen = "discover";
+      setTimeout(() => document.querySelector<HTMLInputElement>("form[role=search] input")?.focus(), 30);
+      return;
+    }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === " " && !t.closest("button, [role=slider]")) {
       e.preventDefault();
       if (app.status.track) app.apply(api.toggle());
