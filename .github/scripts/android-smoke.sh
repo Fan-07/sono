@@ -17,10 +17,13 @@ fail() { echo "FAIL: $1"; echo "::error title=Phone test::FAIL $1"; fails=$((fai
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 
 # The media session's state, as Android itself sees it: 3 = playing, 2 = paused.
+# (newer Androids write it as "state=PLAYING(3)", older ones as "state=3")
 state() {
   adb shell dumpsys media_session | awk -v pkg="$PKG" '
     $0 ~ "package=" pkg { mine = 1 }
-    mine && /state=PlaybackState/ { if (match($0, /state=[0-9]+/)) { print substr($0, RSTART + 6, RLENGTH - 6); exit } }'
+    mine && /PlaybackState *\{/ {
+      if (match($0, /\{state=[A-Z_]*\(?[0-9]+/)) { s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); print s; exit }
+    }'
 }
 # Waits up to $2 seconds for the state to become $1.
 wait_state() {
@@ -45,15 +48,15 @@ if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens wit
 # 2. "Open with Sono" from another app: a song the phone's media library knows about
 python3 - "$OUT/sono-test.wav" <<'EOF'
 import math, struct, sys, wave
-rate, secs = 44100, 90
+rate, secs = 22050, 300
 with wave.open(sys.argv[1], "wb") as w:
-    w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
     frames = bytearray()
     for i in range(rate * secs):
         t = i / rate
         f = 220 * (1 + (int(t) % 4) / 4)  # a little tune, so it isn't one flat beep
         v = int(9000 * math.sin(2 * math.pi * f * t))
-        frames += struct.pack("<hh", v, v)
+        frames += struct.pack("<h", v)
     w.writeframes(bytes(frames))
 EOF
 adb push "$OUT/sono-test.wav" /sdcard/Music/sono-test.wav > /dev/null
@@ -86,9 +89,16 @@ else
 
   # 5. headphone / lock-screen buttons, screen still off
   adb shell input keyevent KEYCODE_MEDIA_PAUSE
-  if wait_state 2 10; then pass "pause from the lock screen / headphones"; else fail "pause from the lock screen / headphones (state: $(state))"; fi
+  if wait_state 2 10; then
+    pass "pause from the headphone button"
+  else
+    fail "pause from the headphone button (state: $(state))"
+    # the same press, handed straight to whichever app Android thinks is playing
+    adb shell cmd media_session dispatch pause
+    if wait_state 2 10; then echo "::warning title=Phone test::pause works when sent straight to Sono's media session"; fi
+  fi
   adb shell input keyevent KEYCODE_MEDIA_PLAY
-  if wait_state 3 10; then pass "play from the lock screen / headphones"; else fail "play from the lock screen / headphones (state: $(state))"; fi
+  if wait_state 3 10; then pass "play from the headphone button"; else fail "play from the headphone button (state: $(state))"; fi
 
   # 6. back on: still there, still playing
   adb shell input keyevent KEYCODE_WAKEUP
@@ -108,7 +118,8 @@ grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -
 if [ "$fails" -gt 0 ]; then
   {
     echo "== media session =="; grep -A3 "package=$PKG" "$OUT/media_session.txt" | head -n 8
-    echo "== log =="; grep -iE "$PKG|RustStdoutStderr|AndroidRuntime|chromium|Tauri" "$OUT/logcat.txt" | grep -viE "dex2oat|PackageManager" | tail -n 40
+    grep -iE "media button session|Media key|Sessions Stack" -A2 "$OUT/media_session.txt" | head -n 8
+    echo "== log =="; grep -E "Sono|RustStdoutStderr|AndroidRuntime|MediaSessionService|MediaButton|$PKG" "$OUT/logcat.txt" | grep -viE "dex2oat|PackageManager|AudioMediaPlayerWrapper" | tail -n 40
   } | cut -c1-220 > "$OUT/summary.txt"
   echo "::warning title=Phone test log::$(sed -e 's/%/%25/g' "$OUT/summary.txt" | awk '{printf "%s%%0A", $0}')"
 fi
