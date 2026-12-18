@@ -90,6 +90,7 @@ pub fn spawn(app: AppHandle) {
 }
 
 fn press(app: &AppHandle, p: Press) {
+    eprintln!("sono: button {}", p.cmd); // (shows in `adb logcat`, for the phone test)
     if p.cmd == "open" {
         // the interface may not be up yet (Sono was started by opening the song), so it's
         // kept until the interface asks; the event is for when it's already running

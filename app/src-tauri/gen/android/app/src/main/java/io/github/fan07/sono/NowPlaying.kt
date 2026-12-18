@@ -32,6 +32,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.util.Log
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -209,6 +210,7 @@ object NowPlaying {
 
   /** Tell Sono's Rust side about a button press. */
   fun send(cmd: String, position: Double = 0.0) {
+    Log.i("Sono", "button: $cmd" + (if (channel == null) " (Sono isn't listening yet)" else ""))
     val data = JSObject()
     data.put("cmd", cmd)
     data.put("position", position)
