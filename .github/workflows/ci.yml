@@ -11,6 +11,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  credits:
+    # every commit in sono is Fawn's. fail if one credits an AI helper (author or trailer)
+    name: Commit credits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No Claude in authors or trailers
+        run: |
+          range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          bad=$(git log "$range" --format='%h %an <%ae> / %cn <%ce>%n%B' | grep -inE 'anthropic|co-authored-by:.*claude|claude-session|^[0-9a-f]+ claude ' || true)
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            echo "::error::Some commits credit Claude. Recommit them as Fawn <kuikelprabhav@gmail.com> with no Co-Authored-By/Claude-Session lines."
+            exit 1
+          fi
+
   test:
     name: Test (${{ matrix.os }})
     strategy:
