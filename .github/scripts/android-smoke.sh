@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Tries the phone app on an Android emulator the way a person would:
+#   open Sono, open a song with it from another app, lock the screen, press the
+#   headphone/lock-screen buttons, and check the music does what it should each time.
+# Each check prints PASS or FAIL (and a note on the GitHub run); any FAIL fails the job.
+#
+# usage: android-smoke.sh path/to/Sono.apk
+set -u
+APK="$1"
+PKG=io.github.fan07.sono
+OUT=${OUT:-out/phone-test}
+mkdir -p "$OUT"
+fails=0
+
+pass() { echo "PASS: $1"; echo "::notice title=Phone test::PASS $1"; }
+fail() { echo "FAIL: $1"; echo "::error title=Phone test::FAIL $1"; fails=$((fails + 1)); }
+shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+
+# The media session's state, as Android itself sees it: 3 = playing, 2 = paused.
+state() {
+  adb shell dumpsys media_session | awk -v pkg="$PKG" '
+    $0 ~ "package=" pkg { mine = 1 }
+    mine && /state=PlaybackState/ { if (match($0, /state=[0-9]+/)) { print substr($0, RSTART + 6, RLENGTH - 6); exit } }'
+}
+# Waits up to $2 seconds for the state to become $1.
+wait_state() {
+  for _ in $(seq 1 "$2"); do
+    [ "$(state)" = "$1" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+alive() { [ -n "$(adb shell pidof "$PKG" | tr -d '\r')" ]; }
+
+adb logcat -c
+adb install -r "$APK" || { fail "the app installs"; exit 1; }
+pass "the app installs ($(du -h "$APK" | cut -f1))"
+
+# 1. it opens and stays open
+adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
+sleep 20
+shot 1-opened
+if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
+
+# 2. "Open with Sono" from another app: a song the phone's media library knows about
+python3 - "$OUT/sono-test.wav" <<'EOF'
+import math, struct, sys, wave
+rate, secs = 44100, 90
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+    frames = bytearray()
+    for i in range(rate * secs):
+        t = i / rate
+        f = 220 * (1 + (int(t) % 4) / 4)  # a little tune, so it isn't one flat beep
+        v = int(9000 * math.sin(2 * math.pi * f * t))
+        frames += struct.pack("<hh", v, v)
+    w.writeframes(bytes(frames))
+EOF
+adb push "$OUT/sono-test.wav" /sdcard/Music/sono-test.wav > /dev/null
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/sono-test.wav > /dev/null 2>&1 || true
+adb shell content call --uri content://media --method scan_volume --arg external_primary > /dev/null 2>&1 || true
+id=""
+for _ in $(seq 1 20); do
+  id=$(adb shell content query --uri content://media/external/audio/media --projection _id --where "_display_name=\'sono-test.wav\'" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -n1)
+  [ -n "$id" ] && break
+  sleep 1
+done
+if [ -z "$id" ]; then
+  fail "the test song shows up in the phone's media library (test setup)"
+else
+  uri="content://media/external/audio/media/$id"
+  echo "test song: $uri"
+  adb shell am start -W -a android.intent.action.VIEW -d "$uri" -t audio/x-wav --grant-read-uri-permission -n "$PKG/.MainActivity" > /dev/null
+  if wait_state 3 30; then pass "a song opened with Sono from another app plays"; else fail "a song opened with Sono from another app plays (state: $(state))"; fi
+  sleep 3
+  shot 2-playing
+
+  # 3. the "now playing" notification, and the service that keeps the music going
+  if adb shell dumpsys notification --noredact | grep -q "pkg=$PKG"; then pass "the now-playing notification shows"; else fail "the now-playing notification shows"; fi
+  if adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true"; then pass "the background-playback service is running"; else fail "the background-playback service is running"; fi
+
+  # 4. lock the screen: the music keeps going
+  adb shell input keyevent KEYCODE_SLEEP
+  sleep 25
+  if alive && [ "$(state)" = 3 ]; then pass "keeps playing with the screen off"; else fail "keeps playing with the screen off (state: $(state))"; fi
+
+  # 5. headphone / lock-screen buttons, screen still off
+  adb shell input keyevent KEYCODE_MEDIA_PAUSE
+  if wait_state 2 10; then pass "pause from the lock screen / headphones"; else fail "pause from the lock screen / headphones (state: $(state))"; fi
+  adb shell input keyevent KEYCODE_MEDIA_PLAY
+  if wait_state 3 10; then pass "play from the lock screen / headphones"; else fail "play from the lock screen / headphones (state: $(state))"; fi
+
+  # 6. back on: still there, still playing
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
+  sleep 3
+  shot 3-back
+  if alive && [ "$(state)" = 3 ]; then pass "still playing after unlocking"; else fail "still playing after unlocking (state: $(state))"; fi
+fi
+
+if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time"; else pass "no crashes the whole time"; fi
+
+# for looking into a failure: what Sono and Android said
+adb logcat -d > "$OUT/logcat.txt"
+adb shell dumpsys media_session > "$OUT/media_session.txt"
+grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -n 80 || true
+# the run's own log is hard to get at from some places, so on a failure the last lines go in a note too
+if [ "$fails" -gt 0 ]; then
+  {
+    echo "== media session =="; grep -A3 "package=$PKG" "$OUT/media_session.txt" | head -n 8
+    echo "== log =="; grep -iE "$PKG|RustStdoutStderr|AndroidRuntime|chromium|Tauri" "$OUT/logcat.txt" | grep -viE "dex2oat|PackageManager" | tail -n 40
+  } | cut -c1-220 > "$OUT/summary.txt"
+  echo "::warning title=Phone test log::$(sed -e 's/%/%25/g' "$OUT/summary.txt" | awk '{printf "%s%%0A", $0}')"
+fi
+
+echo "$fails check(s) failed"
+exit $((fails > 0))
