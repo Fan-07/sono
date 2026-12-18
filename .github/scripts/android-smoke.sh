@@ -89,6 +89,7 @@ else
 
   # 5. headphone / lock-screen buttons, screen still off
   adb shell input keyevent KEYCODE_MEDIA_PAUSE
+  for i in 1 2 3 4 5; do sleep 1; echo "after pause +${i}s: pid=$(adb shell pidof "$PKG" | tr -d '\r') state=$(state)"; done
   if wait_state 2 10; then
     pass "pause from the headphone button"
   else
@@ -111,6 +112,11 @@ fi
 if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time"; else pass "no crashes the whole time"; fi
 
 # for looking into a failure: what Sono and Android said
+echo "== what Android did with Sono's process =="
+adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
+adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
+echo "== Sono's own lines =="
+adb logcat -d | grep -E " Sono *:|sono: " | tail -n 40 || true
 adb logcat -d > "$OUT/logcat.txt"
 adb shell dumpsys media_session > "$OUT/media_session.txt"
 grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -n 80 || true
