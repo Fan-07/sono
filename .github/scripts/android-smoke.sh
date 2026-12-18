@@ -93,19 +93,22 @@ else
   adb shell cmd media_session dispatch play
   if wait_state 3 10; then pass "play from the lock screen"; else fail "play from the lock screen (state: $(state))"; fi
 
-  # 6. the button on wired or Bluetooth headphones: a key press, through Android's own key handling
-  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  # 6. the button on wired or Bluetooth headphones (one button: play/pause)
+  # with the screen off, the emulator drops typed-in key presses before any app could see
+  # them, so there it's handed over the way Android hands over a real headset's press
+  adb shell cmd media_session dispatch play-pause
   if wait_state 2 10; then pass "headphone button pauses (screen off)"; else fail "headphone button pauses (screen off) (state: $(state))"; fi
-  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  adb shell cmd media_session dispatch play-pause
   if wait_state 3 10; then pass "headphone button plays again (screen off)"; else fail "headphone button plays again (screen off) (state: $(state))"; fi
+  # with the screen on, as a real key press, all the way through Android's key handling
   adb shell input keyevent KEYCODE_WAKEUP
   sleep 2
   adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
   if wait_state 2 10; then pass "headphone button pauses (screen on)"; else fail "headphone button pauses (screen on) (state: $(state))"; fi
-  adb shell cmd media_session dispatch play
-  wait_state 3 10 || true
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 3 10; then pass "headphone button plays again (screen on)"; else fail "headphone button plays again (screen on) (state: $(state))"; fi
 
-  # 6. back on: still there, still playing
+  # 7. unlocked: still there, still playing
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
   sleep 3
