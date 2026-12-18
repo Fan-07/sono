@@ -87,19 +87,23 @@ else
   sleep 25
   if alive && [ "$(state)" = 3 ]; then pass "keeps playing with the screen off"; else fail "keeps playing with the screen off (state: $(state))"; fi
 
-  # 5. headphone / lock-screen buttons, screen still off
-  adb shell input keyevent KEYCODE_MEDIA_PAUSE
-  for i in 1 2 3 4 5; do sleep 1; echo "after pause +${i}s: pid=$(adb shell pidof "$PKG" | tr -d '\r') state=$(state)"; done
-  if wait_state 2 10; then
-    pass "pause from the headphone button"
-  else
-    fail "pause from the headphone button (state: $(state))"
-    # the same press, handed straight to whichever app Android thinks is playing
-    adb shell cmd media_session dispatch pause
-    if wait_state 2 10; then echo "::warning title=Phone test::pause works when sent straight to Sono's media session"; fi
-  fi
-  adb shell input keyevent KEYCODE_MEDIA_PLAY
-  if wait_state 3 10; then pass "play from the headphone button"; else fail "play from the headphone button (state: $(state))"; fi
+  # 5. the lock screen's and notification's buttons (they talk to Sono's media session), screen still off
+  adb shell cmd media_session dispatch pause
+  if wait_state 2 10; then pass "pause from the lock screen"; else fail "pause from the lock screen (state: $(state))"; fi
+  adb shell cmd media_session dispatch play
+  if wait_state 3 10; then pass "play from the lock screen"; else fail "play from the lock screen (state: $(state))"; fi
+
+  # 6. the button on wired or Bluetooth headphones: a key press, through Android's own key handling
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 2 10; then pass "headphone button pauses (screen off)"; else fail "headphone button pauses (screen off) (state: $(state))"; fi
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 3 10; then pass "headphone button plays again (screen off)"; else fail "headphone button plays again (screen off) (state: $(state))"; fi
+  adb shell input keyevent KEYCODE_WAKEUP
+  sleep 2
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 2 10; then pass "headphone button pauses (screen on)"; else fail "headphone button pauses (screen on) (state: $(state))"; fi
+  adb shell cmd media_session dispatch play
+  wait_state 3 10 || true
 
   # 6. back on: still there, still playing
   adb shell input keyevent KEYCODE_WAKEUP
@@ -115,6 +119,8 @@ if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time
 echo "== what Android did with Sono's process =="
 adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
 adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
+echo "== who gets the media buttons =="
+adb logcat -d | grep -E "Media button session|MediaSessionService|MediaSessionStack|PhoneWindowManager.*(MEDIA|media)" | tail -n 30 || true
 echo "== Sono's own lines =="
 adb logcat -d | grep -E " Sono *:|sono: " | tail -n 40 || true
 adb logcat -d > "$OUT/logcat.txt"
