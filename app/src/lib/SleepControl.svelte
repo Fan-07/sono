@@ -7,6 +7,8 @@
   import Icon from "./Icon.svelte";
   import { CHOICES, left } from "./sleep";
 
+  /** Which way the panel opens: up (from a bar at the bottom) or down (from the top of a screen). */
+  let { drop = "up" }: { drop?: "up" | "down" } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
   let view = $state<SleepView>({ ends_at: null, end_of_song: false });
@@ -56,7 +58,7 @@
     {#if on}<span class="left">{view.end_of_song ? "Song" : label}</span>{/if}
   </button>
   {#if open}
-    <div class="bubble" role="group" aria-label="Sleep timer">
+    <div class="bubble" class:down={drop === "down"} role="group" aria-label="Sleep timer">
       <div class="head">
         <span class="title">Sleep timer</span>
         {#if on}<button class="btn tonal small" onclick={() => set(null)}>Turn off</button>{/if}
@@ -79,10 +81,10 @@
 <style>
   .sleep { position: relative; }
   .moon {
-    height: 32px; min-width: 32px; padding: 0 8px; border-radius: var(--pill);
+    height: 40px; min-width: 40px; padding: 0 10px; border-radius: var(--pill);
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
-    color: var(--ink-2); background: transparent; border: 1px solid var(--line);
+    color: var(--ink-2); background: transparent; border: 1px solid transparent;
     transition: background 160ms var(--ease), color 160ms var(--ease);
   }
   .moon:hover, .moon.open { background: var(--surface-3); color: var(--ink); }
@@ -96,6 +98,7 @@
     animation: pop 200ms var(--ease-out);
     z-index: 20;
   }
+  .bubble.down { bottom: auto; top: calc(100% + 10px); left: auto; right: -8px; translate: none; }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
   @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
   .head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }

@@ -10,11 +10,15 @@
   import SpeedControl from "../lib/SpeedControl.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
+  import * as sp from "../lib/speed";
   import { closeOnBack } from "../lib/back.svelte";
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
+  import { zoomTo } from "../lib/zoom";
 
   let queueOpen = $state(false);
+  let fullBtn = $state<HTMLButtonElement>();
+  const openFull = () => zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
   /** Phones: how far the song's name is being swiped (to skip). */
   let pull = $state(0);
   closeOnBack(() => queueOpen, () => (queueOpen = false));
@@ -42,7 +46,7 @@
     // arrows belong to whatever has focus when it uses them itself: the Up next list scrolls,
     // menus move between items, sliders slide
     if (e.key.startsWith("Arrow") && el.closest(".queue, [role=menu], [role=slider], [role=listbox], select")) return;
-    if (e.key === "f" || e.key === "F") app.fullscreenVis = true;
+    if (e.key === "f" || e.key === "F") zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
     else if (e.key === "ArrowUp" && t) app.setVolume(Math.min(1, Math.round((s.volume + 0.05) * 100) / 100));
     else if (e.key === "ArrowDown" && t) app.setVolume(Math.max(0, Math.round((s.volume - 0.05) * 100) / 100));
     else if (e.key === "N" && e.shiftKey) app.skip(1);
@@ -54,14 +58,17 @@
 
 <svelte:window onkeydown={onkey} />
 
-<section class="listen" class:empty={!t}>
+<section class="listen" class:empty={!t} data-zoom="player">
   <div class="top">
-    <button class="icon-btn" onclick={() => (app.fullscreenVis = true)} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
+    {#if t}<SleepControl drop="down" />{/if}
+    <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
       <Icon name="expand" />
     </button>
     {#if t}
-      <button class="icon-btn" class:on={queueOpen} onclick={() => (queueOpen = !queueOpen)} aria-label="Up next" title="Up next">
+      <!-- speed lives in the queue; when it isn't normal the button says so -->
+      <button class="icon-btn qbtn" class:on={queueOpen} onclick={() => (queueOpen = !queueOpen)} aria-label="Up next and speed" title="Up next and speed">
         <Icon name="queue" />
+        {#if (s.speed ?? 1) !== 1}<span class="spd">{sp.label(s.speed)}</span>{/if}
       </button>
     {/if}
   </div>
@@ -75,8 +82,8 @@
     <div class="now" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
       <Cover id={t.album_id} size="72px" radius="18px" />
       <div class="meta">
-        <h1 class="title" title={t.title}>{t.title}</h1>
-        <div class="by">{t.artist}<span class="sep"></span>{t.album}</div>
+        <h1 class="title">{t.title}</h1>
+        <div class="by">{t.artist}{#if t.album}<span class="sep"></span>{t.album}{/if}</div>
       </div>
       {#if s.hidden}
         <button
@@ -95,23 +102,21 @@
 
     <Squiggle {position} duration={s.duration} playing={s.playing} onseek={(x) => api.seek(x)} />
 
+    <!-- the same row Spotify (and most players) use: shuffle, previous, play, next, repeat -->
     <div class="controls">
-      <div class="side">
-        <button class="icon-btn" class:on={s.shuffle} aria-pressed={s.shuffle} onclick={() => app.apply(api.setShuffle(!s.shuffle))} title={s.shuffle ? "Shuffle on" : "Shuffle off"}>
-          <Icon name="shuffle" />
-        </button>
-        <button class="icon-btn" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} title={repeatLabel[s.repeat]}>
-          <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} />
-        </button>
-        <SpeedControl />
-        <SleepControl />
-      </div>
+      <div class="side"></div>
       <div class="main">
-        <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={26} /></button>
-        <button class="play" class:playing={s.playing} onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
+        <button class="mode" class:on={s.shuffle} aria-pressed={s.shuffle} onclick={() => app.apply(api.setShuffle(!s.shuffle))} aria-label="Shuffle" title={s.shuffle ? "Shuffle on" : "Shuffle off"}>
+          <Icon name="shuffle" size={22} />
+        </button>
+        <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={28} /></button>
+        <button class="play" onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
           <Icon name={s.playing ? "pause" : "play"} size={30} />
         </button>
-        <button class="skip" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={26} /></button>
+        <button class="skip" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={28} /></button>
+        <button class="mode" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} aria-label={repeatLabel[s.repeat]} title={repeatLabel[s.repeat]}>
+          <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} size={22} />
+        </button>
       </div>
       <div class="side right">
         <VolumeControl />
@@ -154,6 +159,10 @@
           <p class="muted qempty">This is the last song in the queue.</p>
         {/each}
       </div>
+      <div class="qfoot">
+        <span class="qlabel">Playback speed</span>
+        <SpeedControl align="right" />
+      </div>
     </aside>
   {/if}
 </section>
@@ -166,42 +175,56 @@
     padding: 20px 44px 32px;
     gap: 18px;
     position: relative;
+    background: var(--surface); /* solid, so it reads as one box when it grows out of the song bar */
   }
-  .top { display: flex; justify-content: flex-end; gap: 4px; min-height: 40px; }
+  .top { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-height: 40px; }
   .stage { flex: 1; min-height: 140px; padding: 0 8px; }
   .listen.empty .stage { flex: 1.2; opacity: 0.9; }
 
   .now { display: flex; align-items: center; gap: 20px; min-width: 0; }
   .meta { min-width: 0; }
+  /* the whole name, however long: it wraps instead of being cut off */
   .title {
     font-size: clamp(28px, 3.6vw, 44px);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
   }
-  .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; overflow-wrap: anywhere; }
   .sep { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); margin: 0 10px 3px; }
 
   .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
   .side { display: flex; gap: 6px; align-items: center; }
   .side.right { justify-content: flex-end; }
-  .main { display: flex; align-items: center; gap: 18px; }
+  .main { display: flex; align-items: center; gap: 14px; }
+  /* plain icons for previous/next, a round play button in the middle, and shuffle/repeat at
+     the ends with a small dot under them when they're on */
   .skip {
-    width: 56px; height: 56px; border-radius: var(--pill); display: grid; place-items: center;
-    background: var(--surface-3); color: var(--ink);
-    transition: border-radius 220ms var(--ease), transform 160ms var(--ease);
+    width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+    color: var(--ink);
+    transition: background 160ms var(--ease), transform 160ms var(--ease);
   }
-  .skip:active { border-radius: 16px; transform: scale(0.96); }
-  /* The play button changes shape with state, the way Pixel's does: round when paused,
-     a soft square while playing. */
+  .skip:hover { background: var(--surface-3); }
+  .skip:active, .mode:active { transform: scale(0.92); }
   .play {
-    width: 88px; height: 72px; display: grid; place-items: center;
+    width: 72px; height: 72px; display: grid; place-items: center;
     background: var(--ink); color: var(--on-ink);
-    border-radius: 36px;
-    transition: border-radius 320ms var(--ease), transform 160ms var(--ease);
+    border-radius: 50%;
+    transition: transform 160ms var(--ease);
   }
-  .play.playing { border-radius: 22px; }
-  .play:active { transform: scale(0.96); }
+  .play:hover { transform: scale(1.04); }
+  .play:active { transform: scale(0.95); }
+  .mode {
+    position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+    color: var(--ink-3);
+    transition: color 160ms var(--ease), transform 160ms var(--ease);
+  }
+  .mode:hover { color: var(--ink); }
+  .mode.on { color: var(--ink); }
+  .mode.on::after {
+    content: ""; position: absolute; bottom: 2px; left: 50%; translate: -50% 0;
+    width: 4px; height: 4px; border-radius: 50%; background: var(--red);
+  }
 
   .skip.busy { animation: blink 0.9s var(--ease) infinite; }
   @keyframes blink { 50% { opacity: 0.4; } }
@@ -226,6 +249,16 @@
   .qhead { display: flex; justify-content: space-between; align-items: center; padding: 14px 12px 6px 22px; }
   .qtitle { font-weight: 600; font-size: 16px; }
   .qlist { padding: 0 8px 12px; flex: 1; }
+  .qbtn { position: relative; }
+  .spd {
+    position: absolute; top: -2px; right: -6px; padding: 1px 5px; border-radius: var(--pill);
+    background: var(--ink); color: var(--on-ink); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .qfoot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px 14px 22px; border-top: 1px solid var(--line);
+  }
+  .qlabel { font-size: 14px; color: var(--ink-2); }
   .secret {
     margin-left: auto;
     align-self: center;
@@ -270,9 +303,11 @@
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
     .now { gap: 14px; }
-    /* play / skip get their own row; shuffle, repeat and speed sit under them with volume */
-    .controls { grid-template-columns: 1fr auto; row-gap: 12px; }
-    .main { grid-column: 1 / -1; justify-content: center; }
+    /* the five buttons get the whole width; volume sits under them */
+    .controls { grid-template-columns: 1fr; row-gap: 12px; }
+    .controls > .side:first-child { display: none; }
+    .main { justify-content: space-between; gap: 4px; }
+    .side.right { justify-content: center; }
     .queue { width: auto; left: 8px; right: 8px; }
     .actions { flex-wrap: wrap; }
   }
@@ -291,7 +326,7 @@
     .title { font-size: 22px; }
     .by { font-size: 13px; margin-top: 2px; }
     .skip { width: 46px; height: 46px; }
-    .play { width: 72px; height: 56px; }
+    .play { width: 60px; height: 60px; }
     .controls { row-gap: 6px; }
     .side.right { display: none; } /* volume: the phone's own buttons do it */
   }

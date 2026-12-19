@@ -4,6 +4,7 @@
 //!
 //! The interface may not be up yet when they arrive (Sono was started *by* opening them), so
 //! they wait here until it asks; `sono://opened` tells an interface that's already running.
+#![cfg_attr(mobile, allow(dead_code))] // (phones only ask; nothing on a phone adds)
 
 use std::path::PathBuf;
 use std::sync::Mutex;

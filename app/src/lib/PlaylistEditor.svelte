@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Edit a playlist's name, description, emoji and picture. Also where it's deleted.
+  // Edit a playlist's name, description and picture. Also where it's deleted.
   import type { Playlist } from "./webapi";
   import { web, squareImage } from "./web.svelte";
   import { app } from "./store.svelte";
@@ -11,7 +11,6 @@
 
   let name = $state("");
   let description = $state("");
-  let icon = $state("");
   let picture = $state<string | null>(null);
   let sureDelete = $state(false);
   let fileInput = $state<HTMLInputElement>();
@@ -19,11 +18,8 @@
   $effect.pre(() => {
     name = playlist.name;
     description = playlist.description;
-    icon = playlist.icon || "🎵";
     picture = playlist.picture;
   });
-
-  const emojis = ["🎵", "🎧", "🔥", "🌙", "☀️", "🌧️", "🌊", "🌸", "🍂", "❄️", "💜", "🖤", "⚡", "🚗", "🏃", "🧘", "📚", "☕", "🎮", "🎉", "😴", "💔", "🎸", "🎹", "🥁", "🎤", "🎻", "🪩", "🌌", "🍕"];
 
   async function pick(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
@@ -38,7 +34,7 @@
   }
 
   async function save() {
-    const all = await web.save({ ...playlist, name: name.trim() || "New playlist", description: description.trim(), icon: icon.trim() || "🎵", picture });
+    const all = await web.save({ ...playlist, name: name.trim() || "New playlist", description: description.trim(), picture });
     if (all) onclose();
   }
   async function del() {
@@ -69,7 +65,7 @@
     <div class="top">
       <div class="pic">
         <button type="button" class="picbtn" onclick={() => fileInput?.click()} title="Choose a picture">
-          <PlaylistArt playlist={{ id: playlist.id, icon, picture }} size="148px" radius="var(--r-l)" />
+          <PlaylistArt playlist={{ id: playlist.id, name, picture }} size="148px" radius="var(--r-l)" />
           <span class="over"><Icon name="image" size={22} />{picture ? "Change" : "Add picture"}</span>
         </button>
         {#if picture}
@@ -80,15 +76,6 @@
       <div class="fields">
         <label>Name<input class="field" bind:value={name} placeholder="My playlist" maxlength="80" /></label>
         <label>Description<textarea class="field" bind:value={description} placeholder="Optional" rows="3" maxlength="300"></textarea></label>
-      </div>
-    </div>
-    <div class="iconpick">
-      <span class="lbl">Icon <span class="faint">(shown when there's no picture)</span></span>
-      <div class="emojis">
-        {#each emojis as e}
-          <button type="button" class:sel={icon === e} onclick={() => (icon = e)} aria-label="Icon {e}">{e}</button>
-        {/each}
-        <input class="own" bind:value={icon} maxlength="4" aria-label="Your own emoji" title="Or type any emoji" />
       </div>
     </div>
     <div class="btns">
@@ -120,14 +107,8 @@
   }
   .picbtn:hover .over, .picbtn:focus-visible .over { opacity: 1; }
   .fields { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  label, .lbl { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 13px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 13px; }
   textarea.field { min-height: 80px; }
-  .emojis { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-  .emojis button { width: 38px; height: 38px; border-radius: 12px; font-size: 20px; display: grid; place-items: center; }
-  .emojis button:hover { background: var(--surface-3); }
-  .emojis button.sel { background: var(--ink); }
-  .own { width: 64px; height: 38px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); text-align: center; font-size: 18px; outline: none; }
-  .own:focus { border-color: var(--ink); }
   .btns { display: flex; gap: 8px; align-items: center; }
   .grow { flex: 1; }
   .danger { color: var(--red); }

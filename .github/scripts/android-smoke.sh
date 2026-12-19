@@ -17,10 +17,13 @@ fail() { echo "FAIL: $1"; echo "::error title=Phone test::FAIL $1"; fails=$((fai
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 
 # The media session's state, as Android itself sees it: 3 = playing, 2 = paused.
+# (newer Androids write it as "state=PLAYING(3)", older ones as "state=3")
 state() {
   adb shell dumpsys media_session | awk -v pkg="$PKG" '
     $0 ~ "package=" pkg { mine = 1 }
-    mine && /state=PlaybackState/ { if (match($0, /state=[0-9]+/)) { print substr($0, RSTART + 6, RLENGTH - 6); exit } }'
+    mine && /PlaybackState *\{/ {
+      if (match($0, /\{state=[A-Z_]*\(?[0-9]+/)) { s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); print s; exit }
+    }'
 }
 # Waits up to $2 seconds for the state to become $1.
 wait_state() {
@@ -45,15 +48,15 @@ if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens wit
 # 2. "Open with Sono" from another app: a song the phone's media library knows about
 python3 - "$OUT/sono-test.wav" <<'EOF'
 import math, struct, sys, wave
-rate, secs = 44100, 90
+rate, secs = 22050, 300
 with wave.open(sys.argv[1], "wb") as w:
-    w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
     frames = bytearray()
     for i in range(rate * secs):
         t = i / rate
         f = 220 * (1 + (int(t) % 4) / 4)  # a little tune, so it isn't one flat beep
         v = int(9000 * math.sin(2 * math.pi * f * t))
-        frames += struct.pack("<hh", v, v)
+        frames += struct.pack("<h", v)
     w.writeframes(bytes(frames))
 EOF
 adb push "$OUT/sono-test.wav" /sdcard/Music/sono-test.wav > /dev/null
@@ -84,13 +87,28 @@ else
   sleep 25
   if alive && [ "$(state)" = 3 ]; then pass "keeps playing with the screen off"; else fail "keeps playing with the screen off (state: $(state))"; fi
 
-  # 5. headphone / lock-screen buttons, screen still off
-  adb shell input keyevent KEYCODE_MEDIA_PAUSE
-  if wait_state 2 10; then pass "pause from the lock screen / headphones"; else fail "pause from the lock screen / headphones (state: $(state))"; fi
-  adb shell input keyevent KEYCODE_MEDIA_PLAY
-  if wait_state 3 10; then pass "play from the lock screen / headphones"; else fail "play from the lock screen / headphones (state: $(state))"; fi
+  # 5. the lock screen's and notification's buttons (they talk to Sono's media session), screen still off
+  adb shell cmd media_session dispatch pause
+  if wait_state 2 10; then pass "pause from the lock screen"; else fail "pause from the lock screen (state: $(state))"; fi
+  adb shell cmd media_session dispatch play
+  if wait_state 3 10; then pass "play from the lock screen"; else fail "play from the lock screen (state: $(state))"; fi
 
-  # 6. back on: still there, still playing
+  # 6. the button on wired or Bluetooth headphones (one button: play/pause)
+  # with the screen off, the emulator drops typed-in key presses before any app could see
+  # them, so there it's handed over the way Android hands over a real headset's press
+  adb shell cmd media_session dispatch play-pause
+  if wait_state 2 10; then pass "headphone button pauses (screen off)"; else fail "headphone button pauses (screen off) (state: $(state))"; fi
+  adb shell cmd media_session dispatch play-pause
+  if wait_state 3 10; then pass "headphone button plays again (screen off)"; else fail "headphone button plays again (screen off) (state: $(state))"; fi
+  # with the screen on, as a real key press, all the way through Android's key handling
+  adb shell input keyevent KEYCODE_WAKEUP
+  sleep 2
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 2 10; then pass "headphone button pauses (screen on)"; else fail "headphone button pauses (screen on) (state: $(state))"; fi
+  adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE
+  if wait_state 3 10; then pass "headphone button plays again (screen on)"; else fail "headphone button plays again (screen on) (state: $(state))"; fi
+
+  # 7. unlocked: still there, still playing
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
   sleep 3
@@ -101,6 +119,13 @@ fi
 if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time"; else pass "no crashes the whole time"; fi
 
 # for looking into a failure: what Sono and Android said
+echo "== what Android did with Sono's process =="
+adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
+adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
+echo "== who gets the media buttons =="
+adb logcat -d | grep -E "Media button session|MediaSessionService|MediaSessionStack|PhoneWindowManager.*(MEDIA|media)" | tail -n 30 || true
+echo "== Sono's own lines =="
+adb logcat -d | grep -E " Sono *:|sono: " | tail -n 40 || true
 adb logcat -d > "$OUT/logcat.txt"
 adb shell dumpsys media_session > "$OUT/media_session.txt"
 grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -n 80 || true
@@ -108,7 +133,8 @@ grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -
 if [ "$fails" -gt 0 ]; then
   {
     echo "== media session =="; grep -A3 "package=$PKG" "$OUT/media_session.txt" | head -n 8
-    echo "== log =="; grep -iE "$PKG|RustStdoutStderr|AndroidRuntime|chromium|Tauri" "$OUT/logcat.txt" | grep -viE "dex2oat|PackageManager" | tail -n 40
+    grep -iE "media button session|Media key|Sessions Stack" -A2 "$OUT/media_session.txt" | head -n 8
+    echo "== log =="; grep -E "Sono|RustStdoutStderr|AndroidRuntime|MediaSessionService|MediaButton|$PKG" "$OUT/logcat.txt" | grep -viE "dex2oat|PackageManager|AudioMediaPlayerWrapper" | tail -n 40
   } | cut -c1-220 > "$OUT/summary.txt"
   echo "::warning title=Phone test log::$(sed -e 's/%/%25/g' "$OUT/summary.txt" | awk '{printf "%s%%0A", $0}')"
 fi
