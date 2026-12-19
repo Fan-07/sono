@@ -24,6 +24,7 @@
   import { web } from "./lib/web.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
+  import { zoomTo } from "./lib/zoom";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -172,7 +173,7 @@
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n}
-      <button class="dest" aria-label={n.label} aria-current={app.screen === n.id ? "page" : undefined} onclick={() => (app.screen = n.id)}>
+      <button class="dest" aria-label={n.label} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : (app.screen = n.id))}>
         <span class="pill"><Icon name={n.icon} /></span>
         <span class="label">{n.label}</span>
       </button>
@@ -186,7 +187,7 @@
     <button class="dest" aria-label="Settings" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
       title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : undefined}>
       <span class="pill">
-        <Icon name="settings" />
+        <Icon name="gear" />
         {#if app.update || app.updated}<span class="badge" aria-label="Update available"></span>{/if}
       </span>
       <span class="label">Settings</span>
@@ -242,7 +243,10 @@
 
 <style>
   .shell { display: grid; grid-template-columns: var(--rail) 1fr; height: 100vh; }
-  .shell.under { visibility: hidden; }
+  /* hidden once the fullscreen visualizer has finished growing over it */
+  .shell.under { animation: hide 0s 450ms forwards; }
+  @keyframes hide { to { visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) { .shell.under { animation: none; visibility: hidden; } }
   .rail {
     display: flex;
     flex-direction: column;

@@ -213,3 +213,12 @@ h1 {
   input, textarea, select { font-size: max(16px, 1em); }
 }
 
+
+/* The player growing out of the song bar / Listen button (lib/zoom.ts): the box grows, and
+   the player shows through it at its real size, anchored at the bottom where the controls are */
+::view-transition-group(sono-zoom) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+::view-transition-image-pair(sono-zoom) { overflow: clip; border-radius: var(--r-m); }
+::view-transition-old(sono-zoom), ::view-transition-new(sono-zoom) { height: 100%; width: 100%; object-fit: none; object-position: 50% 100%; }
+::view-transition-old(sono-zoom) { animation-duration: 140ms; }
+::view-transition-new(sono-zoom) { animation-duration: 260ms; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; }

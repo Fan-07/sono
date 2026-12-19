@@ -7,11 +7,13 @@
   import VolumeControl from "./VolumeControl.svelte";
   import { buzz, phone } from "./platform";
   import { swipe } from "./swipe";
+  import { zoomTo } from "./zoom";
 
   const t = $derived(app.status.track);
   const duration = $derived(app.status.duration);
   const position = $derived(app.frame.position || app.status.position);
   let bar = $state<HTMLDivElement>();
+  let box = $state<HTMLDivElement>();
   let dragging = $state<number | null>(null);
   let hover = $state<number | null>(null);
   const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
@@ -50,9 +52,9 @@
 </script>
 
 {#if t}
-  <div class="mini">
+  <div class="mini" bind:this={box}>
     <!-- phones: swipe the song sideways to skip, like on Listen -->
-    <button class="who" onclick={() => (app.screen = "listen")} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
+    <button class="who" onclick={() => zoomTo(box, "player", () => (app.screen = "listen"))} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
       <Cover id={t.album_id} size="44px" radius="12px" />
       <span class="text">
         <span class="title">{t.title}</span>
