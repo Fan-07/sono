@@ -1,0 +1,6 @@
+# Sono's shared index (see supabase/functions/catalog). Project: qqbisizzjvbghhagzxut.
+project_id = "sono"
+
+[functions.catalog]
+# the app calls it without a key: it does its own checks and only uses the service role inside
+verify_jwt = false
