@@ -22,7 +22,11 @@ export type Playlist = {
   items: PItem[]; source: string | null; created: number;
   /** Something to know about how it was imported. */
   note?: string | null;
+  /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
+  offline?: boolean;
 };
+/** How far a playlist's download has got (see web.rs OfflineProgress). */
+export type OfflineProgress = { id: string; done: number; total: number; failed: number; running: boolean };
 /** found: songs that play (in full or as a preview); full: in full. */
 export type ImportProgress = { done: number; total: number; found: number; full: number };
 /** What a taste transfer code brought in. */
@@ -80,6 +84,14 @@ export const webapi = {
   /** Leave playlists and history under a short code for another device. */
   transferSend: () => invoke<string>("transfer_send"),
   transferReceive: (code: string) => invoke<Received>("transfer_receive", { code }),
+  /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
+  downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
+  undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
+  offlineProgress: () => invoke<OfflineProgress[]>("playlists_offline"),
+  /** "Save for offline" on a streaming-only song (kept inside the app). */
+  keep: (track: WebTrack) => invoke<void>("web_keep", { track }),
+  unkeep: (id: string) => invoke<void>("web_unkeep", { id }),
+  kept: () => invoke<string[]>("web_kept"),
 };
 
 /** A playlist entry's state: plays from a file, plays in full from the web, plays a

@@ -28,24 +28,30 @@
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
-    if (!open) return { playable: 0, missing: 0, previews: 0, length: 0 };
-    let playable = 0, missing = 0, previews = 0, length = 0;
+    if (!open) return { playable: 0, missing: 0, previews: 0, length: 0, online: 0 };
+    let playable = 0, missing = 0, previews = 0, length = 0, online = 0;
     for (const i of open.items) {
       const k = itemKind(i);
       if (k === "missing") missing++;
       else playable++;
       if (k === "preview") previews++;
+      if (k === "web") online++;
       length += i.duration || i.web?.duration || 0;
     }
-    return { playable, missing, previews, length };
+    return { playable, missing, previews, length, online };
   });
   const playingId = $derived(app.status.track?.id);
 
-  // offline: which online songs here can still play (downloaded, or in the cache)
+  // a downloaded playlist's download: how far along it is
+  const dl = $derived(open ? web.offline[open.id] : undefined);
+  const dlDone = $derived(!!open?.offline && !!dl && dl.done >= dl.total);
+
+  // offline (or downloaded): which online songs here can play with no internet
   let ready = $state<Set<string> | null>(null);
   $effect(() => {
     const p = open;
-    if (net.online || !p) {
+    void dl?.done; // check again as songs arrive
+    if ((net.online && !p?.offline) || !p) {
       ready = null;
       return;
     }
@@ -134,6 +140,12 @@
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
+            {#if stats.online}
+              <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
+                <Icon name={dlDone ? "check" : "save"} size={18} />
+                {#if !open.offline}Download{:else if dl && dl.done < dl.total}{dl.running ? `Downloading ${dl.done} of ${dl.total}` : `Downloaded ${dl.done} of ${dl.total}`}{:else}Downloaded{/if}
+              </button>
+            {/if}
             {#if stats.missing || stats.previews}
               <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
             {/if}
@@ -141,6 +153,9 @@
         </div>
       </header>
 
+      {#if open.offline && dl?.running && dl.total}
+        <div class="progress" title="Downloading {dl.done} of {dl.total}"><div class="fill" style="width:{(dl.done / dl.total) * 100}%"></div></div>
+      {/if}
       {#if web.importing && web.importing.total}
         <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
       {/if}
@@ -155,7 +170,8 @@
           {#each open.items as it, n (n + rowId(it))}
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
-            {@const away = (kind === "web" || kind === "preview") && !!ready && !ready.has(it.web!.id)}
+            {@const away = (kind === "web" || kind === "preview") && !net.online && !!ready && !ready.has(it.web!.id)}
+            {@const kept = kind === "web" && !!open.offline && !!ready?.has(it.web!.id)}
             <li
               class:over={dragOver === n && dragFrom !== null && dragFrom > n}
               class:under={dragOver === n && dragFrom !== null && dragFrom < n}
@@ -180,7 +196,7 @@
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
                 <span class="where">
-                  {#if kind === "missing"}Not found{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
+                  {#if kind === "missing"}Not found{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -320,6 +336,7 @@
   .current .st { font-weight: 700; }
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .where { flex: 0.7; min-width: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kept { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
   .td { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
   .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
   li:hover .acts, .acts:focus-within { opacity: 1; }

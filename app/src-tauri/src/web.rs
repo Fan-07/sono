@@ -4,8 +4,14 @@
 //! Online songs play from a cache: the first time one plays it's downloaded into the cache
 //! folder, then it plays like any file. The next song in the queue is fetched ahead of time.
 //! "Download" keeps a song for good, in Music/Sono, and adds it to the library.
+//!
+//! Playlists can be downloaded too, whole: every online song in them is kept in full in a
+//! folder of Sono's own ("offline"), so the playlist plays with no internet, screen locked
+//! or not. Songs whose artist only allows streaming are kept there as well, inside the app
+//! only (like the libraries' own apps do), never as a file to take away. New songs added
+//! to a downloaded playlist are fetched too, and removing the download frees the room.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -56,6 +62,8 @@ pub struct Playlist {
     /// Something to know about the import (like only the first 100 songs being shared).
     pub note: Option<String>,
     pub created: u64,
+    /// Downloaded: every online song in it is kept for offline (see the top of this file).
+    pub offline: bool,
 }
 
 pub struct WebState {
@@ -65,6 +73,13 @@ pub struct WebState {
     playlists_path: PathBuf,
     cache_dir: PathBuf,
     music_dir: PathBuf,
+    /// Songs kept for offline by downloading a playlist (or "Save for offline" on a song).
+    offline_dir: PathBuf,
+    /// Songs saved for offline one at a time, by id: removing a playlist's download leaves them.
+    kept: Mutex<Vec<String>>,
+    kept_path: PathBuf,
+    /// Playlists being downloaded right now, by id.
+    jobs: Mutex<HashSet<String>>,
     /// Cover art fetched this session, by album id.
     art: Mutex<HashMap<String, Option<String>>>,
     /// Where the art is for songs that searches turned up, by song id.
@@ -94,6 +109,10 @@ impl WebState {
             playlists_path,
             cache_dir: data_dir.join("stream-cache"),
             music_dir,
+            offline_dir: data_dir.join("offline"),
+            kept: Mutex::new(read(&data_dir.join("offline").join("kept.json")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            kept_path: data_dir.join("offline").join("kept.json"),
+            jobs: Mutex::new(HashSet::new()),
             art: Mutex::new(HashMap::new()),
             seen_art: Mutex::new(HashMap::new()),
             search_seq: AtomicU64::new(0),
@@ -228,11 +247,24 @@ fn saved_path(st: &WebState, t: &WebTrack) -> PathBuf {
     st.music_dir.join(online::file_name_for(t))
 }
 
+/// Where a song kept for offline lives: a folder per song, like the cache.
+fn offline_path(st: &WebState, t: &WebTrack) -> PathBuf {
+    st.offline_dir.join(library::id_of(&t.id)).join(online::file_name_for(t))
+}
+
+/// Your own copy of an online song, if there is one: downloaded to Music/Sono, or kept for
+/// offline.
+fn local_copy(st: &WebState, t: &WebTrack) -> Option<PathBuf> {
+    [saved_path(st, t), offline_path(st, t)].into_iter().find(|p| p.is_file())
+}
+
 /// A queue entry for an online song. A song you downloaded plays from your copy, so it
 /// plays offline from playlists and Discover too, not just from the library.
 pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
-    let saved = saved_path(st, t);
-    let (path, url) = if saved.is_file() { (saved, None) } else { (cache_path(st, t), Some(t.stream.clone())) };
+    let (path, url) = match local_copy(st, t) {
+        Some(p) => (p, None),
+        None => (cache_path(st, t), Some(t.stream.clone())),
+    };
     QItem {
         id: t.id.clone(),
         path,
@@ -251,7 +283,7 @@ pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
 /// cache from playing them), by id.
 #[tauri::command]
 pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec<String> {
-    tracks.into_iter().filter(|t| saved_path(&web, t).is_file() || cache_path(&web, t).is_file()).map(|t| t.id).collect()
+    tracks.into_iter().filter(|t| local_copy(&web, t).is_some() || cache_path(&web, t).is_file()).map(|t| t.id).collect()
 }
 
 fn source_name(s: &str) -> &str {
@@ -424,32 +456,31 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     if let Some(hit) = web.art.lock().unwrap().get(album_id) {
         return Some(hit.clone());
     }
-    let url = web
-        .seen_art
-        .lock()
-        .unwrap()
-        .get(id)
-        .cloned()
-        .or_else(|| {
-            let q = app.state::<AppState>();
-            let q = q.queue.lock().unwrap();
-            q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
-        })
-        .or_else(|| app.try_state::<crate::history::History>().and_then(|h| h.art_of(id)))
-        .or_else(|| {
-            let pl = web.playlists.lock().unwrap();
-            pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
-        });
-    let Some(url) = url else {
-        web.art.lock().unwrap().insert(album_id.to_string(), None);
-        return Some(None);
-    };
+    let url = web.seen_art.lock().unwrap().get(id).cloned().or_else(|| {
+        let q = app.state::<AppState>();
+        let q = q.queue.lock().unwrap();
+        q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
+    })
+    .or_else(|| app.try_state::<crate::history::History>().and_then(|h| h.art_of(id)))
+    .or_else(|| {
+        let pl = web.playlists.lock().unwrap();
+        pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
+    });
     // fetched before, maybe in an earlier session: it's on disk, and shows offline too
-    let on_disk = art_path(&web, &url);
-    if let Some(data) = std::fs::read_to_string(&on_disk).ok().filter(|d| d.starts_with("data:image/")) {
+    let on_disk = url.as_ref().map(|u| art_path(&web, u));
+    if let Some(data) = on_disk.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).filter(|d| d.starts_with("data:image/")) {
         web.art.lock().unwrap().insert(album_id.to_string(), Some(data.clone()));
         return Some(Some(data));
     }
+    // a song kept for offline has its cover inside it (the cache may have dropped the picture)
+    if let Some(data) = kept_cover(&web, id) {
+        web.art.lock().unwrap().insert(album_id.to_string(), Some(data.clone()));
+        return Some(Some(data));
+    }
+    let (Some(url), Some(on_disk)) = (url, on_disk) else {
+        web.art.lock().unwrap().insert(album_id.to_string(), None);
+        return Some(None);
+    };
     if !crate::connection::is_online() {
         return Some(None); // not remembered as missing: it's tried again once we're back online
     }
@@ -465,6 +496,14 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     }
     web.art.lock().unwrap().insert(album_id.to_string(), data.clone());
     Some(data)
+}
+
+/// The cover written into a song kept for offline, as a `data:` URL.
+fn kept_cover(web: &WebState, id: &str) -> Option<String> {
+    let dir = web.offline_dir.join(library::id_of(id));
+    let file = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.is_file() && p.extension().is_some_and(|e| e != "part"))?;
+    let jpeg = library::cover_thumb(&file, 512)?;
+    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
 }
 
 /// Where a cover picture is kept: in the cache folder, so it's cleared out along with songs
@@ -892,6 +931,8 @@ pub fn playlist_save(web: State<'_, WebState>, mut playlist: Playlist) -> Res<Ve
             playlist.created = now_secs();
             all.insert(0, playlist);
         } else if let Some(p) = all.iter_mut().find(|p| p.id == playlist.id) {
+            // (only Download / Remove download change this)
+            playlist.offline = p.offline;
             *p = playlist;
         } else {
             all.insert(0, playlist);
@@ -903,14 +944,18 @@ pub fn playlist_save(web: State<'_, WebState>, mut playlist: Playlist) -> Res<Ve
 
 #[tauri::command]
 pub fn playlist_delete(web: State<'_, WebState>, id: String) -> Res<Vec<Playlist>> {
+    let gone = web.playlists.lock().unwrap().iter().find(|p| p.id == id).cloned();
     web.playlists.lock().unwrap().retain(|p| p.id != id);
     web.save_playlists()?;
+    if let Some(p) = gone.filter(|p| p.offline) {
+        forget_unneeded(&web, &p);
+    }
     Ok(web.playlists.lock().unwrap().clone())
 }
 
-/// Add songs to the end of a playlist.
+/// Add songs to the end of a playlist. A downloaded playlist downloads them too.
 #[tauri::command]
-pub fn playlist_add(web: State<'_, WebState>, st: State<'_, AppState>, id: String, local_ids: Vec<String>, tracks: Vec<WebTrack>) -> Res<Vec<Playlist>> {
+pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppState>, id: String, local_ids: Vec<String>, tracks: Vec<WebTrack>) -> Res<Vec<Playlist>> {
     let mut new: Vec<PItem> = {
         let lib = st.library.lock().unwrap();
         lib.tracks_by_ids(&local_ids)
@@ -941,6 +986,9 @@ pub fn playlist_add(web: State<'_, WebState>, st: State<'_, AppState>, id: Strin
         p.items.extend(new);
     }
     web.save_playlists()?;
+    if web.playlists.lock().unwrap().iter().any(|p| p.id == id && p.offline) {
+        start_download(&app, &id);
+    }
     Ok(web.playlists.lock().unwrap().clone())
 }
 
@@ -995,6 +1043,218 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
     crate::commands::replace_queue(app, items, first).await
 }
 
+// ---------------------------------------------------------------- downloaded playlists
+
+/// How far along a playlist's download is: `done` of its `total` online songs are kept,
+/// `failed` couldn't be fetched this time (they're tried again next time).
+#[derive(Clone, Debug, Serialize, Default, PartialEq)]
+pub struct OfflineProgress {
+    pub id: String,
+    pub done: usize,
+    pub total: usize,
+    pub failed: usize,
+    /// Still fetching songs.
+    pub running: bool,
+}
+
+/// The online songs of a playlist (each once).
+fn web_songs(p: &Playlist) -> Vec<WebTrack> {
+    let mut seen = HashSet::new();
+    p.items.iter().filter(|i| i.local.is_none()).filter_map(|i| i.web.clone()).filter(|t| !t.preview && !t.stream.is_empty() && seen.insert(t.id.clone())).collect()
+}
+
+fn progress_of(web: &WebState, id: &str, failed: usize) -> Option<OfflineProgress> {
+    let songs = web.playlists.lock().unwrap().iter().find(|p| p.id == id && p.offline).map(web_songs)?;
+    let done = songs.iter().filter(|t| local_copy(web, t).is_some()).count();
+    let running = web.jobs.lock().unwrap().contains(id);
+    Some(OfflineProgress { id: id.to_string(), done, total: songs.len(), failed, running })
+}
+
+/// Keep one online song in full for offline. Nothing to do if you already have a copy.
+/// A song that's in the cache from playing it is copied from there instead of fetched again.
+fn keep_song(web: &WebState, t: &WebTrack) -> Result<(), String> {
+    keep_song_with(web, t, online::download, |u| online::get(u, &[]).ok())
+}
+
+fn keep_song_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -> Result<(), String>, art: impl Fn(&str) -> Option<Vec<u8>>) -> Result<(), String> {
+    if local_copy(web, t).is_some() {
+        return Ok(());
+    }
+    let to = offline_path(web, t);
+    let dir = to.parent().ok_or("no folder for that song")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make room for the song ({e})"))?;
+    let tmp = to.with_extension("part");
+    let cached = cache_path(web, t);
+    let copied = cached.is_file() && std::fs::copy(&cached, &tmp).is_ok();
+    if !copied
+        && let Err(e) = download(&t.stream, &tmp)
+    {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_dir(dir);
+        return Err(e);
+    }
+    // its name and cover go inside, so the lock screen and the library show them offline
+    let cover = t.art.as_deref().and_then(art);
+    online::tag_file(&tmp, t, cover);
+    std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))
+}
+
+/// Whether a kept song is still wanted: by a downloaded playlist, or saved on its own.
+fn still_needed(web: &WebState, id: &str) -> bool {
+    web.kept.lock().unwrap().iter().any(|k| k == id)
+        || web.playlists.lock().unwrap().iter().filter(|p| p.offline).any(|p| p.items.iter().any(|i| i.local.is_none() && i.web.as_ref().is_some_and(|w| w.id == id)))
+}
+
+/// Delete the kept copies of a playlist's songs that nothing else wants any more.
+fn forget_unneeded(web: &WebState, p: &Playlist) {
+    for t in web_songs(p) {
+        if !still_needed(web, &t.id) {
+            let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&t.id)));
+        }
+    }
+}
+
+/// Fetch every song of a downloaded playlist that isn't kept yet, in the background,
+/// telling the interface how far along it is ("sono://offline"). Only one at a time per
+/// playlist: asking again while it runs does nothing (songs added meanwhile are picked up
+/// before it ends). With no internet it stops; it's asked again when the internet's back.
+fn start_download(app: &AppHandle, id: &str) {
+    let web = app.state::<WebState>();
+    if !web.jobs.lock().unwrap().insert(id.to_string()) {
+        return;
+    }
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let web = app.state::<WebState>();
+        let tell = |failed: usize| {
+            if let Some(p) = progress_of(&web, &id, failed) {
+                let _ = app.emit("sono://offline", p);
+            }
+        };
+        let mut tried: HashSet<String> = HashSet::new();
+        let failed = AtomicUsize::new(0);
+        loop {
+            let todo: Vec<WebTrack> = {
+                let all = web.playlists.lock().unwrap();
+                let Some(p) = all.iter().find(|p| p.id == id && p.offline) else { break };
+                web_songs(p).into_iter().filter(|t| !tried.contains(&t.id) && local_copy(&web, t).is_none()).collect()
+            };
+            if todo.is_empty() {
+                break;
+            }
+            if !crate::connection::check(&app) {
+                break;
+            }
+            tell(failed.load(Ordering::SeqCst));
+            tried.extend(todo.iter().map(|t| t.id.clone()));
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..3.min(todo.len()) {
+                    scope.spawn(|| loop {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        let Some(t) = todo.get(i) else { break };
+                        // Remove download pressed meanwhile: stop
+                        if !web.playlists.lock().unwrap().iter().any(|p| p.id == id && p.offline) {
+                            break;
+                        }
+                        match keep_song(&web, t) {
+                            Ok(()) if !still_needed(&web, &t.id) => {
+                                let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&t.id)));
+                            }
+                            Ok(()) => {}
+                            Err(_) => {
+                                failed.fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
+                        tell(failed.load(Ordering::SeqCst));
+                    });
+                }
+            });
+        }
+        web.jobs.lock().unwrap().remove(&id);
+        tell(failed.load(Ordering::SeqCst));
+    });
+}
+
+/// Download a playlist: every online song in it is kept in full, so it plays with no
+/// internet. Runs in the background; "sono://offline" events say how far along it is.
+/// Calling it again for a downloaded playlist fetches whatever's still missing.
+#[tauri::command]
+pub fn playlist_download(app: AppHandle, web: State<'_, WebState>, id: String) -> Res<Vec<Playlist>> {
+    {
+        let mut all = web.playlists.lock().unwrap();
+        let p = all.iter_mut().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        p.offline = true;
+    }
+    web.save_playlists()?;
+    if !crate::connection::check(&app) {
+        // it's marked, and fetched once the internet's back
+        return Err(crate::connection::offline());
+    }
+    start_download(&app, &id);
+    Ok(web.playlists.lock().unwrap().clone())
+}
+
+/// Remove a playlist's download: the songs only it wanted are deleted, freeing the room.
+/// The playlist itself stays, and still plays online.
+#[tauri::command]
+pub fn playlist_undownload(web: State<'_, WebState>, id: String) -> Res<Vec<Playlist>> {
+    let p = {
+        let mut all = web.playlists.lock().unwrap();
+        let p = all.iter_mut().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        p.offline = false;
+        p.clone()
+    };
+    web.save_playlists()?;
+    forget_unneeded(&web, &p);
+    Ok(web.playlists.lock().unwrap().clone())
+}
+
+/// How far along every downloaded playlist is.
+#[tauri::command]
+pub fn playlists_offline(web: State<'_, WebState>) -> Vec<OfflineProgress> {
+    let ids: Vec<String> = web.playlists.lock().unwrap().iter().filter(|p| p.offline).map(|p| p.id.clone()).collect();
+    ids.iter().filter_map(|id| progress_of(&web, id, 0)).collect()
+}
+
+/// "Save for offline" on one song, for songs whose artist only allows streaming (songs you
+/// can download are saved to your library with Download instead). Kept inside the app.
+#[tauri::command]
+pub async fn web_keep(app: AppHandle, track: WebTrack) -> Res<()> {
+    blocking(move || {
+        let web = app.state::<WebState>();
+        keep_song(&web, &track).map_err(|e| crate::connection::explain(&app, e))?;
+        let mut kept = web.kept.lock().unwrap();
+        if !kept.contains(&track.id) {
+            kept.push(track.id.clone());
+        }
+        let json = serde_json::to_vec(&*kept).map_err(|e| fail(e.to_string()))?;
+        write_atomic(&web.kept_path, &json).map_err(|e| fail(format!("couldn't save that ({e})")))
+    })
+    .await
+}
+
+/// Undo "Save for offline" on one song (a downloaded playlist that has it keeps it).
+#[tauri::command]
+pub fn web_unkeep(web: State<'_, WebState>, id: String) -> Res<()> {
+    let json = {
+        let mut kept = web.kept.lock().unwrap();
+        kept.retain(|k| k != &id);
+        serde_json::to_vec(&*kept).map_err(|e| fail(e.to_string()))?
+    };
+    write_atomic(&web.kept_path, &json).map_err(|e| fail(format!("couldn't save that ({e})")))?;
+    if !still_needed(&web, &id) {
+        let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&id)));
+    }
+    Ok(())
+}
+
+/// The songs saved for offline one at a time, by id.
+#[tauri::command]
+pub fn web_kept(web: State<'_, WebState>) -> Vec<String> {
+    web.kept.lock().unwrap().clone()
+}
+
 #[derive(Clone, Serialize)]
 struct ImportProgress {
     done: usize,
@@ -1033,6 +1293,7 @@ pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>
             source: (!link.contains('\n') && link.starts_with("http")).then(|| link.to_string()),
             note: imported.note,
             created: now_secs(),
+            offline: false,
         };
         let web = app.state::<WebState>();
         web.playlists.lock().unwrap().insert(0, playlist);
@@ -1172,6 +1433,101 @@ fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Key
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(id: &str) -> WebTrack {
+        WebTrack { id: id.into(), source: "audius".into(), title: format!("Song {id}"), artist: "Mira Vale".into(), stream: format!("https://x/{id}"), ..Default::default() }
+    }
+
+    fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
+        let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
+        Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn kept_songs_play_from_the_kept_copy_and_are_fetched_once() {
+        let dir = std::env::temp_dir().join(format!("sono-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let calls = AtomicUsize::new(0);
+        let fake = |_: &str, to: &Path| -> Result<(), String> {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::fs::write(to, b"the whole song").map_err(|e| e.to_string())
+        };
+        let t = song("a");
+        assert!(web_qitem(&web, &t).url.is_some(), "streams before it's kept");
+        keep_song_with(&web, &t, fake, |_| None).unwrap();
+        keep_song_with(&web, &t, fake, |_| None).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let q = web_qitem(&web, &t);
+        assert!(q.url.is_none(), "plays with no internet");
+        assert_eq!(std::fs::read(&q.path).unwrap(), b"the whole song");
+        assert!(!q.path.with_extension("part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_song_in_the_cache_is_copied_not_fetched_again() {
+        let dir = std::env::temp_dir().join(format!("sono-keep-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let t = song("b");
+        let cached = cache_path(&web, &t);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"played before").unwrap();
+        keep_song_with(&web, &t, |_, _| Err("no internet".into()), |_| None).unwrap();
+        assert_eq!(std::fs::read(offline_path(&web, &t)).unwrap(), b"played before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_keep_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("sono-keep-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let t = song("c");
+        let half = |_: &str, to: &Path| -> Result<(), String> {
+            std::fs::write(to, b"half").unwrap();
+            Err("the connection dropped".into())
+        };
+        assert!(keep_song_with(&web, &t, half, |_| None).is_err());
+        assert!(!web.offline_dir.join(library::id_of("c")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_download_keeps_songs_other_downloads_want() {
+        let dir = std::env::temp_dir().join(format!("sono-keep-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let ok = |_: &str, to: &Path| std::fs::write(to, b"x").map_err(|e| e.to_string());
+        for id in ["a", "b", "c"] {
+            keep_song_with(&web, &song(id), ok, |_| None).unwrap();
+        }
+        web.kept.lock().unwrap().push("c".into());
+        let mut one = offline_playlist("one", &["a", "b", "c"]);
+        *web.playlists.lock().unwrap() = vec![one.clone(), offline_playlist("two", &["b"])];
+        one.offline = false;
+        web.playlists.lock().unwrap()[0].offline = false;
+        forget_unneeded(&web, &one);
+        assert!(local_copy(&web, &song("a")).is_none(), "only this playlist wanted it");
+        assert!(local_copy(&web, &song("b")).is_some(), "another downloaded playlist has it");
+        assert!(local_copy(&web, &song("c")).is_some(), "saved on its own");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_counts_each_online_song_once() {
+        let dir = std::env::temp_dir().join(format!("sono-keep-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let mut p = offline_playlist("p", &["a", "b", "a"]);
+        p.items.push(PItem { title: "not found".into(), ..Default::default() });
+        *web.playlists.lock().unwrap() = vec![p];
+        keep_song_with(&web, &song("a"), |_, to| std::fs::write(to, b"x").map_err(|e| e.to_string()), |_| None).unwrap();
+        let got = progress_of(&web, "p", 0).unwrap();
+        assert_eq!((got.done, got.total, got.running), (1, 2, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn cache_trims_oldest_first() {
