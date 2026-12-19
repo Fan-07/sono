@@ -84,6 +84,21 @@ pub fn open(url: &str, user_agent: &str) -> Result<(Box<dyn Read + Send>, Option
     Ok((Box::new(res.into_body().into_reader()), len))
 }
 
+/// POST a JSON body and read the answer.
+pub fn post_json(url: &str, body: &[u8], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut res = agent()
+        .post(url)
+        .header("User-Agent", user_agent)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .config()
+        .timeout_global(Some(timeout))
+        .build()
+        .send(body)
+        .map_err(|e| why(url, &e))?;
+    res.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec().map_err(|e| why(url, &e))
+}
+
 /// Download `url` into the file `to` (the caller picks a temporary name and renames it).
 pub fn download(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
     let mut last = String::new();

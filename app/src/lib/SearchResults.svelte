@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { artistArtId, type SearchUpdate, type WebTrack } from "./webapi";
+  import { artistArtId, fame, type SearchUpdate, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -49,7 +49,7 @@
         <div>
           <p class="kicker">Artist</p>
           <h2 class="big">{p.artist.name}</h2>
-          <p class="muted">{p.artist.followers ? `${plays(p.artist.followers)} followers` : p.tracks ? `${p.tracks.length} songs` : ""}</p>
+          <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} songs` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => search.playSong(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
           {/if}
@@ -117,7 +117,7 @@
             <button class="topcard" onclick={() => search.openArtist(a)}>
               <Cover id={artistArtId(a)} size="96px" radius="50%" />
               <span class="tname">{a.name}</span>
-              <span class="tmeta"><span class="badge">Artist</span>{a.followers ? `${plays(a.followers)} followers` : `${a.songs} songs`}</span>
+              <span class="tmeta"><span class="badge">Artist</span>{fame(a, plays)}</span>
             </button>
           {:else if r.top.kind === "song"}
             {@const t = r.top}
@@ -205,7 +205,7 @@
         <button class="card" onclick={() => search.openArtist(a)}>
           <Cover id={artistArtId(a)} size="140px" radius="50%" />
           <span class="cname">{a.name}</span>
-          <span class="cmeta">{a.followers ? `${plays(a.followers)} followers` : "Artist"}</span>
+          <span class="cmeta">{fame(a, plays)}</span>
         </button>
       {/each}
     </div>

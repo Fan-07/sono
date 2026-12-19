@@ -2,27 +2,38 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "audius" | "archive" | "jamendo" | "openverse" | "ccmixter";
+export type Source = "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
+  /** The recording's ISRC, when known. */
+  isrc?: string | null;
+  /** Only a 30-second preview plays: no free library has the full song. */
+  preview?: boolean;
+  /** The released song itself (from the catalog, or a free copy matched to it). */
+  canonical?: boolean;
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
 export type Sources = { audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
 export type Keys = { jamendo: string | null };
-export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null };
+export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null };
 export type Playlist = {
   id: string; name: string; icon: string; picture: string | null; description: string;
   items: PItem[]; source: string | null; created: number;
+  /** Something to know about how it was imported. */
+  note?: string | null;
   /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
   offline?: boolean;
 };
 /** How far a playlist's download has got (see web.rs OfflineProgress). */
 export type OfflineProgress = { id: string; done: number; total: number; failed: number; running: boolean };
-export type ImportProgress = { done: number; total: number; found: number };
+/** found: songs that play (in full or as a preview); full: in full. */
+export type ImportProgress = { done: number; total: number; found: number; full: number };
+/** What a taste transfer code brought in. */
+export type Received = { playlists: number; searches: number; played: number };
 
 /** An artist a search found: `id` ("audius:…") when they have a page on a library. */
-export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null };
+export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null; verified?: boolean };
 export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[] };
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
 export type Top = ({ kind: "artist" } & ArtistHit) | ({ kind: "song" } & WebTrack) | { kind: "local"; id: string };
@@ -38,7 +49,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter" };
+export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
@@ -70,6 +81,9 @@ export const webapi = {
   playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
   rematch: (id: string) => invoke<Playlist[]>("playlist_rematch", { id }),
+  /** Leave playlists and history under a short code for another device. */
+  transferSend: () => invoke<string>("transfer_send"),
+  transferReceive: (code: string) => invoke<Received>("transfer_receive", { code }),
   /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
   downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
   undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
@@ -80,9 +94,33 @@ export const webapi = {
   kept: () => invoke<string[]>("web_kept"),
 };
 
-/** A playlist entry's state: plays from a file, plays from the web, or wasn't found. */
-export function itemKind(i: PItem): "local" | "web" | "missing" {
-  return i.local ? "local" : i.web ? "web" : "missing";
+/** A playlist entry's state: plays from a file, plays in full from the web, plays a
+ * 30-second preview, or nothing to play. */
+export function itemKind(i: PItem): "local" | "web" | "preview" | "missing" {
+  if (i.local) return "local";
+  if (!i.web || !i.web.stream) return "missing";
+  return i.web.preview ? "preview" : "web";
+}
+
+/** "1.2M fans" for catalog artists, "340 followers" for library accounts. */
+export function fame(a: ArtistHit, short: (n: number) => string): string {
+  if (!a.followers) return a.songs ? `${a.songs} songs` : "Artist";
+  return `${short(a.followers)} ${a.verified ? "fans" : "followers"}`;
+}
+
+/** How an import went, in words: "542 songs: 120 play in full, 380 as previews, 42 not found". */
+export function importSummary(items: PItem[]): string {
+  let full = 0, preview = 0, missing = 0;
+  for (const i of items) {
+    const k = itemKind(i);
+    if (k === "missing") missing++;
+    else if (k === "preview") preview++;
+    else full++;
+  }
+  const parts = [`${full} play in full`];
+  if (preview) parts.push(`${preview} as 30-second previews`);
+  if (missing) parts.push(`${missing} not found`);
+  return `${items.length} ${items.length === 1 ? "song" : "songs"}: ${parts.join(", ")}`;
 }
 
 /** "lofi, jazz;  Bonobo" -> ["lofi", "jazz", "Bonobo"] */

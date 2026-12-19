@@ -32,6 +32,7 @@ pub enum Error {
 pub mod engine;
 pub mod library;
 pub mod online;
+pub mod catalog;
 pub mod search;
 pub mod net;
 pub mod colormap;

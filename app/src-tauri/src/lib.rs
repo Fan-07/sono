@@ -13,6 +13,7 @@ mod phone;
 mod phone_media;
 mod sleep;
 mod state;
+mod transfer;
 mod web;
 
 use tauri::{Manager, RunEvent};
@@ -136,6 +137,8 @@ pub fn run() {
             web::playlist_add,
             web::playlist_play,
             web::playlist_import,
+            transfer::transfer_send,
+            transfer::transfer_receive,
             web::playlist_rematch,
             web::playlist_download,
             web::playlist_undownload,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artistArtId, itemKind, parseTaste, searchDelay, squashName } from "./webapi";
+import { artistArtId, fame, importSummary, itemKind, parseTaste, searchDelay, squashName } from "./webapi";
 
 describe("taste", () => {
   it("splits on commas, semicolons and lines, and drops blanks", () => {
@@ -15,7 +15,9 @@ describe("playlist items", () => {
   const base = { title: "t", artist: "a", album: "", duration: 0, local: null, web: null };
   it("tells files, online songs and missing ones apart", () => {
     expect(itemKind({ ...base, local: "/m/t.mp3" })).toBe("local");
-    expect(itemKind({ ...base, web: { id: "audius:1" } as never })).toBe("web");
+    expect(itemKind({ ...base, web: { id: "audius:1", stream: "https://x" } as never })).toBe("web");
+    expect(itemKind({ ...base, web: { id: "deezer:1", stream: "deezer-preview:1", preview: true } as never })).toBe("preview");
+    expect(itemKind({ ...base, web: { id: "deezer:2", stream: "", preview: true } as never })).toBe("missing");
     expect(itemKind(base)).toBe("missing");
   });
 });
@@ -32,5 +34,18 @@ describe("search helpers", () => {
   it("waits longer for very short searches", () => {
     expect(searchDelay("")).toBe(0);
     expect(searchDelay("ra")).toBeGreaterThan(searchDelay("radiohead"));
+  });
+});
+
+describe("import summary and fame", () => {
+  const item = (web: unknown, local: string | null = null) => ({ title: "t", artist: "a", album: "", duration: 0, local, web: web as never });
+  it("says how an import went", () => {
+    const items = [item(null, "/m/x.mp3"), item({ stream: "https://x" }), item({ stream: "deezer-preview:1", preview: true }), item(null)];
+    expect(importSummary(items)).toBe("4 songs: 2 play in full, 1 as 30-second previews, 1 not found");
+  });
+  it("counts fans for real artists and followers for accounts", () => {
+    const k = (n: number) => `${n}`;
+    expect(fame({ name: "Weezer", art: null, songs: 0, plays: 0, followers: 2500000, id: "deezer:1", verified: true }, k)).toBe("2500000 fans");
+    expect(fame({ name: "weezer", art: null, songs: 0, plays: 0, followers: 3, id: "audius:1" }, k)).toBe("3 followers");
   });
 });

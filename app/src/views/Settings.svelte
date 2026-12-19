@@ -5,6 +5,8 @@
   import Icon from "../lib/Icon.svelte";
   import { forgetCovers } from "../lib/Cover.svelte";
   import { phone } from "../lib/platform";
+  import { webapi } from "../lib/webapi";
+  import { web } from "../lib/web.svelte";
 
   let cli = $state<CliStatus | null>(null);
   $effect(() => {
@@ -38,6 +40,27 @@
     const info = await app.checkForUpdate(true);
     checking = false;
     checked = !!info && !info.newer;
+  }
+
+  // taste transfer: playlists and history to another device with a short code
+  let sendCode = $state<string | null>(null);
+  let sending = $state(false);
+  let receiveCode = $state("");
+  let receiving = $state(false);
+  async function send() {
+    sending = true;
+    sendCode = (await app.run(webapi.transferSend())) ?? null;
+    sending = false;
+  }
+  async function receive() {
+    receiving = true;
+    const r = await app.run(webapi.transferReceive(receiveCode));
+    receiving = false;
+    if (!r) return;
+    receiveCode = "";
+    web.setPlaylists(await app.run(webapi.playlists()));
+    const bits = [`${r.playlists} ${r.playlists === 1 ? "playlist" : "playlists"}`, `${r.played} played songs`, `${r.searches} searches`];
+    app.say(`Brought in ${bits.join(", ")}`);
   }
 
   async function rescan() {
@@ -118,6 +141,19 @@
     </div>
   {/if}
 
+  <div class="group" id="transfer">
+    <h2>Move to another device</h2>
+    <p class="muted small">Your playlists, recent searches and played songs, with a short code instead of an account. The code works for a week, on as many devices as you like. Your own music files stay on this device.</p>
+    <div class="row">
+      <span>{#if sendCode}Your code: <code class="code">{sendCode}</code>{:else}Make a code on this device{/if}</span>
+      <button class="btn tonal small" onclick={send} disabled={sending}><Icon name="link" size={16} />{sending ? "Making…" : sendCode ? "New code" : "Make code"}</button>
+    </div>
+    <div class="row">
+      <input class="field" bind:value={receiveCode} placeholder="Code from another device, like K7QM-2XPA" spellcheck="false" autocapitalize="characters" disabled={receiving} onkeydown={(e) => e.key === "Enter" && receiveCode.trim() && receive()} />
+      <button class="btn small" onclick={receive} disabled={receiving || receiveCode.replace(/[^a-z0-9]/gi, "").length < 6}>{receiving ? "Bringing in…" : "Bring in"}</button>
+    </div>
+  </div>
+
   <div class="group" id="updates">
     <h2>Updates</h2>
     {#if app.updated}
@@ -193,6 +229,8 @@ sono graph song.sono.wav</code></pre>
   .btns { display: flex; gap: 10px; margin-top: 8px; }
   p { margin: 0 0 10px; max-width: 64ch; }
   .small { font-size: 13px; }
+  .code { font-size: 15px; letter-spacing: 0.08em; user-select: all; -webkit-user-select: all; }
+  input.field { flex: 1; min-width: 0; }
   code { font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace; font-size: 13px; background: var(--surface-3); padding: 1px 6px; border-radius: 6px; }
   .update-box {
     display: flex;

@@ -20,7 +20,14 @@
 //! - **You**: songs you've played, artists you play and your own files rank higher.
 //! - **Junk**: "type beat"s, snippets, 8D/nightcore/sped-up re-uploads, ringtones, karaoke,
 //!   30-second previews and nameless uploads rank much lower unless you searched for them.
-//! - **One copy**: the same song from several libraries shows once (the best copy).
+//! - **One copy**: the same song from several libraries shows once (the best copy). A
+//!   catalog song and a free full copy of it become one: the free copy plays, under the
+//!   catalog's name, cover and popularity.
+//! - **Who's real**: the catalog (see `catalog`) knows the released songs and real artists
+//!   and how popular they are, so they rank above uploads that only share a name, and a
+//!   famous artist beats a same-named account with three followers.
+//! - **Groups**: songs the search names in full come first, then other versions of them
+//!   (remixes, covers, live, sped up), then songs that only partly match.
 //!
 //! Then results are grouped the way Spotify shows them: a top result (an artist or a
 //! song), songs, artists and albums.
@@ -486,62 +493,131 @@ pub fn popularity(plays: Option<u64>, most: u64) -> f64 {
     }
 }
 
+/// The catalog's popularity rank (Deezer's: about 1,000,000 for the biggest hits of the
+/// moment, tens of thousands for album tracks nobody plays) on a 0-1 scale.
+pub fn catalog_popularity(rank: Option<u64>) -> f64 {
+    (rank.unwrap_or(0) as f64 / 1_000_000.0).clamp(0.0, 1.0).sqrt()
+}
+
+/// How popular a song is, 0 to 1, comparable across libraries: catalog songs by their
+/// rank; library uploads by plays against the most played song from the same library
+/// (a library's play counts only mean something next to each other), a little lower,
+/// since a big number on a small library is still a small number.
+fn popularity_of(t: &WebTrack, most: &HashMap<String, u64>) -> f64 {
+    if t.canonical { catalog_popularity(t.plays) } else { 0.8 * popularity(t.plays, most.get(&t.source).copied().unwrap_or(0)) }
+}
+
 /// A key that's the same for every copy of a song: title (without "(feat. …)" and
 /// such) and the first artist named.
 pub fn same_song_key(title: &str, artist: &str) -> String {
     let t = squash(&crate::online::norm(title));
-    let first = artist.split([',', '&', '/', ';']).next().unwrap_or(artist);
-    let first = first.split(" feat").next().unwrap_or(first).split(" ft.").next().unwrap_or(first).split(" x ").next().unwrap_or(first);
+    let first = crate::catalog::primary_artist(artist);
+    let first = first.split(" x ").next().unwrap_or(&first);
     format!("{t}|{}", squash(first))
 }
 
-/// Which of two copies of the same song to keep.
+/// Which of two copies of the same song to keep: one that plays in full over a preview,
+/// the released song over an upload, then downloadable, with a cover, most played.
 fn better_copy(a: &WebTrack, b: &WebTrack) -> bool {
-    let rank = |t: &WebTrack| (t.downloadable, t.art.is_some(), t.plays.unwrap_or(0), t.duration > 0.0);
+    let rank = |t: &WebTrack| (!t.stream.is_empty(), !t.preview, t.canonical, t.downloadable, t.art.is_some(), t.plays.unwrap_or(0), t.duration > 0.0);
     rank(a) > rank(b)
 }
 
-/// Rank songs for a search, best first: one copy of each, junk and poor matches dropped
-/// (unless that would leave almost nothing).
+/// Two copies with the same title and artist are the same recording unless their lengths
+/// say otherwise (a 7-minute live take isn't the 3-minute single).
+fn same_recording(a: &WebTrack, b: &WebTrack) -> bool {
+    a.duration <= 0.0 || b.duration <= 0.0 || (a.duration - b.duration).abs() <= 20.0
+}
+
+/// Put two copies of one song together. A catalog preview and a free full copy become
+/// the free copy wearing the catalog's name, cover and popularity.
+pub fn combine(a: WebTrack, b: WebTrack) -> WebTrack {
+    if a.preview && !b.preview && !b.stream.is_empty() {
+        return crate::catalog::adopt(&a, b);
+    }
+    if b.preview && !a.preview && !a.stream.is_empty() {
+        return crate::catalog::adopt(&b, a);
+    }
+    let (mut keep, other) = if better_copy(&b, &a) { (b, a) } else { (a, b) };
+    keep.plays = keep.plays.max(other.plays);
+    if keep.art.is_none() {
+        keep.art = other.art;
+    }
+    if keep.isrc.is_none() {
+        keep.isrc = other.isrc;
+    }
+    keep
+}
+
+/// One copy of each song, in first-seen order.
+pub fn one_copy_each(tracks: Vec<WebTrack>) -> Vec<WebTrack> {
+    let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut keep: Vec<Option<WebTrack>> = Vec::with_capacity(tracks.len());
+    for t in tracks {
+        let key = same_song_key(&t.title, &t.artist);
+        let slots = by_key.entry(key).or_default();
+        match slots.iter().copied().find(|&i| keep[i].as_ref().is_some_and(|k| same_recording(k, &t))) {
+            Some(i) => {
+                let k = keep[i].take().unwrap();
+                keep[i] = Some(combine(k, t));
+            }
+            None => {
+                slots.push(keep.len());
+                keep.push(Some(t));
+            }
+        }
+    }
+    keep.into_iter().flatten().collect()
+}
+
+/// Whether a song is a different version of something (a remix, a cover, live, sped
+/// up…) that the search didn't ask for.
+fn modified(q: &Query, title: &str) -> bool {
+    crate::catalog::version_tags(title).iter().any(|tag| !q.mentions(tag) && !(tag == &"remix" && q.mentions("mix")))
+}
+
+/// Which group a song is listed in, like Spotify: 0, the songs themselves (the released
+/// version of anything the search names in full); 1, versions of them (remixes, covers,
+/// live takes); 2, everything else that partly matches.
+fn group(q: &Query, t: &WebTrack, s: &Scored) -> u8 {
+    if s.relevance.coverage < 0.9 {
+        2
+    } else if modified(q, &t.title) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Rank songs for a search, best first: one copy of each, grouped (the songs themselves,
+/// then other versions of them, then the rest), junk and poor matches dropped (unless
+/// that would leave almost nothing).
 pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebTrack, Scored)> {
     if q.is_empty() {
         return tracks.into_iter().map(|t| (t, Scored::default())).collect();
     }
-    let most = tracks.iter().filter_map(|t| t.plays).max().unwrap_or(0);
-    let mut scored: Vec<(WebTrack, Scored)> = tracks
+    let tracks = one_copy_each(tracks);
+    let mut most: HashMap<String, u64> = HashMap::new();
+    for t in tracks.iter().filter(|t| !t.canonical) {
+        let m = most.entry(t.source.clone()).or_default();
+        *m = (*m).max(t.plays.unwrap_or(0));
+    }
+    let mut keep: Vec<(WebTrack, Scored)> = tracks
         .into_iter()
         .map(|t| {
-            let s = score(q, &Candidate::web(&t), popularity(t.plays, most), taste);
+            let mut s = score(q, &Candidate::web(&t), popularity_of(&t, &most), taste);
+            if t.canonical {
+                // the released song, not an upload that shares its name
+                s.score += 0.1;
+            }
+            if t.stream.is_empty() {
+                s.score -= 0.05; // known, but nothing to play
+            } else if !t.preview {
+                s.score += 0.03; // plays in full
+            }
             (t, s)
         })
         .collect();
-    // one copy per song: the best-scoring one, borrowing the others' strengths
-    let mut by_key: HashMap<String, usize> = HashMap::new();
-    let mut keep: Vec<(WebTrack, Scored)> = Vec::with_capacity(scored.len());
-    for (t, s) in scored.drain(..) {
-        let key = same_song_key(&t.title, &t.artist);
-        match by_key.get(&key) {
-            Some(&i) => {
-                let (kt, ks) = &mut keep[i];
-                let plays = kt.plays.max(t.plays);
-                if better_copy(&t, kt) {
-                    let art = kt.art.take();
-                    *kt = t;
-                    if kt.art.is_none() {
-                        kt.art = art;
-                    }
-                }
-                kt.plays = plays;
-                if s.score > ks.score {
-                    *ks = s;
-                }
-            }
-            None => {
-                by_key.insert(key, keep.len());
-                keep.push((t, s));
-            }
-        }
-    }
     let good = keep.iter().filter(|(_, s)| s.relevance.coverage >= MIN_COVERAGE && s.junk < 0.6).count();
     if good >= 5 {
         keep.retain(|(_, s)| s.relevance.coverage >= MIN_COVERAGE && s.junk < 0.6);
@@ -549,7 +625,7 @@ pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebT
         keep.retain(|(_, s)| s.relevance.coverage >= 0.3);
     }
     // stable: equal scores keep the libraries' own order
-    keep.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+    keep.sort_by(|a, b| group(q, &a.0, &a.1).cmp(&group(q, &b.0, &b.1)).then(b.1.score.total_cmp(&a.1.score)));
     keep
 }
 
@@ -569,6 +645,8 @@ pub struct ArtistHit {
     pub followers: Option<u64>,
     /// "audius:123" when the artist has a page on a library (to list all their songs).
     pub id: Option<String>,
+    /// A real, released artist (from the catalog), not just an account on a library.
+    pub verified: bool,
     #[serde(skip)]
     pub score: f64,
 }
@@ -592,7 +670,9 @@ pub enum Top {
     Artist(ArtistHit),
     Song(WebTrack),
     /// One of your own files: its library id.
-    Local { id: String },
+    Local {
+        id: String,
+    },
 }
 
 /// Everything a search found, grouped like Spotify's results page.
@@ -632,9 +712,18 @@ pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[Artis
         let key = squash(&p.name);
         match by.get_mut(&key) {
             Some(e) => {
-                e.id = p.id.clone().or(e.id.take());
-                e.followers = p.followers.or(e.followers);
-                if p.art.is_some() {
+                // the same name on a library and in the catalog: one artist, wearing the
+                // better-known identity (Kanye West, not a 3-follower "KANYE WEST" account)
+                let better = (p.verified, p.followers.unwrap_or(0)) > (e.verified, e.followers.unwrap_or(0));
+                if better || e.id.is_none() {
+                    e.id = p.id.clone().or(e.id.take());
+                    e.followers = p.followers.or(e.followers);
+                    e.verified |= p.verified;
+                    if p.verified {
+                        e.name = p.name.clone();
+                    }
+                }
+                if p.art.is_some() && (better || e.art.is_none()) {
                     e.art = p.art.clone();
                 }
             }
@@ -711,9 +800,15 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
         let named = relevance(q, &Fields::new("", &a.name, "", ""));
         let exact = squash(&a.name) == q.squashed;
         let song_exact = song.is_some_and(|(t, _)| squash(&t.title) == q.squashed);
+        // a well-known artist named exactly is the top result even when some song shares
+        // the name ("weezer" is Weezer, not a song called "Weezer")
+        if exact && a.verified && a.followers.unwrap_or(0) >= 1000 {
+            return Some(Top::Artist(a.clone()));
+        }
         // an exact artist name wins unless a song is called exactly that too and is the
         // better match overall; a half-typed name wins when nothing matches as well
-        if (exact && !song_exact) || (named.whole >= 0.25 && song.is_none_or(|(t, s)| squash(&t.artist) == squash(&a.name) || s.relevance.whole < named.whole)) {
+        if (exact && !song_exact) || (named.whole >= 0.25 && song.is_none_or(|(t, s)| squash(&t.artist) == squash(&a.name) || s.relevance.whole < named.whole))
+        {
             return Some(Top::Artist(a.clone()));
         }
     }
@@ -883,10 +978,7 @@ mod tests {
     #[test]
     fn exact_title_beats_a_longer_one() {
         let q = submitted("alive");
-        let tracks = vec![
-            wt("1", "Alive and Kicking All Night Long", "Band", Some(100), 200.0),
-            wt("2", "Alive", "Someone", Some(100), 200.0),
-        ];
+        let tracks = vec![wt("1", "Alive and Kicking All Night Long", "Band", Some(100), 200.0), wt("2", "Alive", "Someone", Some(100), 200.0)];
         let r = rank_tracks(&q, tracks, &Taste::default());
         assert_eq!(titles(&r), ["Alive", "Alive and Kicking All Night Long"]);
     }
@@ -983,7 +1075,8 @@ mod tests {
     #[test]
     fn an_artists_name_puts_the_artist_on_top() {
         let q = submitted("kito");
-        let tracks = vec![wt("1", "Kito Dreams", "Other", Some(10), 200.0), wt("2", "Alive", "Kito", Some(1000), 200.0), wt("3", "Tremble", "Kito", Some(500), 200.0)];
+        let tracks =
+            vec![wt("1", "Kito Dreams", "Other", Some(10), 200.0), wt("2", "Alive", "Kito", Some(1000), 200.0), wt("3", "Tremble", "Kito", Some(500), 200.0)];
         let r = results(&q, tracks, &[], vec![], &Taste::default());
         match r.top {
             Some(Top::Artist(a)) => {
@@ -1083,5 +1176,107 @@ mod tests {
         let q = submitted("the weeknd");
         let r = rank_tracks(&q, vec![wt("1", "The Hills", "Someone", None, 200.0), wt("2", "Starboy", "The Weeknd", None, 200.0)], &Taste::default());
         assert_eq!(r[0].0.id, "2");
+    }
+
+    fn catalog(id: &str, title: &str, artist: &str, rank: u64, duration: f64) -> WebTrack {
+        WebTrack {
+            id: format!("deezer:{id}"),
+            source: "deezer".into(),
+            title: title.into(),
+            artist: artist.into(),
+            duration,
+            stream: format!("deezer-preview:{id}"),
+            plays: Some(rank),
+            preview: true,
+            canonical: true,
+            ..Default::default()
+        }
+    }
+
+    fn star(name: &str, fans: u64) -> ArtistHit {
+        ArtistHit { name: name.into(), followers: Some(fans), id: Some(format!("deezer:{name}")), verified: true, ..Default::default() }
+    }
+
+    fn account(name: &str, followers: u64) -> ArtistHit {
+        ArtistHit { name: name.into(), followers: Some(followers), id: Some(format!("audius:{name}")), ..Default::default() }
+    }
+
+    #[test]
+    fn the_real_artist_beats_a_same_named_account() {
+        // what "KANYE WEST" showed before: a 3-follower account on top, remixes for songs
+        let q = submitted("KANYE WEST");
+        let tracks = vec![
+            wt("ia:1", "04 Run This Town (feat. Kanye West &", "Jay-Z", None, 269.0),
+            wt("au:1", "Kanye West - Flashing Lights (DROPWIZZ FLIP)", "DROPWIZZ", Some(4000), 236.0),
+            wt("au:2", "6IX9INE ft. Nicki Minaj, Kanye West - MAMA (Dujak Remix)", "Dujak", Some(900), 205.0),
+            catalog("1", "Stronger", "Kanye West", 880_000, 311.0),
+            catalog("2", "Flashing Lights", "Kanye West, Dwele", 850_000, 237.0),
+            catalog("3", "Heartless", "Kanye West", 840_000, 211.0),
+        ];
+        let r = results(&q, tracks, &[account("KANYE WEST", 3), star("Kanye West", 9_800_000)], Vec::new(), &Taste::default());
+        match &r.top {
+            Some(Top::Artist(a)) => {
+                assert_eq!(a.name, "Kanye West");
+                assert_eq!(a.followers, Some(9_800_000));
+                assert!(a.verified);
+            }
+            other => panic!("expected the artist, got {other:?}"),
+        }
+        assert_eq!(r.artists.iter().filter(|a| squash(&a.name) == "kanyewest").count(), 1, "one Kanye");
+        let titles: Vec<&str> = r.tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles[0], "Stronger", "his best-known song first: {titles:?}");
+        let mut own = titles[..3].to_vec();
+        own.sort();
+        assert_eq!(own, ["Flashing Lights", "Heartless", "Stronger"], "his own songs first: {titles:?}");
+        let flip = titles.iter().position(|t| t.contains("FLIP")).unwrap();
+        let run = titles.iter().position(|t| t.contains("Run This Town")).unwrap();
+        assert!(flip > 2 && run > 2, "features and remixes after his songs: {titles:?}");
+    }
+
+    #[test]
+    fn weezer() {
+        let q = submitted("weezer");
+        let tracks = vec![
+            wt("au:1", "Buddy Holly (Weezer Cover)", "garage kid", Some(300), 160.0),
+            catalog("3", "Island in the Sun", "Weezer", 760_000, 200.0),
+            catalog("1", "Buddy Holly", "Weezer", 800_000, 159.0),
+            catalog("2", "Say It Ain't So", "Weezer", 780_000, 258.0),
+            wt("ia:1", "Weezer Live at the Garage 1994", "weezer fan tapes", None, 3600.0),
+        ];
+        let r = results(&q, tracks, &[star("Weezer", 2_500_000), account("weezer", 12)], Vec::new(), &Taste::default());
+        assert!(matches!(&r.top, Some(Top::Artist(a)) if a.name == "Weezer" && a.verified));
+        let titles: Vec<&str> = r.tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(&titles[..3], ["Buddy Holly", "Say It Ain't So", "Island in the Sun"], "{titles:?}");
+        assert_eq!(titles[3], "Buddy Holly (Weezer Cover)", "covers after the real songs: {titles:?}");
+    }
+
+    #[test]
+    fn a_free_full_copy_plays_instead_of_the_preview() {
+        let q = submitted("across the sea");
+        let free = WebTrack { stream: "https://audius/9".into(), ..wt("au:9", "across the sea", "hadashi", Some(12_000), 201.0) };
+        let tracks = vec![
+            catalog("9", "Across the Sea", "hadashi", 350_000, 200.0),
+            wt("au:3", "Across The Sea", "some band", Some(50), 180.0),
+            free,
+            wt("au:4", "Across the Sea (sped up)", "edits4u", Some(90_000), 150.0),
+        ];
+        let r = rank_tracks(&q, tracks, &Taste::default());
+        let first = &r[0].0;
+        assert_eq!(first.id, "au:9", "the free copy plays");
+        assert_eq!((first.title.as_str(), first.artist.as_str()), ("Across the Sea", "hadashi"));
+        assert!(first.canonical && !first.preview);
+        assert_eq!(r.iter().filter(|(t, _)| squash(&t.artist) == "hadashi").count(), 1, "one copy");
+        assert_eq!(r.last().unwrap().0.title, "Across the Sea (sped up)", "edits after originals");
+    }
+
+    #[test]
+    fn a_live_take_stays_separate_from_the_studio_song() {
+        let tracks = vec![
+            catalog("1", "Nights", "Frank Ocean", 700_000, 307.0),
+            WebTrack { stream: "https://x".into(), ..wt("ia:1", "Nights", "Frank Ocean", None, 600.0) },
+        ];
+        let kept = one_copy_each(tracks);
+        assert_eq!(kept.len(), 2);
+        assert!(kept[0].preview, "the studio song is still only a preview");
     }
 }
