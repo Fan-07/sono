@@ -257,6 +257,41 @@ pub fn spotify_list(kind: &str, id: &str) -> Option<(String, Option<String>, Vec
     Some((s(&v["name"]), Some(s(&v["picture"])).filter(|p| p.starts_with("http")), songs))
 }
 
+// ---------------------------------------------------------------- taste transfer codes
+
+/// Leave something with the shared index under a short code (like "K7QM-2XPA") that
+/// another device can collect for a week. No account: whoever has the code can read it.
+pub fn transfer_put(payload: &Value) -> Result<String, String> {
+    let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    if body.len() > 4 * 1024 * 1024 {
+        return Err("that's too much to send in one go".into());
+    }
+    let answer = crate::net::post_json(&format!("{SHARED}/transfer"), &body, UA, Duration::from_secs(30)).map_err(|_| unreachable_index())?;
+    let v: Value = serde_json::from_slice(&answer).map_err(|_| unreachable_index())?;
+    let code = s(&v["code"]);
+    if code.is_empty() { Err(s(&v["error"])).and_then(|e: String| Err(if e.is_empty() { unreachable_index() } else { e })) } else { Ok(code) }
+}
+
+/// Collect what was left under a code.
+pub fn transfer_take(code: &str) -> Result<Value, String> {
+    let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
+    if code.len() < 6 {
+        return Err("that code is too short".into());
+    }
+    let answer = crate::net::get_within(&format!("{SHARED}/transfer?code={}", enc(&code)), &["Accept: application/json"], UA, Duration::from_secs(30)).map_err(|e| {
+        if e.contains("404") { "no transfer has that code (they last a week)".to_string() } else { unreachable_index() }
+    })?;
+    let v: Value = serde_json::from_slice(&answer).map_err(|_| unreachable_index())?;
+    if v.get("error").is_some() {
+        return Err(s(&v["error"]));
+    }
+    Ok(v["payload"].clone())
+}
+
+fn unreachable_index() -> String {
+    "couldn't reach Sono's transfer service just now".into()
+}
+
 /// A song asked for by name (from a playlist, say).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

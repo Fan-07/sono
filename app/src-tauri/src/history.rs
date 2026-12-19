@@ -169,6 +169,50 @@ impl History {
         d.played.iter().filter(|p| p.item.url.is_some() && (!offline || p.item.path.exists())).map(|p| as_web(&p.item)).collect()
     }
 
+    /// What can move to another device: recent searches, and the online songs you've
+    /// played (your own files stay on this computer).
+    pub fn export(&self) -> serde_json::Value {
+        let d = self.data.lock().unwrap();
+        let played: Vec<&Played> = d.played.iter().filter(|p| p.item.url.is_some()).collect();
+        serde_json::json!({ "searches": d.searches, "played": played })
+    }
+
+    /// Bring in another device's history: anything new is added, and songs played on both
+    /// add up their plays. Returns how many searches and songs were new.
+    pub fn merge(&self, v: &serde_json::Value) -> (usize, usize) {
+        let other: Data = serde_json::from_value(v.clone()).unwrap_or_default();
+        let mut d = self.data.lock().unwrap();
+        let mut new_searches = 0;
+        for e in other.searches {
+            if !d.searches.iter().any(|x| x.key() == e.key()) {
+                d.searches.push(e);
+                new_searches += 1;
+            }
+        }
+        d.searches.sort_by_key(|e| std::cmp::Reverse(e.at));
+        let mut new_played = 0;
+        for p in other.played {
+            match d.played.iter_mut().find(|x| x.item.id == p.item.id) {
+                Some(x) => {
+                    x.plays = x.plays.saturating_add(p.plays);
+                    x.last = x.last.max(p.last);
+                }
+                None => {
+                    // it plays from this computer's cache, not the other one's
+                    let mut p = p;
+                    if let Some(name) = p.item.path.file_name().map(|n| n.to_os_string()) {
+                        p.item.path = std::path::PathBuf::from(name);
+                    }
+                    d.played.push(p);
+                    new_played += 1;
+                }
+            }
+        }
+        d.played.sort_by_key(|p| std::cmp::Reverse(p.last));
+        self.save(&d);
+        (new_searches, new_played)
+    }
+
     /// Cover art of an online song you've played.
     pub fn art_of(&self, id: &str) -> Option<String> {
         self.data.lock().unwrap().played.iter().find(|p| p.item.id == id).and_then(|p| p.item.art.clone())
@@ -186,6 +230,8 @@ pub fn as_web(q: &QItem) -> WebTrack {
         duration: q.duration,
         art: q.art.clone(),
         stream: q.url.clone().unwrap_or_default(),
+        preview: q.url.as_deref().is_some_and(|u| u.starts_with(sono_core::catalog::PREVIEW_PREFIX)),
+        canonical: q.id.starts_with("deezer:"),
         ..Default::default()
     }
 }

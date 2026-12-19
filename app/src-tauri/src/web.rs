@@ -104,6 +104,67 @@ impl WebState {
         st
     }
 
+    pub fn playlists_snapshot(&self) -> Vec<Playlist> {
+        self.playlists.lock().unwrap().clone()
+    }
+
+    pub fn keys_snapshot(&self) -> Keys {
+        self.keys.lock().unwrap().clone()
+    }
+
+    /// Add playlists from another device: new ones are added, ones already here (same
+    /// id) gain the songs they're missing. Returns how many playlists were new.
+    pub fn merge_playlists(&self, incoming: Vec<Playlist>, app: &AppHandle) -> Res<usize> {
+        let lib: Vec<(String, String, PathBuf)> = {
+            let st = app.state::<AppState>();
+            let lib = st.library.lock().unwrap();
+            lib.tracks.iter().map(|t| (online::norm(&t.title), online::norm(&sono_core::catalog::primary_artist(&t.artist)), t.path.clone())).collect()
+        };
+        let mut new = 0;
+        {
+            let mut all = self.playlists.lock().unwrap();
+            for mut p in incoming {
+                crate::transfer::reattach_local(&mut p.items, &lib);
+                match all.iter_mut().find(|x| x.id == p.id) {
+                    Some(here) => {
+                        for it in p.items {
+                            let key = search::same_song_key(&it.title, &it.artist);
+                            if !here.items.iter().any(|h| search::same_song_key(&h.title, &h.artist) == key) {
+                                here.items.push(it);
+                            }
+                        }
+                    }
+                    None => {
+                        if p.id.is_empty() {
+                            p.id = new_id();
+                        }
+                        all.push(p);
+                        new += 1;
+                    }
+                }
+            }
+        }
+        self.save_playlists()?;
+        Ok(new)
+    }
+
+    /// Keys from another device fill in ones this one doesn't have.
+    pub fn merge_keys(&self, other: Keys) -> Res<()> {
+        let changed = {
+            let mut k = self.keys.lock().unwrap();
+            let fill = k.jamendo.as_deref().is_none_or(|j| j.trim().is_empty()) && other.jamendo.as_deref().is_some_and(|j| !j.trim().is_empty());
+            if fill {
+                k.jamendo = other.jamendo;
+            }
+            fill
+        };
+        if changed {
+            let k = self.keys.lock().unwrap().clone();
+            write_atomic(&self.keys_path, &serde_json::to_vec_pretty(&k).map_err(|e| fail(e.to_string()))?).map_err(|e| fail(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     fn save_playlists(&self) -> Res<()> {
         let json = serde_json::to_vec(&*self.playlists.lock().unwrap()).map_err(|e| fail(e.to_string()))?;
         write_atomic(&self.playlists_path, &json).map_err(|e| fail(format!("couldn't save playlists: {e}")))
