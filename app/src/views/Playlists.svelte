@@ -5,7 +5,7 @@
   import { app } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { web } from "../lib/web.svelte";
-  import { webapi, itemKind, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { webapi, itemKind, importSummary, sourceNames, type PItem, type Playlist } from "../lib/webapi";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
@@ -28,14 +28,16 @@
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
-    if (!open) return { playable: 0, missing: 0, length: 0 };
-    let playable = 0, missing = 0, length = 0;
+    if (!open) return { playable: 0, missing: 0, previews: 0, length: 0 };
+    let playable = 0, missing = 0, previews = 0, length = 0;
     for (const i of open.items) {
-      if (itemKind(i) === "missing") missing++;
+      const k = itemKind(i);
+      if (k === "missing") missing++;
       else playable++;
+      if (k === "preview") previews++;
       length += i.duration || i.web?.duration || 0;
     }
-    return { playable, missing, length };
+    return { playable, missing, previews, length };
   });
   const playingId = $derived(app.status.track?.id);
 
@@ -125,14 +127,15 @@
           <h1>{open.name}</h1>
           {#if open.description}<div class="desc">{open.description}</div>{/if}
           <div class="faint">
-            {open.items.length} {open.items.length === 1 ? "song" : "songs"}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{stats.missing ? ` · ${stats.missing} not on free libraries` : ""}
+            {#if stats.missing || stats.previews}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}
           </div>
+          {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
-            {#if stats.missing}
-              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look for free copies of the missing songs again"><Icon name="refresh" size={18} />Find missing</button>
+            {#if stats.missing || stats.previews}
+              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
             {/if}
           </div>
         </div>
@@ -152,7 +155,7 @@
           {#each open.items as it, n (n + rowId(it))}
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
-            {@const away = kind === "web" && !!ready && !ready.has(it.web!.id)}
+            {@const away = (kind === "web" || kind === "preview") && !!ready && !ready.has(it.web!.id)}
             <li
               class:over={dragOver === n && dragFrom !== null && dragFrom > n}
               class:under={dragOver === n && dragFrom !== null && dragFrom < n}
@@ -165,7 +168,7 @@
             >
               <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
                 <span class="grip" aria-hidden="true">⋮⋮</span>
-                {#if kind === "web"}
+                {#if kind === "web" || kind === "preview"}
                   <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
                 {:else if lt}
                   <Cover id={lt.album_id} size="40px" radius="10px" />
@@ -177,7 +180,7 @@
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
                 <span class="where">
-                  {#if kind === "missing"}Not on free libraries{:else if away}Needs internet{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
+                  {#if kind === "missing"}Not found{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -205,13 +208,13 @@
       {#if importOpen}
         <div class="import card">
           <h2>Bring a playlist over</h2>
-          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds each song on free music libraries; songs that aren't free anywhere are kept so you can see what's missing.</p>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the first 100 songs; for bigger playlists, export a CSV at exportify.net and paste it here.</p>
           <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
           {#if web.importing}
             <div class="importing">
               <span class="spin"></span>
               {#if web.importing.total}
-                Looking up songs: {web.importing.done} of {web.importing.total}, {web.importing.found} found
+                Looking up songs: {web.importing.done} of {web.importing.total}, {web.importing.full} in full, {web.importing.found - web.importing.full} previews
               {:else}
                 Reading the playlist…
               {/if}
@@ -280,6 +283,9 @@
   .ibtns { display: flex; gap: 8px; align-items: center; }
   .grow { flex: 1; }
   .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+  .note { margin-top: 8px; font-size: 13px; color: var(--ink-2); max-width: 60ch; }
+  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
+  .unsure { margin-left: 6px; color: var(--ink-3); cursor: help; }
   .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-bottom: 12px; }

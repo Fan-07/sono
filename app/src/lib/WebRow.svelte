@@ -15,7 +15,7 @@
   const saving = $derived(web.saving.has(t.id));
 </script>
 
-<div class="row" class:current>
+<div class="row" class:current class:gone={!t.stream}>
   <button class="main" onclick={onplay} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play">
     <span class="cv">
       <Cover id={"web:" + t.id} size="44px" radius="12px" />
@@ -25,7 +25,11 @@
       <span class="title">{t.title}</span>
       <span class="artist">{t.artist || "Unknown artist"}</span>
     </span>
-    <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}</span>
+    {#if t.preview}
+      <span class="src" title={t.stream ? "No free library has the full song: this plays its first 30 seconds" : "No free library has this song, and it has no preview"}><span class="pv">{t.stream ? "Preview" : "Unavailable"}</span></span>
+    {:else}
+      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}</span>
+    {/if}
     <span class="len">{t.duration ? fmt.time(t.duration) : ""}</span>
   </button>
   <div class="acts">
@@ -33,6 +37,8 @@
       <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Saved for offline" : "Download"} title={saved ? "Saved for offline" : saving ? "Downloading…" : "Download (free)"}>
         {#if saving}<span class="spin"></span>{:else}<Icon name={saved ? "check" : "save"} size={20} />{/if}
       </button>
+    {:else if t.preview}
+      <span class="icon-btn off" title="Only a preview: nothing to download"><Icon name="stream" size={20} /></span>
     {:else}
       <span class="icon-btn off" title="The artist allows streaming only"><Icon name="stream" size={20} /></span>
     {/if}
@@ -57,6 +63,8 @@
   .acts { display: flex; gap: 2px; }
   .acts .icon-btn { width: 36px; height: 36px; }
   .off { color: var(--ink-3); cursor: help; }
+  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; letter-spacing: 0.02em; }
+  .gone .text, .gone .cv { opacity: 0.45; }
   .off:hover { background: none; color: var(--ink-3); }
   .done { color: var(--ink); }
   .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
 import { buzz } from "./platform";
-import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
+import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
  *  stopping the whole app from opening. */
@@ -126,24 +126,23 @@ class Web {
   }
 
   async importFrom(input: string) {
-    this.importing = { done: 0, total: 0, found: 0 };
+    this.importing = { done: 0, total: 0, found: 0, full: 0 };
     const all = await app.run(webapi.import(input));
-    const p = this.importing;
     this.importing = null;
     if (!all) return false;
     this.setPlaylists(all);
     this.openId = all[0]?.id ?? null;
-    if (p?.total) app.say(`Found ${p.found} of ${p.total} songs on free libraries`);
+    if (all[0]?.items.length) app.say(importSummary(all[0].items));
     return true;
   }
 
   async rematch(id: string) {
-    this.importing = { done: 0, total: 0, found: 0 };
+    this.importing = { done: 0, total: 0, found: 0, full: 0 };
     const all = await app.run(webapi.rematch(id));
     const p = this.importing;
     this.importing = null;
     this.setPlaylists(all);
-    if (all && p) app.say(p.found ? `Found ${p.found} more` : "Still no free copies of those");
+    if (all && p) app.say(p.full ? `Found ${p.full} more full songs` : p.found ? `Found previews of ${p.found}` : "Still no free copies of those");
   }
 }
 
