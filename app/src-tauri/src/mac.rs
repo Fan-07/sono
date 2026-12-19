@@ -3,9 +3,7 @@
 use objc2_app_kit::{NSWindow, NSWindowTitleVisibility};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
-use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewWindow, WindowEvent, Wry,
-};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewWindow, WindowEvent, Wry};
 
 /// Lets the Sono window run all the way up under the red/yellow/green buttons, like Music and
 /// Finder do, instead of sitting below a grey title bar. That way "App transparency" covers
@@ -29,9 +27,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
     // no shortcut on Play/Pause: a bare Space here would also fire while typing in a search box.
     // Space still plays and pauses inside the window.
-    let item = |id: &str, label: &str, keys: Option<&str>| {
-        MenuItem::with_id(app, format!("sono:{id}"), label, true, keys)
-    };
+    let item = |id: &str, label: &str, keys: Option<&str>| MenuItem::with_id(app, format!("sono:{id}"), label, true, keys);
     let controls = Submenu::with_items(
         app,
         "Controls",
@@ -62,13 +58,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "sleep:15", "In 15 Minutes", true, None::<&str>)?,
             &MenuItem::with_id(app, "sleep:30", "In 30 Minutes", true, None::<&str>)?,
             &MenuItem::with_id(app, "sleep:60", "In 1 Hour", true, None::<&str>)?,
-            &MenuItem::with_id(
-                app,
-                "sleep:song",
-                "At the End of This Song",
-                true,
-                None::<&str>,
-            )?,
+            &MenuItem::with_id(app, "sleep:song", "At the End of This Song", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "sleep:off", "Turn Off", true, None::<&str>)?,
         ],
@@ -104,11 +94,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
 /// - songs opened from Finder, or dropped on the Dock icon, get played
 pub fn on_event(app: &AppHandle, event: &RunEvent) {
     match event {
-        RunEvent::WindowEvent {
-            label,
-            event: WindowEvent::CloseRequested { api, .. },
-            ..
-        } if label == "main" => {
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
             api.prevent_close();
             if let Some(w) = app.get_webview_window("main") {
                 // leave fullscreen first, or macOS hides the window but keeps its empty Space
@@ -118,10 +104,7 @@ pub fn on_event(app: &AppHandle, event: &RunEvent) {
                 let _ = w.hide();
             }
         }
-        RunEvent::Reopen {
-            has_visible_windows: false,
-            ..
-        } => show(app),
+        RunEvent::Reopen { has_visible_windows: false, .. } => show(app),
         RunEvent::Opened { urls } => {
             let files = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
             crate::opened::add(app, files);
@@ -142,11 +125,6 @@ fn show(app: &AppHandle) {
 /// Frosts whatever is behind a see-through Sono window, the way the Mac's own sidebars and
 /// Control Center do, so the desktop shows through soft instead of sharp.
 pub fn blur(w: &WebviewWindow, on: bool) {
-    let fx = on.then(|| {
-        EffectsBuilder::new()
-            .effect(Effect::UnderWindowBackground)
-            .state(EffectState::FollowsWindowActiveState)
-            .build()
-    });
+    let fx = on.then(|| EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::FollowsWindowActiveState).build());
     let _ = w.set_effects(fx);
 }

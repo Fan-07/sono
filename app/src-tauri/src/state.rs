@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -60,10 +60,7 @@ impl Queue {
         let n = self.items.len();
         self.order = (0..n).collect();
         if self.shuffle && n > 1 {
-            let mut seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(7);
+            let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
             for i in (1..n).rev() {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
@@ -76,9 +73,7 @@ impl Queue {
                 self.order.swap(0, p);
             }
         }
-        self.at = cur
-            .and_then(|c| self.order.iter().position(|&i| i == c))
-            .unwrap_or(0);
+        self.at = cur.and_then(|c| self.order.iter().position(|&i| i == c)).unwrap_or(0);
     }
 
     /// Where Next goes: the following track, wrapping round unless repeat is off.
@@ -131,12 +126,7 @@ impl Queue {
 
     /// Drop everything after the playing track.
     pub fn clear_upcoming(&mut self) {
-        let keep: Vec<QItem> = self
-            .order
-            .iter()
-            .take(self.at + 1)
-            .filter_map(|&i| self.items.get(i).cloned())
-            .collect();
+        let keep: Vec<QItem> = self.order.iter().take(self.at + 1).filter_map(|&i| self.items.get(i).cloned()).collect();
         self.order = (0..keep.len()).collect();
         self.items = keep;
         self.at = self.at.min(self.items.len().saturating_sub(1));
@@ -210,9 +200,7 @@ impl AppState {
         if e.is_none() {
             // SONO_DEVICE picks an output by (part of) its name, like `sono play --device`
             let want = std::env::var("SONO_DEVICE").ok().filter(|d| !d.is_empty());
-            *e = Some(Arc::new(
-                Engine::new(want.as_deref()).map_err(|e| e.to_string())?,
-            ));
+            *e = Some(Arc::new(Engine::new(want.as_deref()).map_err(|e| e.to_string())?));
         }
         Ok(e.as_ref().unwrap().clone())
     }
@@ -289,9 +277,7 @@ pub const VISUALS_FULL: u8 = 2;
 
 fn modified_secs(path: &std::path::Path) -> u64 {
     let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    modified
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs())
+    modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
 /// Check, in the background, whether the song now playing carries a hidden message; the
@@ -302,38 +288,20 @@ pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
         let modified = modified_secs(&path);
-        if st
-            .hidden
-            .lock()
-            .unwrap()
-            .get(&path)
-            .is_some_and(|(m, _)| *m == modified)
-        {
+        if st.hidden.lock().unwrap().get(&path).is_some_and(|(m, _)| *m == modified) {
             let _ = app.emit("sono://status", status(&st));
             return;
         }
         std::thread::sleep(Duration::from_millis(600));
-        let still_playing = || {
-            st.queue
-                .lock()
-                .unwrap()
-                .current()
-                .is_some_and(|i| i.path == path)
-        };
+        let still_playing = || st.queue.lock().unwrap().current().is_some_and(|i| i.path == path);
         if !still_playing() {
             return;
         }
         let found = sono_core::audio::decode(&path)
             .map(|a| sono_core::stego::scan_mono(&a.mono(), a.sample_rate))
             .unwrap_or_default();
-        let hidden = (!found.is_empty()).then(|| Hidden {
-            copies: found.len(),
-            locked: found.iter().any(|f| f.encrypted),
-        });
-        st.hidden
-            .lock()
-            .unwrap()
-            .insert(path.clone(), (modified, hidden));
+        let hidden = (!found.is_empty()).then(|| Hidden { copies: found.len(), locked: found.iter().any(|f| f.encrypted) });
+        st.hidden.lock().unwrap().insert(path.clone(), (modified, hidden));
         if hidden.is_some() && still_playing() {
             let _ = app.emit("sono://status", status(&st));
         }
@@ -355,16 +323,8 @@ pub fn status(st: &AppState) -> Status {
         index: q.at,
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
-        up_next: q
-            .order
-            .iter()
-            .skip(q.at + 1)
-            .take(30)
-            .filter_map(|&i| q.items.get(i).cloned())
-            .collect(),
-        hidden: q
-            .current()
-            .and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
+        up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
     }
 }
 
@@ -469,8 +429,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         // the cache as they go); everything else is decoded from its file
         let prepared = match url.as_deref() {
             Some(u) if !path.exists() => crate::web::stream(app, &engine, &path, u, expected),
-            _ => crate::web::fetch_if_needed(&path, url.as_deref())
-                .and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
+            _ => crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
         };
         if needs_web && prepared.is_ok() {
             crate::connection::worked(app);
@@ -519,13 +478,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                     offline_skips += 1;
                 } else {
                     last_err = e;
-                    let _ = app.emit(
-                        "sono://toast",
-                        format!(
-                            "Skipped {}",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                    );
+                    let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
                 }
                 at += 1;
             }
@@ -561,10 +514,7 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
     let engine = match st.engine() {
         Ok(e) => e,
         Err(e) => {
-            let _ = app.emit(
-                "sono://toast",
-                format!("Lost the sound output ({e}). Plug something in and press Play."),
-            );
+            let _ = app.emit("sono://toast", format!("Lost the sound output ({e}). Plug something in and press Play."));
             let _ = app.emit("sono://status", status(&st));
             return;
         }
@@ -580,10 +530,7 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
             engine.seek_to(pos);
         });
     }
-    let _ = app.emit(
-        "sono://toast",
-        format!("Sound moved to {}", engine.device_name),
-    );
+    let _ = app.emit("sono://toast", format!("Sound moved to {}", engine.device_name));
     let _ = app.emit("sono://status", status(&st));
 }
 
@@ -597,23 +544,21 @@ fn advance(app: &AppHandle, at: usize) {
         return;
     }
     let worker = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("sono-advance".into())
-        .spawn(move || {
-            let app = worker;
-            let st = app.state::<AppState>();
-            if let Err(e) = start(&app, at) {
-                if let Some(engine) = st.engine_if_open()
-                    && engine.is_finished()
-                {
-                    engine.seek_to(0.0);
-                    engine.pause();
-                }
-                let _ = app.emit("sono://toast", e);
-                let _ = app.emit("sono://status", status(&st));
+    let spawned = std::thread::Builder::new().name("sono-advance".into()).spawn(move || {
+        let app = worker;
+        let st = app.state::<AppState>();
+        if let Err(e) = start(&app, at) {
+            if let Some(engine) = st.engine_if_open()
+                && engine.is_finished()
+            {
+                engine.seek_to(0.0);
+                engine.pause();
             }
-            st.advancing.store(false, Ordering::SeqCst);
-        });
+            let _ = app.emit("sono://toast", e);
+            let _ = app.emit("sono://status", status(&st));
+        }
+        st.advancing.store(false, Ordering::SeqCst);
+    });
     if spawned.is_err() {
         st.advancing.store(false, Ordering::SeqCst);
     }
@@ -658,11 +603,7 @@ impl Queue {
     fn sanitize(&mut self) {
         let n = self.items.len();
         let mut seen = vec![false; n];
-        let ok = self.order.len() == n
-            && self
-                .order
-                .iter()
-                .all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+        let ok = self.order.len() == n && self.order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
         if !ok {
             self.order = (0..n).collect();
         }
@@ -691,17 +632,12 @@ pub fn save_session(st: &AppState) {
 /// Put back the last session's queue, with its song loaded (paused) where it was left.
 pub fn restore_session(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let Some(session) = std::fs::read(&st.session_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Session>(&b).ok())
-    else {
+    let Some(session) = std::fs::read(&st.session_path).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) else {
         return;
     };
     let mut queue = session.queue;
     queue.sanitize();
-    let Some(path) = queue.current().map(|i| i.path.clone()) else {
-        return;
-    };
+    let Some(path) = queue.current().map(|i| i.path.clone()) else { return };
     *st.queue.lock().unwrap() = queue;
     let _ = app.emit("sono://status", status(&st));
 
@@ -711,9 +647,7 @@ pub fn restore_session(app: &AppHandle) {
         // read first: a song picked while the sound device opens must win
         let ticket = st.starts.latest();
         let Ok(engine) = st.engine() else { return };
-        let Ok(prepared) = engine.prepare(&path) else {
-            return;
-        };
+        let Ok(prepared) = engine.prepare(&path) else { return };
         // if a song was picked while this one decoded, that one wins
         let loaded = st.starts.if_current(ticket, || {
             engine.load(prepared, false);
@@ -761,9 +695,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 std::thread::sleep(nap);
                 nap = Duration::from_millis(100);
                 let st = app.state::<AppState>();
-                let Some(engine) = st.engine_if_open() else {
-                    continue;
-                };
+                let Some(engine) = st.engine_if_open() else { continue };
                 let dt = last.elapsed().as_secs_f32();
                 last = Instant::now();
 
@@ -771,14 +703,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 // and every 15 s while playing
                 let key = {
                     let q = st.queue.lock().unwrap();
-                    (
-                        q.current().map(|i| i.id.clone()),
-                        q.items.len(),
-                        q.at,
-                        q.shuffle,
-                        q.repeat,
-                        engine.is_playing(),
-                    )
+                    (q.current().map(|i| i.id.clone()), q.items.len(), q.at, q.shuffle, q.repeat, engine.is_playing())
                 };
                 let due = engine.is_playing() && saved_at.elapsed() > Duration::from_secs(15);
                 // (not before the restored song has loaded: that would save its place as 0:00)
@@ -831,52 +756,20 @@ pub fn spawn_ticker(app: AppHandle) {
                     still_since = None;
                 }
                 // keep animating briefly after pausing so the bars can fall
-                idle_frames = if playing {
-                    0
-                } else {
-                    idle_frames.saturating_add(1)
-                };
+                idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
                 let falling = idle_frames <= 45;
                 let visuals = st.visuals.load(Ordering::Relaxed);
                 let position = engine.position();
-                let q8 = |v: &[f32]| {
-                    v.iter()
-                        .map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8)
-                        .collect::<Vec<u8>>()
-                };
+                let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect::<Vec<u8>>();
 
                 if visuals == VISUALS_FULL && (playing || falling) {
                     nap = Duration::from_millis(33);
-                    if mapper
-                        .as_ref()
-                        .is_none_or(|m| m.sample_rate != engine.sample_rate)
-                    {
-                        mapper = Some(BandMapper::new(
-                            4096,
-                            engine.sample_rate,
-                            35.0,
-                            16000.0,
-                            BANDS,
-                        ));
+                    if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
+                        mapper = Some(BandMapper::new(4096, engine.sample_rate, 35.0, 16000.0, BANDS));
                     }
-                    let target = if playing {
-                        mapper
-                            .as_mut()
-                            .unwrap()
-                            .magnitudes(&engine.window(4096), -70.0)
-                    } else {
-                        vec![0.0; BANDS]
-                    };
+                    let target = if playing { mapper.as_mut().unwrap().magnitudes(&engine.window(4096), -70.0) } else { vec![0.0; BANDS] };
                     smoother.update(&target, dt);
-                    let _ = app.emit(
-                        "sono://frame",
-                        Frame {
-                            bands: q8(&smoother.values),
-                            peaks: q8(&smoother.peaks),
-                            position,
-                            playing,
-                        },
-                    );
+                    let _ = app.emit("sono://frame", Frame { bands: q8(&smoother.values), peaks: q8(&smoother.peaks), position, playing });
                     sent_position = position;
                     sent_at = Instant::now();
                 } else if visuals != VISUALS_OFF {
@@ -886,20 +779,8 @@ pub fn spawn_ticker(app: AppHandle) {
                         nap = Duration::from_millis(33);
                     }
                     if position != sent_position && sent_at.elapsed() >= Duration::from_millis(95) {
-                        let (bands, peaks) = if visuals == VISUALS_FULL {
-                            (q8(&smoother.values), q8(&smoother.peaks))
-                        } else {
-                            (Vec::new(), Vec::new())
-                        };
-                        let _ = app.emit(
-                            "sono://frame",
-                            Frame {
-                                bands,
-                                peaks,
-                                position,
-                                playing,
-                            },
-                        );
+                        let (bands, peaks) = if visuals == VISUALS_FULL { (q8(&smoother.values), q8(&smoother.peaks)) } else { (Vec::new(), Vec::new()) };
+                        let _ = app.emit("sono://frame", Frame { bands, peaks, position, playing });
                         sent_position = position;
                         sent_at = Instant::now();
                     }
@@ -927,10 +808,7 @@ mod tests {
                 art: None,
             })
             .collect();
-        let mut q = Queue {
-            items,
-            ..Queue::default()
-        };
+        let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
     }
@@ -1036,11 +914,7 @@ mod tests {
         assert_eq!(ids(&q), ["0", "1", "a", "b", "2"]);
         q.add(extra(&["z"]), false);
         assert_eq!(ids(&q), ["0", "1", "a", "b", "2", "z"]);
-        assert_eq!(
-            q.current().unwrap().id,
-            "1",
-            "the playing song doesn't change"
-        );
+        assert_eq!(q.current().unwrap().id, "1", "the playing song doesn't change");
 
         let mut empty = queue(0);
         empty.add(extra(&["x", "y"]), true);
@@ -1102,11 +976,7 @@ mod tests {
         q.repeat = Repeat::All;
         assert_eq!(q.next_index(), Some(0));
         q.repeat = Repeat::One;
-        assert_eq!(
-            q.next_index(),
-            Some(0),
-            "the Next button still moves on with repeat one"
-        );
+        assert_eq!(q.next_index(), Some(0), "the Next button still moves on with repeat one");
     }
 
     #[test]
@@ -1140,10 +1010,6 @@ mod tests {
         q.shuffle = false;
         q.reorder();
         assert_eq!(q.order, (0..50).collect::<Vec<_>>());
-        assert_eq!(
-            q.current().unwrap().id,
-            playing,
-            "unshuffling keeps the song too"
-        );
+        assert_eq!(q.current().unwrap().id, playing, "unshuffling keeps the song too");
     }
 }

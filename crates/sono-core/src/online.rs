@@ -66,27 +66,16 @@ pub struct Keys {
     pub jamendo: Option<String>,
 }
 
-const UA: &str = concat!(
-    "Sono/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/Fan-07/sono)"
-);
+const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
 /// Audius answers at a main address and at its "discovery" nodes; the first that works is
 /// used for the rest of the session.
-const AUDIUS_HOSTS: &[&str] = &[
-    "https://api.audius.co/v1",
-    "https://discoveryprovider.audius.co/v1",
-    "https://discoveryprovider2.audius.co/v1",
-];
+const AUDIUS_HOSTS: &[&str] = &["https://api.audius.co/v1", "https://discoveryprovider.audius.co/v1", "https://discoveryprovider2.audius.co/v1"];
 static AUDIUS_HOST: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
 
 /// Ask Audius, trying the next address if one is down.
 fn audius_get(path_and_query: &str) -> Result<(Value, &'static str), String> {
     let known = *AUDIUS_HOST.lock().unwrap();
-    let order: Vec<&'static str> = known
-        .into_iter()
-        .chain(AUDIUS_HOSTS.iter().copied().filter(|h| Some(*h) != known))
-        .collect();
+    let order: Vec<&'static str> = known.into_iter().chain(AUDIUS_HOSTS.iter().copied().filter(|h| Some(*h) != known)).collect();
     let mut last = String::from("couldn't reach Audius");
     for host in order {
         match get_json(&format!("{host}{path_and_query}")) {
@@ -114,8 +103,7 @@ const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 
 fn get_json(url: &str) -> Result<Value, String> {
     let body = crate::net::get_within(url, &["Accept: application/json"], UA, API_TIMEOUT)?;
-    serde_json::from_slice(&body)
-        .map_err(|_| "a music library answered with something unexpected".to_string())
+    serde_json::from_slice(&body).map_err(|_| "a music library answered with something unexpected".to_string())
 }
 
 /// Download `url` to `to`, through a temporary file so a half-finished download never
@@ -123,8 +111,7 @@ fn get_json(url: &str) -> Result<Value, String> {
 pub fn download(url: &str, to: &Path) -> Result<(), String> {
     let url = &crate::catalog::resolve_stream(url)?;
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
     let tmp = to.with_extension("part");
     if crate::net::download(url, &tmp, UA).is_err() {
@@ -145,9 +132,7 @@ pub fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -177,21 +162,14 @@ pub fn clock_secs(t: &str) -> f64 {
     if let Ok(x) = t.parse::<f64>() {
         return x;
     }
-    t.split(':')
-        .try_fold(0.0, |acc, p| {
-            p.trim().parse::<f64>().ok().map(|x| acc * 60.0 + x)
-        })
-        .unwrap_or(0.0)
+    t.split(':').try_fold(0.0, |acc, p| p.trim().parse::<f64>().ok().map(|x| acc * 60.0 + x)).unwrap_or(0.0)
 }
 
 // ---------------------------------------------------------------- audius
 
 pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
     let id = s(&t["id"]);
-    if id.is_empty()
-        || t["is_streamable"] == Value::Bool(false)
-        || t["is_delete"] == Value::Bool(true)
-    {
+    if id.is_empty() || t["is_streamable"] == Value::Bool(false) || t["is_delete"] == Value::Bool(true) {
         return None;
     }
     // songs locked behind a purchase or a follow can't be played freely
@@ -199,14 +177,8 @@ pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
         return None;
     }
     let art = &t["artwork"];
-    let art = [&art["480x480"], &art["1000x1000"], &art["150x150"]]
-        .iter()
-        .map(|v| s(v))
-        .find(|u| u.starts_with("http"));
-    let downloadable = t["downloadable"]
-        .as_bool()
-        .or(t["is_downloadable"].as_bool())
-        .unwrap_or(false);
+    let art = [&art["480x480"], &art["1000x1000"], &art["150x150"]].iter().map(|v| s(v)).find(|u| u.starts_with("http"));
+    let downloadable = t["downloadable"].as_bool().or(t["is_downloadable"].as_bool()).unwrap_or(false);
     let permalink = s(&t["permalink"]);
     Some(WebTrack {
         id: format!("audius:{id}"),
@@ -227,28 +199,18 @@ pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
 }
 
 fn audius_list(v: &Value, host: &str) -> Vec<WebTrack> {
-    v["data"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|t| audius_track(t, host)).collect())
-        .unwrap_or_default()
+    v["data"].as_array().map(|a| a.iter().filter_map(|t| audius_track(t, host)).collect()).unwrap_or_default()
 }
 
 pub fn audius_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let (v, host) = audius_get(&format!(
-        "/tracks/search?query={}&limit={limit}&app_name={APP_NAME}",
-        enc(query)
-    ))?;
+    let (v, host) = audius_get(&format!("/tracks/search?query={}&limit={limit}&app_name={APP_NAME}", enc(query)))?;
     Ok(audius_list(&v, host))
 }
 
 /// The most played songs this week, optionally in one genre (Audius's own genre names).
 pub fn audius_trending(genre: Option<&str>) -> Result<Vec<WebTrack>, String> {
-    let g = genre
-        .map(|g| format!("&genre={}", enc(g)))
-        .unwrap_or_default();
-    let (v, host) = audius_get(&format!(
-        "/tracks/trending?time=week{g}&app_name={APP_NAME}"
-    ))?;
+    let g = genre.map(|g| format!("&genre={}", enc(g))).unwrap_or_default();
+    let (v, host) = audius_get(&format!("/tracks/trending?time=week{g}&app_name={APP_NAME}"))?;
     Ok(audius_list(&v, host))
 }
 
@@ -259,14 +221,8 @@ pub fn audius_artist(query: &str, limit: usize) -> Result<Vec<WebTrack>, String>
 
 /// Artist accounts whose name matches a search, as search results (picture, followers),
 /// and the songs of the one that *is* the search, if any, most played first.
-pub fn audius_artists(
-    query: &str,
-    limit: usize,
-) -> Result<(Vec<crate::search::ArtistHit>, Vec<WebTrack>), String> {
-    let (v, _) = audius_get(&format!(
-        "/users/search?query={}&limit=8&app_name={APP_NAME}",
-        enc(query)
-    ))?;
+pub fn audius_artists(query: &str, limit: usize) -> Result<(Vec<crate::search::ArtistHit>, Vec<WebTrack>), String> {
+    let (v, _) = audius_get(&format!("/users/search?query={}&limit=8&app_name={APP_NAME}", enc(query)))?;
     let users = v["data"].as_array().cloned().unwrap_or_default();
     let hits: Vec<crate::search::ArtistHit> = users.iter().filter_map(audius_profile).collect();
     let tracks = match pick_artist(query, &users) {
@@ -280,33 +236,17 @@ pub fn audius_artists(
 pub fn audius_profile(u: &Value) -> Option<crate::search::ArtistHit> {
     let id = s(&u["id"]);
     let name = s(&u["name"]);
-    if id.is_empty()
-        || name.is_empty()
-        || u["track_count"].as_u64() == Some(0)
-        || u["is_deactivated"] == Value::Bool(true)
-    {
+    if id.is_empty() || name.is_empty() || u["track_count"].as_u64() == Some(0) || u["is_deactivated"] == Value::Bool(true) {
         return None;
     }
     let pic = &u["profile_picture"];
-    let art = [&pic["480x480"], &pic["1000x1000"], &pic["150x150"]]
-        .iter()
-        .map(|v| s(v))
-        .find(|u| u.starts_with("http"));
-    Some(crate::search::ArtistHit {
-        name,
-        art,
-        followers: u["follower_count"].as_u64(),
-        id: Some(format!("audius:{id}")),
-        ..Default::default()
-    })
+    let art = [&pic["480x480"], &pic["1000x1000"], &pic["150x150"]].iter().map(|v| s(v)).find(|u| u.starts_with("http"));
+    Some(crate::search::ArtistHit { name, art, followers: u["follower_count"].as_u64(), id: Some(format!("audius:{id}")), ..Default::default() })
 }
 
 /// An Audius artist's songs, most played first.
 pub fn audius_artist_tracks(user_id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let (v, host) = audius_get(&format!(
-        "/users/{}/tracks?limit={limit}&sort=plays&sort_method=plays&sort_direction=desc&app_name={APP_NAME}",
-        enc(user_id)
-    ))?;
+    let (v, host) = audius_get(&format!("/users/{}/tracks?limit={limit}&sort=plays&sort_method=plays&sort_direction=desc&app_name={APP_NAME}", enc(user_id)))?;
     let mut l = audius_list(&v, host);
     l.sort_by_key(|t| std::cmp::Reverse(t.plays.unwrap_or(0)));
     Ok(l)
@@ -409,10 +349,7 @@ pub fn audius_genre(word: &str) -> Option<&'static str> {
 
 /// Lowercase letters and digits only: "Lo-Fi" -> "lofi".
 fn squash(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 // ---------------------------------------------------------------- internet archive
@@ -429,57 +366,36 @@ pub fn archive_items(query: &str, rows: usize) -> Result<Vec<Value>, String> {
         enc(&q)
     );
     let v = get_json(&url)?;
-    Ok(v["response"]["docs"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default())
+    Ok(v["response"]["docs"].as_array().cloned().unwrap_or_default())
 }
 
 /// The playable songs inside one archive item, from its file list.
 pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
     let id = s(&item["identifier"]);
     let md = &meta["metadata"];
-    let album = Some(s(&md["title"]))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| s(&item["title"]));
-    let creator = Some(s(&md["creator"]))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| s(&item["creator"]));
-    let license = Some(s(&md["licenseurl"]))
-        .filter(|l| !l.is_empty())
-        .or_else(|| Some(s(&item["licenseurl"])).filter(|l| !l.is_empty()));
+    let album = Some(s(&md["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| s(&item["title"]));
+    let creator = Some(s(&md["creator"])).filter(|t| !t.is_empty()).unwrap_or_else(|| s(&item["creator"]));
+    let license = Some(s(&md["licenseurl"])).filter(|l| !l.is_empty()).or_else(|| Some(s(&item["licenseurl"])).filter(|l| !l.is_empty()));
     let files = meta["files"].as_array().cloned().unwrap_or_default();
     let mut out: Vec<(u32, WebTrack)> = Vec::new();
     for file in &files {
         let name = s(&file["name"]);
         let format = s(&file["format"]).to_lowercase();
         // one copy of each song: the mp3 (the originals are often huge flac/wav files)
-        if !(name.to_lowercase().ends_with(".mp3") && (format.contains("mp3") || format.is_empty()))
-        {
+        if !(name.to_lowercase().ends_with(".mp3") && (format.contains("mp3") || format.is_empty())) {
             continue;
         }
         if format.contains("64kbps") || name.contains("_64kb") || file["source"] == "metadata" {
             continue;
         }
-        let stem = name
-            .rsplit('/')
-            .next()
-            .unwrap_or(&name)
-            .trim_end_matches(".mp3")
-            .replace('_', " ");
-        let title = Some(s(&file["title"]))
-            .filter(|t| !t.is_empty())
-            .unwrap_or(stem);
+        let stem = name.rsplit('/').next().unwrap_or(&name).trim_end_matches(".mp3").replace('_', " ");
+        let title = Some(s(&file["title"])).filter(|t| !t.is_empty()).unwrap_or(stem);
         let artist = Some(s(&file["creator"]))
             .filter(|t| !t.is_empty())
             .or_else(|| Some(s(&file["artist"])).filter(|t| !t.is_empty()))
             .unwrap_or_else(|| creator.clone());
         let path: Vec<String> = name.split('/').map(enc).collect();
-        let track_no = s(&file["track"])
-            .split('/')
-            .next()
-            .and_then(|n| n.trim().parse().ok())
-            .unwrap_or(u32::MAX);
+        let track_no = s(&file["track"]).split('/').next().and_then(|n| n.trim().parse().ok()).unwrap_or(u32::MAX);
         out.push((
             track_no,
             WebTrack {
@@ -490,11 +406,7 @@ pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
                 album: album.clone(),
                 duration: f(&file["length"]),
                 art: Some(format!("https://archive.org/services/img/{}", enc(&id))),
-                stream: format!(
-                    "https://archive.org/download/{}/{}",
-                    enc(&id),
-                    path.join("/")
-                ),
+                stream: format!("https://archive.org/download/{}/{}", enc(&id), path.join("/")),
                 downloadable: true,
                 license: license.clone(),
                 page: Some(format!("https://archive.org/details/{}", enc(&id))),
@@ -518,34 +430,16 @@ fn archive_meta(id: &str) -> Result<Value, String> {
 /// Songs from the Internet Archive. Items are albums or concerts, so this opens the best
 /// few and lists their songs, those whose names match the search first.
 pub fn archive_search(query: &str, items: usize, per_item: usize) -> Result<Vec<WebTrack>, String> {
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| w.replace(['"', '(', ')', ':'], ""))
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words: Vec<String> = query.split_whitespace().map(|w| w.replace(['"', '(', ')', ':'], "")).filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let q = words
-        .iter()
-        .map(|w| format!("\"{w}\""))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    let q = words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" AND ");
     let found = archive_items(&q, items)?;
     let lists: Vec<Vec<WebTrack>> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = found
-            .iter()
-            .map(|item| {
-                scope.spawn(move || {
-                    archive_meta(&s(&item["identifier"]))
-                        .map(|m| archive_tracks(item, &m))
-                        .unwrap_or_default()
-                })
-            })
-            .collect();
-        jobs.into_iter()
-            .map(|j| j.join().unwrap_or_default())
-            .collect()
+        let jobs: Vec<_> =
+            found.iter().map(|item| scope.spawn(move || archive_meta(&s(&item["identifier"])).map(|m| archive_tracks(item, &m)).unwrap_or_default())).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
     });
     let mut out = Vec::new();
     for mut list in lists {
@@ -572,17 +466,13 @@ pub fn jamendo_track(t: &Value) -> Option<WebTrack> {
         artist: s(&t["artist_name"]),
         album: s(&t["album_name"]),
         duration: f(&t["duration"]),
-        art: Some(s(&t["album_image"]))
-            .filter(|u| u.starts_with("http"))
-            .or_else(|| Some(s(&t["image"])).filter(|u| u.starts_with("http"))),
+        art: Some(s(&t["album_image"])).filter(|u| u.starts_with("http")).or_else(|| Some(s(&t["image"])).filter(|u| u.starts_with("http"))),
         stream: audio,
         downloadable: t["audiodownload_allowed"].as_bool().unwrap_or(true),
         license: Some(s(&t["license_ccurl"])).filter(|l| !l.is_empty()),
         page: Some(s(&t["shareurl"])).filter(|l| !l.is_empty()),
         genre: Some(s(genres)).filter(|g| !g.is_empty()),
-        plays: t["stats"]["listened_all"]
-            .as_u64()
-            .or(t["stats"]["listened"].as_u64()),
+        plays: t["stats"]["listened_all"].as_u64().or(t["stats"]["listened"].as_u64()),
         ..Default::default()
     })
 }
@@ -593,34 +483,18 @@ fn jamendo(key: &str, params: &str) -> Result<Vec<WebTrack>, String> {
         enc(key)
     ))?;
     if v["headers"]["status"] == "failed" {
-        return Err(format!(
-            "Jamendo said: {}",
-            s(&v["headers"]["error_message"])
-        ));
+        return Err(format!("Jamendo said: {}", s(&v["headers"]["error_message"])));
     }
-    Ok(v["results"]
-        .as_array()
-        .map(|a| a.iter().filter_map(jamendo_track).collect())
-        .unwrap_or_default())
+    Ok(v["results"].as_array().map(|a| a.iter().filter_map(jamendo_track).collect()).unwrap_or_default())
 }
 
 pub fn jamendo_search(key: &str, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    jamendo(
-        key,
-        &format!("&limit={limit}&search={}&order=relevance", enc(query)),
-    )
+    jamendo(key, &format!("&limit={limit}&search={}&order=relevance", enc(query)))
 }
 
 pub fn jamendo_tags(key: &str, tags: &[String], limit: usize) -> Result<Vec<WebTrack>, String> {
-    let t = tags
-        .iter()
-        .map(|t| enc(&t.to_lowercase()))
-        .collect::<Vec<_>>()
-        .join("+");
-    jamendo(
-        key,
-        &format!("&limit={limit}&fuzzytags={t}&order=popularity_month"),
-    )
+    let t = tags.iter().map(|t| enc(&t.to_lowercase())).collect::<Vec<_>>().join("+");
+    jamendo(key, &format!("&limit={limit}&fuzzytags={t}&order=popularity_month"))
 }
 
 // ---------------------------------------------------------------- openverse
@@ -635,22 +509,14 @@ pub fn openverse_track(t: &Value) -> Option<WebTrack> {
     let license = s(&t["license"]).to_lowercase();
     let license_url = Some(s(&t["license_url"])).filter(|l| !l.is_empty());
     let source = s(&t["source"]);
-    let art = [
-        &t["thumbnail"],
-        &t["audio_set"]["thumbnail"],
-        &t["audio_set"]["url"],
-    ]
-    .iter()
-    .map(|v| s(v))
-    .find(|u| u.starts_with("http") && !u.ends_with(".mp3"));
+    let art =
+        [&t["thumbnail"], &t["audio_set"]["thumbnail"], &t["audio_set"]["url"]].iter().map(|v| s(v)).find(|u| u.starts_with("http") && !u.ends_with(".mp3"));
     Some(WebTrack {
         id: format!("openverse:{id}"),
         source: "openverse".into(),
         title: s(&t["title"]),
         artist: s(&t["creator"]),
-        album: Some(s(&t["audio_set"]["title"]))
-            .filter(|a| !a.is_empty())
-            .unwrap_or_default(),
+        album: Some(s(&t["audio_set"]["title"])).filter(|a| !a.is_empty()).unwrap_or_default(),
         // Openverse gives milliseconds
         duration: t["duration"].as_f64().map_or(0.0, |ms| ms / 1000.0),
         art,
@@ -659,26 +525,15 @@ pub fn openverse_track(t: &Value) -> Option<WebTrack> {
         downloadable: !license.is_empty(),
         license: license_url,
         page: Some(s(&t["foreign_landing_url"])).filter(|l| l.starts_with("http")),
-        genre: t["genres"]
-            .as_array()
-            .and_then(|g| g.first())
-            .map(s)
-            .filter(|g| !g.is_empty())
-            .or(Some(source).filter(|x| !x.is_empty())),
+        genre: t["genres"].as_array().and_then(|g| g.first()).map(s).filter(|g| !g.is_empty()).or(Some(source).filter(|x| !x.is_empty())),
         plays: None,
         ..Default::default()
     })
 }
 
 pub fn openverse_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let v = get_json(&format!(
-        "https://api.openverse.org/v1/audio/?q={}&category=music&page_size={limit}&mature=false",
-        enc(query)
-    ))?;
-    Ok(v["results"]
-        .as_array()
-        .map(|a| a.iter().filter_map(openverse_track).collect())
-        .unwrap_or_default())
+    let v = get_json(&format!("https://api.openverse.org/v1/audio/?q={}&category=music&page_size={limit}&mature=false", enc(query)))?;
+    Ok(v["results"].as_array().map(|a| a.iter().filter_map(openverse_track).collect()).unwrap_or_default())
 }
 
 // ---------------------------------------------------------------- ccmixter
@@ -688,17 +543,13 @@ pub fn ccmixter_track(u: &Value) -> Option<WebTrack> {
     let files = u["files"].as_array()?;
     let mp3 = files.iter().find(|f| {
         let info = &f["file_format_info"];
-        s(&info["mime_type"]) == "audio/mpeg"
-            || s(&info["default-ext"]) == "mp3"
-            || s(&f["file_name"]).to_lowercase().ends_with(".mp3")
+        s(&info["mime_type"]) == "audio/mpeg" || s(&info["default-ext"]) == "mp3" || s(&f["file_name"]).to_lowercase().ends_with(".mp3")
     })?;
     let url = s(&mp3["download_url"]);
     if id.is_empty() || !url.starts_with("http") {
         return None;
     }
-    let artist = Some(s(&u["user_real_name"]))
-        .filter(|a| !a.is_empty())
-        .unwrap_or_else(|| s(&u["user_name"]));
+    let artist = Some(s(&u["user_real_name"])).filter(|a| !a.is_empty()).unwrap_or_else(|| s(&u["user_name"]));
     Some(WebTrack {
         id: format!("ccmixter:{id}"),
         source: "ccmixter".into(),
@@ -718,13 +569,8 @@ pub fn ccmixter_track(u: &Value) -> Option<WebTrack> {
 }
 
 pub fn ccmixter_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let v = get_json(&format!(
-        "https://ccmixter.org/api/query?f=json&search={}&search_type=all&sort=rank&limit={limit}",
-        enc(query)
-    ))?;
-    Ok(v.as_array()
-        .map(|a| a.iter().filter_map(ccmixter_track).collect())
-        .unwrap_or_default())
+    let v = get_json(&format!("https://ccmixter.org/api/query?f=json&search={}&search_type=all&sort=rank&limit={limit}", enc(query)))?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(ccmixter_track).collect()).unwrap_or_default())
 }
 
 // ---------------------------------------------------------------- search & suggestions
@@ -757,13 +603,7 @@ impl Default for Sources {
 
 impl Sources {
     pub fn all() -> Sources {
-        Sources {
-            audius: true,
-            archive: true,
-            jamendo: true,
-            openverse: true,
-            ccmixter: true,
-        }
+        Sources { audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
     }
 }
 
@@ -790,59 +630,31 @@ pub struct Partial {
 
 /// What one library sent back.
 type Answer = (Vec<WebTrack>, Vec<crate::search::ArtistHit>);
-type LiveJob<'a> = (
-    &'static str,
-    Box<dyn FnOnce() -> Result<Answer, String> + Send + 'a>,
-);
+type LiveJob<'a> = (&'static str, Box<dyn FnOnce() -> Result<Answer, String> + Send + 'a>);
 
 fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<LiveJob<'a>> {
     let mut jobs: Vec<LiveJob> = Vec::new();
     // who's who: real artists, their real songs and how popular they are
-    jobs.push((
-        "Catalog",
-        Box::new(move || crate::catalog::search(query).map(|f| (f.tracks, f.artists))),
-    ));
+    jobs.push(("Catalog", Box::new(move || crate::catalog::search(query).map(|f| (f.tracks, f.artists)))));
     if sources.audius {
-        jobs.push((
-            "Audius",
-            Box::new(move || audius_search(query, 40).map(|t| (t, Vec::new()))),
-        ));
+        jobs.push(("Audius", Box::new(move || audius_search(query, 40).map(|t| (t, Vec::new())))));
         // artist accounts, and if the search is an artist's name, their most-played
         // songs (quietly: a miss here isn't worth a warning when the plain search works)
-        jobs.push((
-            "Audius",
-            Box::new(move || {
-                Ok(audius_artists(query, 20)
-                    .map(|(a, t)| (t, a))
-                    .unwrap_or_default())
-            }),
-        ));
+        jobs.push(("Audius", Box::new(move || Ok(audius_artists(query, 20).map(|(a, t)| (t, a)).unwrap_or_default()))));
     }
     if sources.openverse {
-        jobs.push((
-            "Openverse",
-            Box::new(move || openverse_search(query, 30).map(|t| (t, Vec::new()))),
-        ));
+        jobs.push(("Openverse", Box::new(move || openverse_search(query, 30).map(|t| (t, Vec::new())))));
     }
     if sources.ccmixter {
-        jobs.push((
-            "ccMixter",
-            Box::new(move || ccmixter_search(query, 20).map(|t| (t, Vec::new()))),
-        ));
+        jobs.push(("ccMixter", Box::new(move || ccmixter_search(query, 20).map(|t| (t, Vec::new())))));
     }
     if sources.archive {
-        jobs.push((
-            "Internet Archive",
-            Box::new(move || archive_search(query, 5, 6).map(|t| (t, Vec::new()))),
-        ));
+        jobs.push(("Internet Archive", Box::new(move || archive_search(query, 5, 6).map(|t| (t, Vec::new())))));
     }
     if sources.jamendo
         && let Some(k) = keys.jamendo.as_deref().filter(|k| !k.trim().is_empty())
     {
-        jobs.push((
-            "Jamendo",
-            Box::new(move || jamendo_search(k.trim(), query, 30).map(|t| (t, Vec::new()))),
-        ));
+        jobs.push(("Jamendo", Box::new(move || jamendo_search(k.trim(), query, 30).map(|t| (t, Vec::new())))));
     }
     jobs
 }
@@ -851,12 +663,7 @@ fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<Liv
 /// library's songs show right away instead of waiting for the slowest. `on_update` gets
 /// everything found so far; the last call has nothing pending. Returning `false` from it
 /// stops listening (the libraries still being asked are left to finish on their own).
-pub fn search_live(
-    query: &str,
-    sources: &Sources,
-    keys: &Keys,
-    mut on_update: impl FnMut(&Partial) -> bool,
-) -> Partial {
+pub fn search_live(query: &str, sources: &Sources, keys: &Keys, mut on_update: impl FnMut(&Partial) -> bool) -> Partial {
     let query = query.trim().to_string();
     let mut partial = Partial::default();
     if query.is_empty() {
@@ -864,27 +671,15 @@ pub fn search_live(
         return partial;
     }
     let keys = keys.clone();
-    let names: Vec<&'static str> = search_jobs(&query, sources, &keys)
-        .iter()
-        .map(|j| j.0)
-        .collect();
+    let names: Vec<&'static str> = search_jobs(&query, sources, &keys).iter().map(|j| j.0).collect();
     partial.pending = names.clone();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, &'static str, Result<Answer, String>)>();
     // each library on its own thread, owning its copy of the search, so a slow one can be
     // left behind without holding anything up
     for (i, name) in names.iter().enumerate() {
-        let (tx, q, srcs, keys, name) = (
-            tx.clone(),
-            query.clone(),
-            sources.clone(),
-            keys.clone(),
-            *name,
-        );
+        let (tx, q, srcs, keys, name) = (tx.clone(), query.clone(), sources.clone(), keys.clone(), *name);
         std::thread::spawn(move || {
-            let job = search_jobs(&q, &srcs, &keys)
-                .into_iter()
-                .nth(i)
-                .map(|j| j.1);
+            let job = search_jobs(&q, &srcs, &keys).into_iter().nth(i).map(|j| j.1);
             let r = match job {
                 Some(job) => job(),
                 None => Err("gone".into()),
@@ -915,45 +710,25 @@ pub fn search_live(
         }
     }
     // a library that failed on one request but answered on another isn't "unreachable"
-    partial
-        .failed
-        .retain(|f| !lists.iter().zip(&names).any(|(l, n)| l.is_some() && n == f));
+    partial.failed.retain(|f| !lists.iter().zip(&names).any(|(l, n)| l.is_some() && n == f));
     partial
 }
 
 /// Search every chosen library at once and wait for all of them, best matches first.
 pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
     let p = search_live(query, sources, keys, |_| true);
-    let q = crate::search::Query {
-        typing: false,
-        ..crate::search::Query::new(query)
-    };
-    let tracks = crate::search::rank_tracks(&q, p.tracks, &crate::search::Taste::default())
-        .into_iter()
-        .map(|(t, _)| t)
-        .collect();
-    Found {
-        tracks,
-        failed: p.failed,
-    }
+    let q = crate::search::Query { typing: false, ..crate::search::Query::new(query) };
+    let tracks = crate::search::rank_tracks(&q, p.tracks, &crate::search::Taste::default()).into_iter().map(|(t, _)| t).collect();
+    Found { tracks, failed: p.failed }
 }
 
 /// A named lookup to run alongside others.
-type Job<'a> = (
-    &'static str,
-    Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + 'a>,
-);
+type Job<'a> = (&'static str, Box<dyn FnOnce() -> Result<Vec<WebTrack>, String> + Send + 'a>);
 
 fn run_all(jobs: Vec<Job<'_>>) -> (Vec<Vec<WebTrack>>, Vec<String>) {
     let results: Vec<(&str, Result<Vec<WebTrack>, String>)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = jobs
-            .into_iter()
-            .map(|(name, job)| (name, scope.spawn(job)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err("crashed".into()))))
-            .collect()
+        let handles: Vec<_> = jobs.into_iter().map(|(name, job)| (name, scope.spawn(job))).collect();
+        handles.into_iter().map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err("crashed".into())))).collect()
     });
     let mut lists = Vec::new();
     let mut failed = Vec::new();
@@ -976,14 +751,7 @@ pub fn interleave(lists: Vec<Vec<WebTrack>>) -> Vec<WebTrack> {
         for it in &mut iters {
             if let Some(t) = it.next() {
                 any = true;
-                if seen.insert(t.id.clone())
-                    && seen.insert(format!(
-                        "{}\u{1}{}\u{1}{}",
-                        norm(&t.title),
-                        norm(&t.artist),
-                        t.preview
-                    ))
-                {
+                if seen.insert(t.id.clone()) && seen.insert(format!("{}\u{1}{}\u{1}{}", norm(&t.title), norm(&t.artist), t.preview)) {
                     out.push(t);
                 }
             }
@@ -1019,49 +787,28 @@ pub fn rank(tracks: &mut [WebTrack], query: &str) {
 /// Genres go to each source's genre lists; anything else is searched as a name.
 /// With no taste, this week's most played.
 pub fn suggest(taste: &[String], keys: &Keys) -> Found {
-    let taste: Vec<String> = taste
-        .iter()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .take(8)
-        .collect();
+    let taste: Vec<String> = taste.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(8).collect();
     let mut jobs: Vec<Job> = Vec::new();
     if taste.is_empty() {
         jobs.push(("Audius", Box::new(|| audius_trending(None))));
     }
     for word in &taste {
         match audius_genre(word) {
-            Some(g) => jobs.push((
-                "Audius",
-                Box::new(move || {
-                    audius_trending(Some(g)).map(|l| l.into_iter().take(15).collect())
-                }),
-            )),
+            Some(g) => jobs.push(("Audius", Box::new(move || audius_trending(Some(g)).map(|l| l.into_iter().take(15).collect())))),
             None => jobs.push(("Audius", Box::new(move || audius_search(word, 12)))),
         }
     }
-    if let Some(k) = keys
-        .jamendo
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
+    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         let tags = taste.clone();
         if tags.is_empty() {
-            jobs.push((
-                "Jamendo",
-                Box::new(move || jamendo(k, "&limit=30&order=popularity_week")),
-            ));
+            jobs.push(("Jamendo", Box::new(move || jamendo(k, "&limit=30&order=popularity_week"))));
         } else {
             jobs.push(("Jamendo", Box::new(move || jamendo_tags(k, &tags, 30))));
         }
     }
     if let Some(word) = taste.first() {
         let w = word.clone();
-        jobs.push((
-            "Internet Archive",
-            Box::new(move || archive_search(&w, 3, 4)),
-        ));
+        jobs.push(("Internet Archive", Box::new(move || archive_search(&w, 3, 4))));
     }
     for word in taste.iter().take(3) {
         jobs.push(("Openverse", Box::new(move || openverse_search(word, 10))));
@@ -1069,10 +816,7 @@ pub fn suggest(taste: &[String], keys: &Keys) -> Found {
     let (lists, mut failed) = run_all(jobs);
     failed.sort();
     failed.dedup();
-    Found {
-        tracks: interleave(lists),
-        failed,
-    }
+    Found { tracks: interleave(lists), failed }
 }
 
 // ---------------------------------------------------------------- matching
@@ -1089,23 +833,12 @@ pub fn norm(s: &str) -> String {
             t.replace_range(a..=b, " ");
         }
     }
-    for cut in [
-        " - remaster",
-        " - live",
-        " - radio edit",
-        " - single version",
-        " feat. ",
-        " ft. ",
-        " featuring ",
-    ] {
+    for cut in [" - remaster", " - live", " - radio edit", " - single version", " feat. ", " ft. ", " featuring "] {
         if let Some(i) = t.find(cut) {
             t.truncate(i);
         }
     }
-    let t: String = t
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect();
+    let t: String = t.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1123,17 +856,12 @@ pub fn best_match(want: &Wanted, found: &[WebTrack]) -> Option<(WebTrack, f64)> 
             best = Some((sc, t));
         }
     }
-    best.filter(|(sc, _)| *sc >= FREE_SURE)
-        .map(|(sc, t)| (t.clone(), sc.min(1.0)))
+    best.filter(|(sc, _)| *sc >= FREE_SURE).map(|(sc, t)| (t.clone(), sc.min(1.0)))
 }
 
 /// Look one song up on the free libraries: a full copy to play, or none.
 pub fn find_free(want: &Wanted, keys: &Keys) -> Option<(WebTrack, f64)> {
-    let q = format!(
-        "{} {}",
-        norm(&crate::catalog::primary_artist(&want.artist)),
-        norm(&want.title)
-    );
+    let q = format!("{} {}", norm(&crate::catalog::primary_artist(&want.artist)), norm(&want.title));
     let q = q.trim();
     if q.is_empty() {
         return None;
@@ -1148,11 +876,7 @@ pub fn find_free(want: &Wanted, keys: &Keys) -> Option<(WebTrack, f64)> {
     {
         return Some(t);
     }
-    if let Some(k) = keys
-        .jamendo
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
+    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty())
         && let Ok(found) = jamendo_search(k, q, 10)
         && let Some(t) = best_match(want, &found)
     {
@@ -1199,38 +923,19 @@ pub fn read_playlist(input: &str) -> Result<Imported, String> {
     if songs.is_empty() {
         return Err("couldn't find any songs in that text".into());
     }
-    Ok(Imported {
-        name: "Imported playlist".into(),
-        picture: None,
-        songs,
-        note: None,
-    })
+    Ok(Imported { name: "Imported playlist".into(), picture: None, songs, note: None })
 }
 
 /// "Artist - Title" per line, or a CSV with a header row.
 pub fn parse_text_list(text: &str) -> Vec<Wanted> {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let Some(first) = lines.first() else {
         return Vec::new();
     };
     let header = csv_row(first);
-    let col = |names: &[&str]| {
-        header
-            .iter()
-            .position(|h| names.iter().any(|n| h.trim().eq_ignore_ascii_case(n)))
-    };
+    let col = |names: &[&str]| header.iter().position(|h| names.iter().any(|n| h.trim().eq_ignore_ascii_case(n)));
     if let Some(ti) = col(&["Track Name", "Title", "Song", "Name", "Track"]) {
-        let ai = col(&[
-            "Artist Name(s)",
-            "Artist Name",
-            "Artist",
-            "Artists",
-            "Album Artist Name(s)",
-        ]);
+        let ai = col(&["Artist Name(s)", "Artist Name", "Artist", "Artists", "Album Artist Name(s)"]);
         let di = col(&["Duration (ms)", "Track Duration (ms)"]);
         let li = col(&["Album Name", "Album"]);
         let ii = col(&["ISRC", "Track ISRC"]);
@@ -1241,38 +946,15 @@ pub fn parse_text_list(text: &str) -> Vec<Wanted> {
                 let title = r.get(ti)?.trim().to_string();
                 // Exportify separates artists with commas: keep them all (the matcher knows
                 // "Tyler, The Creator" is one name)
-                let artist = ai
-                    .and_then(|i| r.get(i))
-                    .map(|a| a.replace(';', ",").trim().to_string())
-                    .unwrap_or_default();
-                let album = li
-                    .and_then(|i| r.get(i))
-                    .map(|a| a.trim().to_string())
-                    .unwrap_or_default();
-                let isrc = ii
-                    .and_then(|i| r.get(i))
-                    .map(|a| a.trim().to_string())
-                    .filter(|a| !a.is_empty());
-                let duration = di
-                    .and_then(|i| r.get(i))
-                    .and_then(|d| d.trim().parse::<f64>().ok())
-                    .map_or(0.0, |ms| ms / 1000.0);
-                (!title.is_empty()).then_some(Wanted {
-                    title,
-                    artist,
-                    duration,
-                    album,
-                    isrc,
-                })
+                let artist = ai.and_then(|i| r.get(i)).map(|a| a.replace(';', ",").trim().to_string()).unwrap_or_default();
+                let album = li.and_then(|i| r.get(i)).map(|a| a.trim().to_string()).unwrap_or_default();
+                let isrc = ii.and_then(|i| r.get(i)).map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+                let duration = di.and_then(|i| r.get(i)).and_then(|d| d.trim().parse::<f64>().ok()).map_or(0.0, |ms| ms / 1000.0);
+                (!title.is_empty()).then_some(Wanted { title, artist, duration, album, isrc })
             })
             .collect();
     }
-    lines
-        .iter()
-        .filter(|l| !l.starts_with("http"))
-        .map(|l| split_artist_title(l, ""))
-        .filter(|w| !w.title.is_empty())
-        .collect()
+    lines.iter().filter(|l| !l.starts_with("http")).map(|l| split_artist_title(l, "")).filter(|w| !w.title.is_empty()).collect()
 }
 
 fn csv_row(line: &str) -> Vec<String> {
@@ -1302,31 +984,16 @@ pub fn split_artist_title(text: &str, fallback_artist: &str) -> Wanted {
             && !a.trim().is_empty()
             && !t.trim().is_empty()
         {
-            return Wanted {
-                title: t.trim().to_string(),
-                artist: a.trim().to_string(),
-                duration: 0.0,
-                ..Default::default()
-            };
+            return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0, ..Default::default() };
         }
     }
     if let Some((t, a)) = clean.rsplit_once(" by ")
         && !t.trim().is_empty()
         && !a.trim().is_empty()
     {
-        return Wanted {
-            title: t.trim().to_string(),
-            artist: a.trim().to_string(),
-            duration: 0.0,
-            ..Default::default()
-        };
+        return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0, ..Default::default() };
     }
-    Wanted {
-        title: clean.trim().to_string(),
-        artist: fallback_artist.trim().to_string(),
-        duration: 0.0,
-        ..Default::default()
-    }
+    Wanted { title: clean.trim().to_string(), artist: fallback_artist.trim().to_string(), duration: 0.0, ..Default::default() }
 }
 
 fn strip_video_words(text: &str) -> String {
@@ -1338,21 +1005,7 @@ fn strip_video_words(text: &str) -> String {
                 break;
             };
             let inside = t[a + 1..b].to_lowercase();
-            let junk = [
-                "official",
-                "video",
-                "audio",
-                "lyric",
-                "visualizer",
-                "hd",
-                "hq",
-                "4k",
-                "remaster",
-                "mv",
-                "m/v",
-            ]
-            .iter()
-            .any(|w| inside.contains(w));
+            let junk = ["official", "video", "audio", "lyric", "visualizer", "hd", "hq", "4k", "remaster", "mv", "m/v"].iter().any(|w| inside.contains(w));
             if junk {
                 t.replace_range(a..=b, "");
             } else {
@@ -1371,43 +1024,24 @@ pub fn spotify_id(link: &str) -> Option<(String, String)> {
         return Some((kind.to_string(), id.to_string()));
     }
     let after = link.split("spotify.com/").nth(1)?;
-    let mut parts = after
-        .split(['/', '?', '#'])
-        .filter(|p| !p.is_empty() && !p.starts_with("intl-") && *p != "embed");
+    let mut parts = after.split(['/', '?', '#']).filter(|p| !p.is_empty() && !p.starts_with("intl-") && *p != "embed");
     let kind = parts.next()?.to_string();
     let id = parts.next()?.to_string();
     matches!(kind.as_str(), "playlist" | "album" | "track").then_some((kind, id))
 }
 
 fn spotify(link: &str) -> Result<Imported, String> {
-    let (kind, id) =
-        spotify_id(link).ok_or("that doesn't look like a Spotify playlist or album link")?;
-    let page = get(
-        &format!("https://open.spotify.com/embed/{kind}/{}", enc(&id)),
-        &["Accept-Language: en"],
-    );
-    let embed = page
-        .ok()
-        .and_then(|p| parse_spotify_embed(&String::from_utf8_lossy(&p)));
+    let (kind, id) = spotify_id(link).ok_or("that doesn't look like a Spotify playlist or album link")?;
+    let page = get(&format!("https://open.spotify.com/embed/{kind}/{}", enc(&id)), &["Accept-Language: en"]);
+    let embed = page.ok().and_then(|p| parse_spotify_embed(&String::from_utf8_lossy(&p)));
     // the embed page stops at 100 songs: ask the shared index for the whole list
-    if embed
-        .as_ref()
-        .is_none_or(|e| e.songs.len() >= SPOTIFY_EMBED_MAX)
+    if embed.as_ref().is_none_or(|e| e.songs.len() >= SPOTIFY_EMBED_MAX)
         && let Some((name, picture, songs)) = crate::catalog::spotify_list(&kind, &id)
     {
-        let fallback = embed
-            .as_ref()
-            .map(|e| e.name.clone())
-            .unwrap_or_else(|| "Spotify playlist".into());
-        return Ok(Imported {
-            name: if name.is_empty() { fallback } else { name },
-            picture: picture.or(embed.and_then(|e| e.picture)),
-            songs,
-            note: None,
-        });
+        let fallback = embed.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| "Spotify playlist".into());
+        return Ok(Imported { name: if name.is_empty() { fallback } else { name }, picture: picture.or(embed.and_then(|e| e.picture)), songs, note: None });
     }
-    let mut imported =
-        embed.ok_or_else(|| "Spotify didn't share that playlist. Is it public?".to_string())?;
+    let mut imported = embed.ok_or_else(|| "Spotify didn't share that playlist. Is it public?".to_string())?;
     if imported.songs.len() >= SPOTIFY_EMBED_MAX {
         imported.note = Some(spotify_cut_note());
     }
@@ -1428,9 +1062,7 @@ pub fn parse_spotify_embed(html: &str) -> Option<Imported> {
     let json_start = start + html[start..].find('>')? + 1;
     let json_end = json_start + html[json_start..].find("</script>")?;
     let v: Value = serde_json::from_str(&html[json_start..json_end]).ok()?;
-    let entity = find_key(&v, "trackList")
-        .map(|_| ())
-        .and_then(|_| find_parent_of(&v, "trackList"))?;
+    let entity = find_key(&v, "trackList").map(|_| ()).and_then(|_| find_parent_of(&v, "trackList"))?;
     let list = entity["trackList"].as_array()?;
     let songs: Vec<Wanted> = list
         .iter()
@@ -1449,24 +1081,13 @@ pub fn parse_spotify_embed(html: &str) -> Option<Imported> {
         .filter(|n| !n.is_empty())
         .or_else(|| Some(s(&entity["title"])).filter(|n| !n.is_empty()))
         .unwrap_or_else(|| "Spotify playlist".into());
-    let picture = entity["coverArt"]["sources"].as_array().and_then(|a| {
-        a.iter()
-            .map(|x| s(&x["url"]))
-            .find(|u| u.starts_with("http"))
-    });
-    Some(Imported {
-        name,
-        picture,
-        songs,
-        note: None,
-    })
+    let picture = entity["coverArt"]["sources"].as_array().and_then(|a| a.iter().map(|x| s(&x["url"])).find(|u| u.starts_with("http")));
+    Some(Imported { name, picture, songs, note: None })
 }
 
 fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     match v {
-        Value::Object(m) => m
-            .get(key)
-            .or_else(|| m.values().find_map(|x| find_key(x, key))),
+        Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find_key(x, key))),
         Value::Array(a) => a.iter().find_map(|x| find_key(x, key)),
         _ => None,
     }
@@ -1484,29 +1105,20 @@ fn find_parent_of<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 /// The `list=` id in a YouTube or YouTube Music link.
 pub fn youtube_list_id(link: &str) -> Option<String> {
     let q = link.split_once("list=")?.1;
-    let id: String = q
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
+    let id: String = q.chars().take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
     // "VL" + id is how YouTube Music's browse pages spell a playlist
     let id = id.strip_prefix("VL").map(str::to_string).unwrap_or(id);
     (!id.is_empty()).then_some(id)
 }
 
 fn youtube(link: &str) -> Result<Imported, String> {
-    let id = youtube_list_id(link)
-        .ok_or("that YouTube link isn't a playlist (it needs a list=… part)")?;
+    let id = youtube_list_id(link).ok_or("that YouTube link isn't a playlist (it needs a list=… part)")?;
     let page = get(
         &format!("https://www.youtube.com/playlist?list={}&hl=en", enc(&id)),
         // skip the cookie consent page shown in some countries
-        &[
-            "Accept-Language: en-US,en;q=0.9",
-            "Cookie: SOCS=CAI; CONSENT=YES+1",
-        ],
+        &["Accept-Language: en-US,en;q=0.9", "Cookie: SOCS=CAI; CONSENT=YES+1"],
     )?;
-    parse_youtube_playlist(&String::from_utf8_lossy(&page)).ok_or_else(|| {
-        "YouTube didn't share that playlist. Is it public (or unlisted)?".to_string()
-    })
+    parse_youtube_playlist(&String::from_utf8_lossy(&page)).ok_or_else(|| "YouTube didn't share that playlist. Is it public (or unlisted)?".to_string())
 }
 
 /// YouTube's playlist page carries its first ~100 videos as JSON (`ytInitialData`).
@@ -1519,21 +1131,13 @@ pub fn parse_youtube_playlist(html: &str) -> Option<Imported> {
     if songs.is_empty() {
         return None;
     }
-    let name = find_key(&v, "playlistMetadataRenderer")
-        .map(|m| s(&m["title"]))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "YouTube playlist".into());
+    let name = find_key(&v, "playlistMetadataRenderer").map(|m| s(&m["title"])).filter(|n| !n.is_empty()).unwrap_or_else(|| "YouTube playlist".into());
     let picture = find_key(&v, "playlistVideoRenderer")
         .and_then(|r| r["thumbnail"]["thumbnails"].as_array())
         .and_then(|a| a.last())
         .map(|t| s(&t["url"]))
         .filter(|u| u.starts_with("http"));
-    Some(Imported {
-        name,
-        picture,
-        songs,
-        note: None,
-    })
+    Some(Imported { name, picture, songs, note: None })
 }
 
 fn collect_youtube(v: &Value, out: &mut Vec<Wanted>) {
@@ -1543,15 +1147,8 @@ fn collect_youtube(v: &Value, out: &mut Vec<Wanted>) {
                 let title = runs(&r["title"]);
                 let channel = runs(&r["shortBylineText"]);
                 // "Artist - Topic" channels are YouTube Music's auto-made artist channels
-                let channel = channel
-                    .strip_suffix(" - Topic")
-                    .unwrap_or(&channel)
-                    .to_string();
-                let channel = channel
-                    .strip_suffix("VEVO")
-                    .unwrap_or(&channel)
-                    .trim()
-                    .to_string();
+                let channel = channel.strip_suffix(" - Topic").unwrap_or(&channel).to_string();
+                let channel = channel.strip_suffix("VEVO").unwrap_or(&channel).trim().to_string();
                 if !title.is_empty() && title != "[Deleted video]" && title != "[Private video]" {
                     let mut w = split_artist_title(&title, &channel);
                     w.duration = s(&r["lengthSeconds"]).parse().unwrap_or(0.0);
@@ -1572,10 +1169,7 @@ fn runs(v: &Value) -> String {
     if let Some(t) = v["simpleText"].as_str() {
         return t.to_string();
     }
-    v["runs"]
-        .as_array()
-        .map(|r| r.iter().map(|x| s(&x["text"])).collect::<String>())
-        .unwrap_or_default()
+    v["runs"].as_array().map(|r| r.iter().map(|x| s(&x["text"])).collect::<String>()).unwrap_or_default()
 }
 
 /// Parse the JSON object at the start of `text`, ignoring whatever follows it.
@@ -1588,21 +1182,8 @@ fn json_prefix(text: &str) -> Option<Value> {
 
 /// A file name that's safe on every system: "Artist - Title.mp3".
 pub fn file_name_for(t: &WebTrack) -> String {
-    let base = if t.artist.trim().is_empty() {
-        t.title.clone()
-    } else {
-        format!("{} - {}", t.artist.trim(), t.title.trim())
-    };
-    let clean: String = base
-        .chars()
-        .map(|c| {
-            if "/\\:*?\"<>|".contains(c) || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let base = if t.artist.trim().is_empty() { t.title.clone() } else { format!("{} - {}", t.artist.trim(), t.title.trim()) };
+    let clean: String = base.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
     format!("{}.mp3", if clean.is_empty() { "song" } else { &clean })
@@ -1632,26 +1213,13 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
         tag.set_artist(t.artist.clone());
     }
     if tag.album().is_none_or(|x| x.trim().is_empty()) {
-        tag.set_album(if t.album.is_empty() {
-            t.title.clone()
-        } else {
-            t.album.clone()
-        });
+        tag.set_album(if t.album.is_empty() { t.title.clone() } else { t.album.clone() });
     }
     if let Some(jpg) = cover_jpeg
         && tag.pictures().is_empty()
     {
-        let mime = if jpg.starts_with(&[0x89, b'P']) {
-            MimeType::Png
-        } else {
-            MimeType::Jpeg
-        };
-        tag.push_picture(
-            Picture::unchecked(jpg)
-                .pic_type(PictureType::CoverFront)
-                .mime_type(mime)
-                .build(),
-        );
+        let mime = if jpg.starts_with(&[0x89, b'P']) { MimeType::Png } else { MimeType::Jpeg };
+        tag.push_picture(Picture::unchecked(jpg).pic_type(PictureType::CoverFront).mime_type(mime).build());
     }
     let _ = tag.save_to_path(path, WriteOptions::default());
 }
@@ -1662,13 +1230,7 @@ mod tests {
     use serde_json::json;
 
     fn wt(title: &str, artist: &str, dl: bool) -> WebTrack {
-        WebTrack {
-            id: format!("x:{title}{artist}"),
-            title: title.into(),
-            artist: artist.into(),
-            downloadable: dl,
-            ..Default::default()
-        }
+        WebTrack { id: format!("x:{title}{artist}"), title: title.into(), artist: artist.into(), downloadable: dl, ..Default::default() }
     }
 
     #[test]
@@ -1702,10 +1264,7 @@ mod tests {
         assert_eq!(t.art.as_deref(), Some("https://a/480.jpg"));
         assert!(t.downloadable);
         assert!(t.stream.ends_with("/tracks/D7KyD/stream?app_name=sono"));
-        assert_eq!(
-            t.page.as_deref(),
-            Some("https://audius.co/kito/night-drive")
-        );
+        assert_eq!(t.page.as_deref(), Some("https://audius.co/kito/night-drive"));
     }
 
     #[test]
@@ -1721,18 +1280,12 @@ mod tests {
         ]});
         let l = archive_tracks(&item, &meta);
         let titles: Vec<&str> = l.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(
-            titles,
-            ["Minglewood Blues", "Scarlet Begonias", "extra take"]
-        );
+        assert_eq!(titles, ["Minglewood Blues", "Scarlet Begonias", "extra take"]);
         assert_eq!(l[0].duration, 312.4);
         assert_eq!(l[1].duration, 568.0);
         assert_eq!(l[0].artist, "Grateful Dead");
         assert!(l[0].downloadable);
-        assert_eq!(
-            l[2].stream,
-            "https://archive.org/download/gd1977-05-08/sub%20dir/extra%20take.mp3"
-        );
+        assert_eq!(l[2].stream, "https://archive.org/download/gd1977-05-08/sub%20dir/extra%20take.mp3");
         assert!(l[0].license.as_deref().unwrap().contains("creativecommons"));
     }
 
@@ -1742,7 +1295,8 @@ mod tests {
             "duration": 180, "audio": "https://prod-1.storage.jamendo.com/?trackid=1532771&format=mp32",
             "album_image": "https://usercontent.jamendo.com/a.jpg", "audiodownload_allowed": false,
             "license_ccurl": "http://creativecommons.org/licenses/by-nc-nd/3.0/", "shareurl": "https://www.jamendo.com/track/1532771",
-            "musicinfo": {"tags": {"genres": ["electronic", "chillout"]}}})).unwrap();
+            "musicinfo": {"tags": {"genres": ["electronic", "chillout"]}}}))
+        .unwrap();
         assert_eq!(t.id, "jamendo:1532771");
         assert!(!t.downloadable);
         assert_eq!(t.genre.as_deref(), Some("electronic"));
@@ -1751,19 +1305,10 @@ mod tests {
     #[test]
     fn the_artist_searched_for_comes_first_most_played_on_top() {
         let mut t = vec![
-            WebTrack {
-                plays: Some(10),
-                ..wt("Kito Dreams", "Someone", false)
-            },
-            WebTrack {
-                plays: Some(50),
-                ..wt("Small One", "Kito", false)
-            },
+            WebTrack { plays: Some(10), ..wt("Kito Dreams", "Someone", false) },
+            WebTrack { plays: Some(50), ..wt("Small One", "Kito", false) },
             wt("Random", "Nobody", false),
-            WebTrack {
-                plays: Some(900),
-                ..wt("Big Hit", "KITO", false)
-            },
+            WebTrack { plays: Some(900), ..wt("Big Hit", "KITO", false) },
         ];
         rank(&mut t, "kito");
         let titles: Vec<&str> = t.iter().map(|x| x.title.as_str()).collect();
@@ -1775,25 +1320,8 @@ mod tests {
         let u = serde_json::json!({"id": "D8x", "name": "Kito", "follower_count": 4200, "track_count": 12,
             "profile_picture": {"150x150": "https://p/150.jpg", "480x480": "https://p/480.jpg"}});
         let a = audius_profile(&u).unwrap();
-        assert_eq!(
-            (
-                a.name.as_str(),
-                a.followers,
-                a.id.as_deref(),
-                a.art.as_deref()
-            ),
-            (
-                "Kito",
-                Some(4200),
-                Some("audius:D8x"),
-                Some("https://p/480.jpg")
-            )
-        );
-        assert!(
-            audius_profile(&serde_json::json!({"id": "x", "name": "Listener", "track_count": 0}))
-                .is_none(),
-            "listeners aren't artists"
-        );
+        assert_eq!((a.name.as_str(), a.followers, a.id.as_deref(), a.art.as_deref()), ("Kito", Some(4200), Some("audius:D8x"), Some("https://p/480.jpg")));
+        assert!(audius_profile(&serde_json::json!({"id": "x", "name": "Listener", "track_count": 0})).is_none(), "listeners aren't artists");
     }
 
     #[test]
@@ -1803,10 +1331,7 @@ mod tests {
             json!({"id": "copy", "name": "Kito", "handle": "kito_2", "follower_count": 12}),
             json!({"id": "real", "name": "Kito", "handle": "kito", "follower_count": 40000}),
         ];
-        assert_eq!(
-            pick_artist("kito", &users).map(|u| s(&u["id"])).as_deref(),
-            Some("real")
-        );
+        assert_eq!(pick_artist("kito", &users).map(|u| s(&u["id"])).as_deref(), Some("real"));
         assert!(pick_artist("lofi beats", &users).is_none());
     }
 
@@ -1815,16 +1340,14 @@ mod tests {
         let t = openverse_track(&json!({"id": "abc-123", "title": "Morning", "creator": "Lena", "url": "https://cdn.example/a.mp3",
             "duration": 183000, "thumbnail": "https://api.openverse.org/v1/audio/abc/thumb/", "license": "by-nc",
             "license_url": "https://creativecommons.org/licenses/by-nc/4.0/", "foreign_landing_url": "https://www.jamendo.com/track/1",
-            "source": "jamendo", "genres": ["pop"], "audio_set": {"title": "Days"}})).unwrap();
+            "source": "jamendo", "genres": ["pop"], "audio_set": {"title": "Days"}}))
+        .unwrap();
         assert_eq!(t.id, "openverse:abc-123");
         assert_eq!(t.duration, 183.0);
         assert_eq!(t.album, "Days");
         assert!(t.downloadable);
         assert_eq!(t.genre.as_deref(), Some("pop"));
-        assert!(
-            openverse_track(&json!({"id": "x", "url": "https://a/b.mp3", "mature": true}))
-                .is_none()
-        );
+        assert!(openverse_track(&json!({"id": "x", "url": "https://a/b.mp3", "mature": true})).is_none());
     }
 
     #[test]
@@ -1842,8 +1365,7 @@ mod tests {
 
     #[test]
     fn sources_left_out_are_on() {
-        let s: Sources =
-            serde_json::from_str(r#"{"audius":false,"archive":true,"jamendo":true}"#).unwrap();
+        let s: Sources = serde_json::from_str(r#"{"audius":false,"archive":true,"jamendo":true}"#).unwrap();
         assert!(!s.audius && s.openverse && s.ccmixter);
     }
 
@@ -1860,11 +1382,7 @@ mod tests {
 
     #[test]
     fn interleaves_and_drops_repeats() {
-        let a = vec![
-            wt("one", "A", false),
-            wt("two", "A", false),
-            wt("three", "A", false),
-        ];
+        let a = vec![wt("one", "A", false), wt("two", "A", false), wt("three", "A", false)];
         let b = vec![wt("One", "a", false), wt("four", "B", false)];
         let l = interleave(vec![a, b]);
         let titles: Vec<&str> = l.iter().map(|t| t.title.as_str()).collect();
@@ -1873,29 +1391,16 @@ mod tests {
 
     #[test]
     fn normalizes_song_names() {
-        assert_eq!(
-            norm("Blinding Lights (feat. Someone) [Official Video]"),
-            "blinding lights"
-        );
-        assert_eq!(
-            norm("Here Comes the Sun - Remastered 2009"),
-            "here comes the sun"
-        );
+        assert_eq!(norm("Blinding Lights (feat. Someone) [Official Video]"), "blinding lights");
+        assert_eq!(norm("Here Comes the Sun - Remastered 2009"), "here comes the sun");
         assert_eq!(norm("Song ft. Guest"), "song");
         assert_eq!(norm("  Ça   va?! "), "ça va");
     }
 
     #[test]
     fn matches_only_the_same_song() {
-        let w = |t: &str, a: &str| Wanted {
-            title: t.into(),
-            artist: a.into(),
-            ..Default::default()
-        };
-        let playable = |t: WebTrack| WebTrack {
-            stream: "https://x".into(),
-            ..t
-        };
+        let w = |t: &str, a: &str| Wanted { title: t.into(), artist: a.into(), ..Default::default() };
+        let playable = |t: WebTrack| WebTrack { stream: "https://x".into(), ..t };
         let found = vec![
             playable(wt("Night Drive (Lo-Fi Remix)", "Someone Else", false)),
             playable(wt("Night Drive", "Kito", false)),
@@ -1904,135 +1409,51 @@ mod tests {
         let (m, sure) = best_match(&w("Night Drive", "Kito"), &found).unwrap();
         assert!(m.downloadable, "a downloadable copy wins a tie");
         assert!(sure >= FREE_SURE);
+        assert!(best_match(&w("Night Drive", "Totally Different"), &[playable(wt("Some Other Song", "Kito", true))]).is_none());
+        assert!(best_match(&w("Blinding Lights", "The Weeknd"), &[playable(wt("Blinding", "Nobody", true))]).is_none());
         assert!(
-            best_match(
-                &w("Night Drive", "Totally Different"),
-                &[playable(wt("Some Other Song", "Kito", true))]
-            )
-            .is_none()
-        );
-        assert!(
-            best_match(
-                &w("Blinding Lights", "The Weeknd"),
-                &[playable(wt("Blinding", "Nobody", true))]
-            )
-            .is_none()
-        );
-        assert!(
-            best_match(
-                &w("Alright", "Kendrick Lamar"),
-                &[playable(wt(
-                    "Kendrick Lamar - Alright",
-                    "some reuploader",
-                    true
-                ))]
-            )
-            .is_none(),
+            best_match(&w("Alright", "Kendrick Lamar"), &[playable(wt("Kendrick Lamar - Alright", "some reuploader", true))]).is_none(),
             "someone else's re-upload isn't the song"
         );
         // no artist given: the title must match closely
-        assert!(
-            best_match(
-                &w("Weightless", ""),
-                &[playable(wt("Weightless", "Marconi Union", true))]
-            )
-            .is_some()
-        );
-        assert!(
-            best_match(
-                &w("Weightless Part 2", ""),
-                &[playable(wt("Weightless", "Marconi Union", true))]
-            )
-            .is_none()
-        );
+        assert!(best_match(&w("Weightless", ""), &[playable(wt("Weightless", "Marconi Union", true))]).is_some());
+        assert!(best_match(&w("Weightless Part 2", ""), &[playable(wt("Weightless", "Marconi Union", true))]).is_none());
         // previews never count as a free copy
-        assert!(
-            best_match(
-                &w("Night Drive", "Kito"),
-                &[WebTrack {
-                    preview: true,
-                    ..playable(wt("Night Drive", "Kito", false))
-                }]
-            )
-            .is_none()
-        );
+        assert!(best_match(&w("Night Drive", "Kito"), &[WebTrack { preview: true, ..playable(wt("Night Drive", "Kito", false)) }]).is_none());
     }
 
     #[test]
     fn reads_pasted_lists() {
-        let l = parse_text_list(
-            "Daft Punk - One More Time\n\nAround the World by Daft Punk\n# comment\nhttps://ignored\nJust A Title\n",
-        );
+        let l = parse_text_list("Daft Punk - One More Time\n\nAround the World by Daft Punk\n# comment\nhttps://ignored\nJust A Title\n");
         assert_eq!(l.len(), 3);
-        assert_eq!(
-            (l[0].artist.as_str(), l[0].title.as_str()),
-            ("Daft Punk", "One More Time")
-        );
-        assert_eq!(
-            (l[1].artist.as_str(), l[1].title.as_str()),
-            ("Daft Punk", "Around the World")
-        );
-        assert_eq!(
-            (l[2].artist.as_str(), l[2].title.as_str()),
-            ("", "Just A Title")
-        );
+        assert_eq!((l[0].artist.as_str(), l[0].title.as_str()), ("Daft Punk", "One More Time"));
+        assert_eq!((l[1].artist.as_str(), l[1].title.as_str()), ("Daft Punk", "Around the World"));
+        assert_eq!((l[2].artist.as_str(), l[2].title.as_str()), ("", "Just A Title"));
     }
 
     #[test]
     fn reads_csv_exports() {
         let csv = "\"Track URI\",\"Track Name\",\"Artist Name(s)\",\"Duration (ms)\"\n\"spotify:track:1\",\"Hello, World\",\"Ann, Bob\",\"201000\"\n";
         let l = parse_text_list(csv);
-        assert_eq!(
-            l,
-            vec![Wanted {
-                title: "Hello, World".into(),
-                artist: "Ann, Bob".into(),
-                duration: 201.0,
-                ..Default::default()
-            }]
-        );
+        assert_eq!(l, vec![Wanted { title: "Hello, World".into(), artist: "Ann, Bob".into(), duration: 201.0, ..Default::default() }]);
     }
 
     #[test]
     fn splits_video_titles() {
-        let w = split_artist_title(
-            "Rick Astley - Never Gonna Give You Up (Official Music Video)",
-            "",
-        );
-        assert_eq!(
-            (w.artist.as_str(), w.title.as_str()),
-            ("Rick Astley", "Never Gonna Give You Up")
-        );
+        let w = split_artist_title("Rick Astley - Never Gonna Give You Up (Official Music Video)", "");
+        assert_eq!((w.artist.as_str(), w.title.as_str()), ("Rick Astley", "Never Gonna Give You Up"));
         let w = split_artist_title("Clair de Lune (Live)", "Debussy");
-        assert_eq!(
-            (w.artist.as_str(), w.title.as_str()),
-            ("Debussy", "Clair de Lune (Live)")
-        );
+        assert_eq!((w.artist.as_str(), w.title.as_str()), ("Debussy", "Clair de Lune (Live)"));
     }
 
     #[test]
     fn finds_ids_in_links() {
-        assert_eq!(
-            spotify_id("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"),
-            Some(("playlist".into(), "37i9dQZF1DXcBWIGoYBM5M".into()))
-        );
-        assert_eq!(
-            spotify_id("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy"),
-            Some(("album".into(), "4aawyAB9vmqN3uQ7FjRGTy".into()))
-        );
-        assert_eq!(
-            spotify_id("spotify:playlist:abc"),
-            Some(("playlist".into(), "abc".into()))
-        );
+        assert_eq!(spotify_id("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"), Some(("playlist".into(), "37i9dQZF1DXcBWIGoYBM5M".into())));
+        assert_eq!(spotify_id("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy"), Some(("album".into(), "4aawyAB9vmqN3uQ7FjRGTy".into())));
+        assert_eq!(spotify_id("spotify:playlist:abc"), Some(("playlist".into(), "abc".into())));
         assert_eq!(spotify_id("https://open.spotify.com/artist/xyz"), None);
-        assert_eq!(
-            youtube_list_id("https://music.youtube.com/playlist?list=PLabc-_1&si=x").as_deref(),
-            Some("PLabc-_1")
-        );
-        assert_eq!(
-            youtube_list_id("https://music.youtube.com/browse/VLPLxyz?list=VLPLxyz").as_deref(),
-            Some("PLxyz")
-        );
+        assert_eq!(youtube_list_id("https://music.youtube.com/playlist?list=PLabc-_1&si=x").as_deref(), Some("PLabc-_1"));
+        assert_eq!(youtube_list_id("https://music.youtube.com/browse/VLPLxyz?list=VLPLxyz").as_deref(), Some("PLxyz"));
         assert_eq!(youtube_list_id("https://www.youtube.com/watch?v=abc"), None);
     }
 
@@ -2044,21 +1465,11 @@ mod tests {
             {"title": "Sunflower", "subtitle": "Post Malone,\u{a0}Swae Lee", "duration": 158000},
             {"title": "Weightless", "subtitle": "Marconi Union", "duration": 480000}
         ]}}}}}});
-        let html = format!(
-            "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script></html>"
-        );
+        let html = format!("<html><script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script></html>");
         let p = parse_spotify_embed(&html).unwrap();
         assert_eq!(p.name, "Chill Hits");
         assert_eq!(p.picture.as_deref(), Some("https://i.scdn.co/image/abc"));
-        assert_eq!(
-            p.songs[0],
-            Wanted {
-                title: "Sunflower".into(),
-                artist: "Post Malone, Swae Lee".into(),
-                duration: 158.0,
-                ..Default::default()
-            }
-        );
+        assert_eq!(p.songs[0], Wanted { title: "Sunflower".into(), artist: "Post Malone, Swae Lee".into(), duration: 158.0, ..Default::default() });
         assert_eq!(p.songs.len(), 2);
         assert!(parse_spotify_embed("<html>nothing</html>").is_none());
     }
@@ -2078,18 +1489,8 @@ mod tests {
         let p = parse_youtube_playlist(&html).unwrap();
         assert_eq!(p.name, "Road trip");
         assert_eq!(p.songs.len(), 2);
-        assert_eq!(
-            (p.songs[0].artist.as_str(), p.songs[0].title.as_str()),
-            ("Queen", "Bohemian Rhapsody")
-        );
-        assert_eq!(
-            (
-                p.songs[1].artist.as_str(),
-                p.songs[1].title.as_str(),
-                p.songs[1].duration
-            ),
-            ("Glass Animals", "Heat Waves", 239.0)
-        );
+        assert_eq!((p.songs[0].artist.as_str(), p.songs[0].title.as_str()), ("Queen", "Bohemian Rhapsody"));
+        assert_eq!((p.songs[1].artist.as_str(), p.songs[1].title.as_str(), p.songs[1].duration), ("Glass Animals", "Heat Waves", 239.0));
     }
 
     #[test]
@@ -2101,10 +1502,7 @@ mod tests {
 
     #[test]
     fn safe_file_names() {
-        assert_eq!(
-            file_name_for(&wt("What? / Why", "AC/DC", true)),
-            "AC_DC - What_ _ Why.mp3"
-        );
+        assert_eq!(file_name_for(&wt("What? / Why", "AC/DC", true)), "AC_DC - What_ _ Why.mp3");
         assert_eq!(file_name_for(&wt("Solo", "", true)), "Solo.mp3");
         assert_eq!(file_name_for(&wt("...", "", true)), "song.mp3");
     }

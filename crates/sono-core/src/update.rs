@@ -9,8 +9,7 @@ use std::process::Command;
 
 pub const REPO_URL: &str = "https://github.com/Fan-07/sono";
 /// The installer script; running it again updates Sono in place.
-pub const INSTALL_SCRIPT_URL: &str =
-    "https://raw.githubusercontent.com/Fan-07/sono/main/install.sh";
+pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/Fan-07/sono/main/install.sh";
 /// What a person types to update on Linux and macOS.
 pub const UPDATE_COMMAND: &str = "sono update";
 /// This build's version.
@@ -38,9 +37,7 @@ pub fn latest_version() -> Result<String, String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::net::final_url(&format!("{REPO_URL}/releases/latest"), "sono")
         .map_err(|_| "couldn't reach GitHub to check for updates".to_string())
-        .and_then(|u| {
-            version_from_url(&u).ok_or_else(|| "GitHub answered with something unexpected".into())
-        });
+        .and_then(|u| version_from_url(&u).ok_or_else(|| "GitHub answered with something unexpected".into()));
     let out = curl()
         .args(["-fsSLI", "--max-time", "15", "-o"])
         .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
@@ -65,11 +62,7 @@ pub fn version_from_url(url: &str) -> Option<String> {
 fn parse(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.split(['-', '+']).next()?;
     let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
-    let t = (
-        it.next()??,
-        it.next().unwrap_or(Some(0))?,
-        it.next().unwrap_or(Some(0))?,
-    );
+    let t = (it.next()??, it.next().unwrap_or(Some(0))?, it.next().unwrap_or(Some(0))?);
     it.next().is_none().then_some(t)
 }
 
@@ -115,16 +108,13 @@ pub fn start_windows_installer(version: &str) -> Result<(), String> {
     if !ok {
         return Err("couldn't download the update".into());
     }
-    Command::new(&path)
-        .spawn()
-        .map_err(|e| format!("couldn't start the installer ({e})"))?;
+    Command::new(&path).spawn().map_err(|e| format!("couldn't start the installer ({e})"))?;
     Ok(())
 }
 
 /// Whether a program is on PATH.
 pub fn on_path(cmd: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }
 
 /// Whether Sono was installed into the home folder (the AppImage way), which needs no password
@@ -132,9 +122,7 @@ pub fn on_path(cmd: &str) -> bool {
 pub fn is_home_install() -> bool {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
-        });
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")));
     data.is_some_and(|d| d.join("sono/installed").is_file())
 }
 
@@ -147,25 +135,14 @@ pub fn install_line(version: &str) -> Result<String, String> {
     } else {
         return Err("please install curl first".into());
     };
-    Ok(format!(
-        "{fetch} {INSTALL_SCRIPT_URL} | sh -s -- --version v{version}"
-    ))
+    Ok(format!("{fetch} {INSTALL_SCRIPT_URL} | sh -s -- --version v{version}"))
 }
 
 /// A Mac app opened from the Dock or Finder only gets a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin).
 /// The installer runs with Homebrew's folders added, so it finds `sono` where it put it.
 fn mac_path() -> std::ffi::OsString {
-    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    for d in [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-    ] {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
         if !dirs.iter().any(|x| x.as_os_str() == d) {
             dirs.push(d.into());
         }
@@ -194,29 +171,17 @@ pub fn run_unix_update(version: &str) -> Result<(), String> {
     } else {
         return Err(format!("run `{UPDATE_COMMAND}` in a terminal to update"));
     };
-    let out = cmd
-        .output()
-        .map_err(|e| format!("couldn't start the update ({e})"))?;
+    let out = cmd.output().map_err(|e| format!("couldn't start the update ({e})"))?;
     if out.status.success() {
         return Ok(());
     }
     // pkexec: 126 = the password window was closed, 127 = not allowed
-    if matches!(out.status.code(), Some(126 | 127))
-        && !is_home_install()
-        && !cfg!(target_os = "macos")
-    {
+    if matches!(out.status.code(), Some(126 | 127)) && !is_home_install() && !cfg!(target_os = "macos") {
         return Err("update cancelled".into());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    let last = err
-        .lines()
-        .rev()
-        .map(strip_colors)
-        .find(|l| !l.is_empty())
-        .unwrap_or_default();
-    Err(format!(
-        "the update didn't finish: {last}. Try `{UPDATE_COMMAND}` in a terminal"
-    ))
+    let last = err.lines().rev().map(strip_colors).find(|l| !l.is_empty()).unwrap_or_default();
+    Err(format!("the update didn't finish: {last}. Try `{UPDATE_COMMAND}` in a terminal"))
 }
 
 /// Drops terminal colour codes (ESC [ ... m) from a line.
@@ -252,9 +217,7 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
         c.arg(url);
         c
     };
-    c.spawn()
-        .map(|_| ())
-        .map_err(|e| format!("couldn't open a browser ({e})"))
+    c.spawn().map(|_| ()).map_err(|e| format!("couldn't open a browser ({e})"))
 }
 
 #[cfg(test)]
@@ -263,31 +226,16 @@ mod tests {
 
     #[test]
     fn reads_the_version_out_of_the_redirect() {
-        assert_eq!(
-            version_from_url("https://github.com/Fan-07/sono/releases/tag/v1.3.0\n").as_deref(),
-            Some("1.3.0")
-        );
-        assert_eq!(
-            version_from_url("https://github.com/Fan-07/sono/releases/tag/2.0").as_deref(),
-            Some("2.0")
-        );
+        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/v1.3.0\n").as_deref(), Some("1.3.0"));
+        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/2.0").as_deref(), Some("2.0"));
         // no releases yet: GitHub sends you to the plain releases list
-        assert_eq!(
-            version_from_url("https://github.com/Fan-07/sono/releases"),
-            None
-        );
-        assert_eq!(
-            version_from_url("https://github.com/Fan-07/sono/releases/tag/nightly"),
-            None
-        );
+        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases"), None);
+        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/nightly"), None);
     }
 
     #[test]
     fn strips_terminal_colours() {
-        assert_eq!(
-            strip_colors("\u{1b}[1;31msono:\u{1b}[0m no network"),
-            "sono: no network"
-        );
+        assert_eq!(strip_colors("\u{1b}[1;31msono:\u{1b}[0m no network"), "sono: no network");
     }
 
     #[test]

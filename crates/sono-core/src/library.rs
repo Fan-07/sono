@@ -43,10 +43,7 @@ pub struct Library {
 pub fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = path
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
     if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
@@ -66,40 +63,25 @@ pub fn id_of(s: &str) -> String {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().replace('_', " "))
-        .unwrap_or_default()
+    path.file_stem().map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_default()
 }
 
 /// Read one file's tags. Files without tags still get sensible names from the path.
 pub fn read_track(path: &Path) -> Track {
     let tagged = lofty::read_from_path(path).ok();
-    let tag = tagged
-        .as_ref()
-        .and_then(|t| t.primary_tag().or_else(|| t.first_tag()));
+    let tag = tagged.as_ref().and_then(|t| t.primary_tag().or_else(|| t.first_tag()));
     let get = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| {
-        tag.and_then(f)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        tag.and_then(f).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     };
-    let folder = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|s| s.to_string_lossy().into_owned());
+    let folder = path.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned());
     let title = get(|t| t.title()).unwrap_or_else(|| stem(path));
     let artist = get(|t| t.artist()).unwrap_or_else(|| "Unknown artist".into());
-    let album = get(|t| t.album())
-        .or(folder)
-        .unwrap_or_else(|| "Unknown album".into());
+    let album = get(|t| t.album()).or(folder).unwrap_or_else(|| "Unknown album".into());
     let album_artist = tag
         .and_then(|t| t.get_string(lofty::tag::ItemKey::AlbumArtist))
         .map(str::to_string)
         .unwrap_or_else(|| artist.clone());
-    let album_id = id_of(&format!(
-        "{}\u{1}{}",
-        album.to_lowercase(),
-        album_artist.to_lowercase()
-    ));
+    let album_id = id_of(&format!("{}\u{1}{}", album.to_lowercase(), album_artist.to_lowercase()));
     Track {
         id: id_of(&path.to_string_lossy()),
         path: path.to_path_buf(),
@@ -110,30 +92,20 @@ pub fn read_track(path: &Path) -> Track {
         track_no: tag.and_then(|t| t.track()),
         disc: tag.and_then(|t| t.disk()),
         year: tag.and_then(|t| t.date()).map(|d| d.year),
-        duration: tagged
-            .map(|t| t.properties().duration().as_secs_f64())
-            .unwrap_or(0.0),
+        duration: tagged.map(|t| t.properties().duration().as_secs_f64()).unwrap_or(0.0),
     }
 }
 
 /// Read tags for many files, spread over the machine's cores. Keeps the input order.
 fn read_all(paths: &[PathBuf]) -> Vec<Track> {
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .min(16);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
     if paths.len() < 64 || threads < 2 {
         return paths.iter().map(|p| read_track(p)).collect();
     }
     let chunk = paths.len().div_ceil(threads);
     std::thread::scope(|scope| {
-        let parts: Vec<_> = paths
-            .chunks(chunk)
-            .map(|part| scope.spawn(move || part.iter().map(|p| read_track(p)).collect::<Vec<_>>()))
-            .collect();
-        parts
-            .into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
-            .collect()
+        let parts: Vec<_> = paths.chunks(chunk).map(|part| scope.spawn(move || part.iter().map(|p| read_track(p)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     })
 }
 
@@ -143,35 +115,17 @@ impl Library {
         let paths: Vec<PathBuf> = self
             .folders
             .iter()
-            .flat_map(|f| {
-                walkdir::WalkDir::new(f)
-                    .follow_links(true)
-                    .into_iter()
-                    .filter_map(Result::ok)
-            })
+            .flat_map(|f| walkdir::WalkDir::new(f).follow_links(true).into_iter().filter_map(Result::ok))
             // a name that isn't valid text (rare, from very old disks or zips) can't be written
             // to library.json; one such file used to stop a whole folder from being added
-            .filter(|e| {
-                e.file_type().is_file() && is_audio_path(e.path()) && e.path().to_str().is_some()
-            })
+            .filter(|e| e.file_type().is_file() && is_audio_path(e.path()) && e.path().to_str().is_some())
             .map(|e| e.into_path())
             .collect();
         // folders inside folders you've added find the same files twice: keep each once
         let mut seen = std::collections::HashSet::new();
-        let paths: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|p| seen.insert(p.clone()))
-            .collect();
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| seen.insert(p.clone())).collect();
         let mut tracks = read_all(&paths);
-        tracks.sort_by_cached_key(|t| {
-            (
-                t.artist.to_lowercase(),
-                t.album.to_lowercase(),
-                t.disc,
-                t.track_no,
-                t.title.to_lowercase(),
-            )
-        });
+        tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
         self.tracks = tracks;
     }
 
@@ -186,10 +140,7 @@ impl Library {
     /// added folder overlaps it, in which case a rescan sorts it out).
     pub fn remove_folder(&mut self, folder: &Path) {
         self.folders.retain(|f| f != folder);
-        let overlaps = self
-            .folders
-            .iter()
-            .any(|f| f.starts_with(folder) || folder.starts_with(f));
+        let overlaps = self.folders.iter().any(|f| f.starts_with(folder) || folder.starts_with(f));
         if overlaps {
             self.scan();
         } else {
@@ -203,11 +154,8 @@ impl Library {
 
     /// Look up many ids at once (in the order given), without a search per id.
     pub fn tracks_by_ids<'a>(&'a self, ids: &[String]) -> Vec<&'a Track> {
-        let by_id: std::collections::HashMap<&str, &Track> =
-            self.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-        ids.iter()
-            .filter_map(|id| by_id.get(id.as_str()).copied())
-            .collect()
+        let by_id: std::collections::HashMap<&str, &Track> = self.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+        ids.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect()
     }
 
     pub fn albums(&self) -> Vec<Album> {
@@ -235,9 +183,7 @@ impl Library {
     /// Read library.json. A damaged one is put aside as library.json.broken (instead of being
     /// written over the next time the library saves), and Sono starts with an empty library.
     pub fn load(path: &Path) -> Library {
-        let Ok(bytes) = std::fs::read(path) else {
-            return Library::default();
-        };
+        let Ok(bytes) = std::fs::read(path) else { return Library::default() };
         match serde_json::from_slice(&bytes) {
             Ok(lib) => lib,
             Err(_) => {
@@ -261,13 +207,7 @@ impl Library {
 /// Cover art: the embedded picture, else cover/folder/front.{jpg,png} beside the file.
 /// Returns (bytes, mime type).
 pub fn cover(path: &Path) -> Option<(Vec<u8>, &'static str)> {
-    let sniff = |b: &[u8]| {
-        if b.starts_with(&[0x89, b'P', b'N', b'G']) {
-            "image/png"
-        } else {
-            "image/jpeg"
-        }
-    };
+    let sniff = |b: &[u8]| if b.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
     if let Ok(t) = lofty::read_from_path(path) {
         for tag in t.tags() {
             if let Some(p) = tag.pictures().first() {
@@ -276,9 +216,7 @@ pub fn cover(path: &Path) -> Option<(Vec<u8>, &'static str)> {
         }
     }
     let dir = path.parent()?;
-    for name in [
-        "cover", "folder", "front", "Cover", "Folder", "Front", "album", "AlbumArt",
-    ] {
+    for name in ["cover", "folder", "front", "Cover", "Folder", "Front", "album", "AlbumArt"] {
         for ext in ["jpg", "jpeg", "png"] {
             if let Ok(b) = std::fs::read(dir.join(format!("{name}.{ext}"))) {
                 return Some((b.clone(), sniff(&b)));
@@ -293,15 +231,9 @@ pub fn cover(path: &Path) -> Option<(Vec<u8>, &'static str)> {
 pub fn cover_thumb(path: &Path, px: u32) -> Option<Vec<u8>> {
     let (bytes, _) = cover(path)?;
     let img = image::load_from_memory(&bytes).ok()?;
-    let img = if img.width().max(img.height()) > px {
-        img.thumbnail(px, px)
-    } else {
-        img
-    };
+    let img = if img.width().max(img.height()) > px { img.thumbnail(px, px) } else { img };
     let mut out = std::io::Cursor::new(Vec::new());
-    img.to_rgb8()
-        .write_to(&mut out, image::ImageFormat::Jpeg)
-        .ok()?;
+    img.to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
     Some(out.into_inner())
 }
 
@@ -357,18 +289,10 @@ mod tests {
             let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.wav");
             crate::audio::write_wav(&inner.join(odd), &a, 16).unwrap();
         }
-        let mut lib = Library {
-            folders: vec![dir.clone(), inner.clone()],
-            tracks: vec![],
-        };
+        let mut lib = Library { folders: vec![dir.clone(), inner.clone()], tracks: vec![] };
         lib.scan();
-        assert_eq!(
-            lib.tracks.len(),
-            2,
-            "each file once, and the unreadable name left out"
-        );
-        lib.save(&dir.join("lib.json"))
-            .expect("saves despite the odd name");
+        assert_eq!(lib.tracks.len(), 2, "each file once, and the unreadable name left out");
+        lib.save(&dir.join("lib.json")).expect("saves despite the odd name");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -379,10 +303,7 @@ mod tests {
         let f = dir.join("library.json");
         std::fs::write(&f, b"{\"folders\": [\"/mus").unwrap();
         assert!(Library::load(&f).folders.is_empty());
-        assert!(
-            dir.join("library.json.broken").exists(),
-            "not lost: the next save would have overwritten it"
-        );
+        assert!(dir.join("library.json.broken").exists(), "not lost: the next save would have overwritten it");
         assert!(Library::load(&dir.join("missing.json")).tracks.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -392,23 +313,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sono-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("library.json");
-        let big = Library {
-            folders: (0..2000)
-                .map(|i| PathBuf::from(format!("/music/{i}")))
-                .collect(),
-            tracks: vec![],
-        };
+        let big = Library { folders: (0..2000).map(|i| PathBuf::from(format!("/music/{i}"))).collect(), tracks: vec![] };
         std::thread::scope(|sc| {
             for _ in 0..4 {
                 sc.spawn(|| big.save(&f).unwrap());
             }
         });
         assert_eq!(Library::load(&f).folders.len(), 2000);
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            1,
-            "no temp files left"
-        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp files left");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -426,16 +338,9 @@ mod tests {
             year: None,
             duration: 1.0,
         };
-        let lib = Library {
-            folders: vec![],
-            tracks: vec![t("a"), t("b"), t("c")],
-        };
+        let lib = Library { folders: vec![], tracks: vec![t("a"), t("b"), t("c")] };
         let ids: Vec<String> = ["c", "zzz", "a"].iter().map(|s| s.to_string()).collect();
-        let got: Vec<&str> = lib
-            .tracks_by_ids(&ids)
-            .iter()
-            .map(|t| t.id.as_str())
-            .collect();
+        let got: Vec<&str> = lib.tracks_by_ids(&ids).iter().map(|t| t.id.as_str()).collect();
         assert_eq!(got, ["c", "a"]);
     }
 
@@ -460,25 +365,15 @@ mod tests {
         };
         lib.remove_folder(Path::new("/nope/a"));
         let left: Vec<&str> = lib.tracks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(
-            left,
-            ["/nope/b/2.mp3", "/nope/ab/3.mp3"],
-            "only songs inside /nope/a go (not /nope/ab)"
-        );
+        assert_eq!(left, ["/nope/b/2.mp3", "/nope/ab/3.mp3"], "only songs inside /nope/a go (not /nope/ab)");
     }
 
     #[test]
     fn parallel_tag_reading_keeps_every_file_in_order() {
         let dir = std::env::temp_dir().join(format!("sono-par-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let paths: Vec<PathBuf> = (0..200)
-            .map(|i| dir.join(format!("{i:03} song.wav")))
-            .collect();
-        let a = crate::audio::Audio {
-            sample_rate: 8000,
-            channels: 1,
-            samples: vec![0.0; 800],
-        };
+        let paths: Vec<PathBuf> = (0..200).map(|i| dir.join(format!("{i:03} song.wav"))).collect();
+        let a = crate::audio::Audio { sample_rate: 8000, channels: 1, samples: vec![0.0; 800] };
         for p in &paths {
             crate::audio::write_wav(p, &a, 16).unwrap();
         }

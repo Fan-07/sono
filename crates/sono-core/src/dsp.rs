@@ -6,9 +6,7 @@ use realfft::{RealFftPlanner, RealToComplex};
 
 /// Periodic Hann window.
 pub fn hann(n: usize) -> Vec<f32> {
-    (0..n)
-        .map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()) as f32)
-        .collect()
+    (0..n).map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()) as f32).collect()
 }
 
 /// Folds one analysis window into `n_bands` log-spaced bands, scaled to 0..1 over a dB range.
@@ -63,17 +61,8 @@ impl BandMapper {
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(n_fft);
         let scratch_out = fft.make_output_vec();
         Self {
-            n_fft,
-            sample_rate,
-            n_bands,
-            fmin,
-            fmax,
-            fft,
-            window,
-            scale,
-            bands,
-            scratch_in: vec![0.0; n_fft],
-            scratch_out,
+            n_fft, sample_rate, n_bands, fmin, fmax, fft, window, scale, bands,
+            scratch_in: vec![0.0; n_fft], scratch_out,
         }
     }
 
@@ -87,14 +76,8 @@ impl BandMapper {
             let j = n - take + i;
             self.scratch_in[j] = s * self.window[j];
         }
-        let _ = self
-            .fft
-            .process(&mut self.scratch_in, &mut self.scratch_out);
-        let mag: Vec<f32> = self
-            .scratch_out
-            .iter()
-            .map(|c| c.norm() * self.scale)
-            .collect();
+        let _ = self.fft.process(&mut self.scratch_in, &mut self.scratch_out);
+        let mag: Vec<f32> = self.scratch_out.iter().map(|c| c.norm() * self.scale).collect();
         self.bands
             .iter()
             .map(|b| {
@@ -121,14 +104,7 @@ pub struct Smoother {
 
 impl Smoother {
     pub fn new(n: usize) -> Self {
-        Self {
-            values: vec![0.0; n],
-            peaks: vec![0.0; n],
-            age: vec![0.0; n],
-            fall_rate: 1.6,
-            peak_hold: 0.45,
-            peak_fall: 0.7,
-        }
+        Self { values: vec![0.0; n], peaks: vec![0.0; n], age: vec![0.0; n], fall_rate: 1.6, peak_hold: 0.45, peak_fall: 0.7 }
     }
 
     #[allow(clippy::needless_range_loop)] // newer clippy nags; four arrays in step read clearer indexed
@@ -177,14 +153,7 @@ impl Spectrogram {
 /// Spectrogram of `mono[start..end]` (seconds) pooled into at most `max_cols` columns.
 /// Every sample is analysed (hop = n_fft/4); columns take the loudest frame they cover, so
 /// short events are never skipped however far you zoom out.
-pub fn spectrogram(
-    mono: &[f32],
-    sample_rate: u32,
-    start: f64,
-    end: f64,
-    n_fft: usize,
-    max_cols: usize,
-) -> Spectrogram {
+pub fn spectrogram(mono: &[f32], sample_rate: u32, start: f64, end: f64, n_fft: usize, max_cols: usize) -> Spectrogram {
     let sr = sample_rate as f64;
     let a = ((start.max(0.0) * sr) as usize).min(mono.len());
     let z = ((end * sr) as usize).clamp(a, mono.len());
@@ -203,11 +172,7 @@ pub fn spectrogram(
         let s0 = centre as isize - (n_fft / 2) as isize;
         for (i, b) in buf.iter_mut().enumerate() {
             let idx = s0 + i as isize;
-            *b = if idx >= 0 && (idx as usize) < mono.len() {
-                mono[idx as usize] * window[i]
-            } else {
-                0.0
-            };
+            *b = if idx >= 0 && (idx as usize) < mono.len() { mono[idx as usize] * window[i] } else { 0.0 };
         }
         let _ = fft.process(&mut buf, &mut out);
         let col = f * cols / n_frames;
@@ -217,14 +182,7 @@ pub fn spectrogram(
         }
     }
     let db = pooled.iter().map(|&m| 20.0 * (m + 1e-9).log10()).collect();
-    Spectrogram {
-        sample_rate,
-        start: a as f64 / sr,
-        end: z as f64 / sr,
-        cols,
-        bins,
-        db,
-    }
+    Spectrogram { sample_rate, start: a as f64 / sr, end: z as f64 / sr, cols, bins, db }
 }
 
 #[cfg(test)]
@@ -232,20 +190,14 @@ mod tests {
     use super::*;
 
     fn sine(f: f32, sr: u32, secs: f32, amp: f32) -> Vec<f32> {
-        (0..(sr as f32 * secs) as usize)
-            .map(|i| amp * (2.0 * std::f32::consts::PI * f * i as f32 / sr as f32).sin())
-            .collect()
+        (0..(sr as f32 * secs) as usize).map(|i| amp * (2.0 * std::f32::consts::PI * f * i as f32 / sr as f32).sin()).collect()
     }
 
     #[test]
     fn full_scale_sine_reads_near_top_in_the_right_band() {
         let mut m = BandMapper::new(4096, 44100, 20.0, 16000.0, 64);
         let mags = m.magnitudes(&sine(1000.0, 44100, 0.2, 1.0), -75.0);
-        let best = mags
-            .iter()
-            .cloned()
-            .enumerate()
-            .fold((0, 0.0), |a, (i, v)| if v > a.1 { (i, v) } else { a });
+        let best = mags.iter().cloned().enumerate().fold((0, 0.0), |a, (i, v)| if v > a.1 { (i, v) } else { a });
         let expected = ((1000.0f32 / 20.0).ln() / (16000.0f32 / 20.0).ln() * 64.0) as usize;
         assert!(best.1 > 0.95, "peak {}", best.1);
         assert!((best.0 as i32 - expected as i32).abs() <= 1);
@@ -294,11 +246,7 @@ mod tests {
         assert!(sg.cols <= 50 && sg.bins == 1025);
         let bin = (3000.0 / (44100.0 / 2048.0)) as usize;
         let last = sg.cols - 1;
-        assert!(
-            sg.at(last, bin) > -12.0,
-            "blip lost in pooling: {}",
-            sg.at(last, bin)
-        );
+        assert!(sg.at(last, bin) > -12.0, "blip lost in pooling: {}", sg.at(last, bin));
         assert!(sg.at(0, bin) < -100.0);
     }
 }

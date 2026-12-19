@@ -35,11 +35,7 @@ pub struct Audio {
 
 impl Audio {
     pub fn new(sample_rate: u32, channels: usize, samples: Vec<f32>) -> Self {
-        Self {
-            sample_rate,
-            channels: channels.max(1),
-            samples,
-        }
+        Self { sample_rate, channels: channels.max(1), samples }
     }
 
     pub fn frames(&self) -> usize {
@@ -56,10 +52,7 @@ impl Audio {
             return self.samples.clone();
         }
         let c = self.channels;
-        self.samples
-            .chunks_exact(c)
-            .map(|f| f.iter().sum::<f32>() / c as f32)
-            .collect()
+        self.samples.chunks_exact(c).map(|f| f.iter().sum::<f32>() / c as f32).collect()
     }
 
     /// Stereo copy: mono is duplicated, surround is downmixed.
@@ -95,20 +88,12 @@ pub fn decode(path: &Path) -> Result<Audio, Error> {
     let file = File::open(path).map_err(|e| Error::Io(path.display().to_string(), e))?;
     let ext = path.extension().and_then(|e| e.to_str());
     let mut samples: Vec<f32> = Vec::new();
-    let (rate, channels) = decode_source(
-        Box::new(file),
-        ext,
-        &path.display().to_string(),
-        |_, _, chunk| {
-            samples.extend_from_slice(chunk);
-            true
-        },
-    )?;
+    let (rate, channels) = decode_source(Box::new(file), ext, &path.display().to_string(), |_, _, chunk| {
+        samples.extend_from_slice(chunk);
+        true
+    })?;
     if samples.is_empty() {
-        return Err(Error::Unsupported(format!(
-            "{}: contains no audio",
-            path.display()
-        )));
+        return Err(Error::Unsupported(format!("{}: contains no audio", path.display())));
     }
     Ok(Audio::new(rate, channels, samples))
 }
@@ -125,19 +110,13 @@ impl<R: Read + Send> Forward<R> {
 
 impl<R: Read + Send> Read for Forward<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0
-            .get_mut()
-            .map_err(|_| std::io::Error::other("poisoned"))?
-            .read(buf)
+        self.0.get_mut().map_err(|_| std::io::Error::other("poisoned"))?.read(buf)
     }
 }
 
 impl<R: Read + Send> Seek for Forward<R> {
     fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "can't seek in a stream",
-        ))
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "can't seek in a stream"))
     }
 }
 
@@ -153,12 +132,7 @@ impl<R: Read + Send> MediaSource for Forward<R> {
 /// Decode audio from any source, handing over interleaved samples a packet at a time as
 /// `on(rate, channels, samples)`; `on` returns `false` to stop early. `ext` helps guess
 /// the format, `name` is for error messages. Returns the rate and channel count.
-pub fn decode_source(
-    src: Box<dyn MediaSource>,
-    ext: Option<&str>,
-    name: &str,
-    mut on: impl FnMut(u32, usize, &[f32]) -> bool,
-) -> Result<(u32, usize), Error> {
+pub fn decode_source(src: Box<dyn MediaSource>, ext: Option<&str>, name: &str, mut on: impl FnMut(u32, usize, &[f32]) -> bool) -> Result<(u32, usize), Error> {
     let mss = MediaSourceStream::new(src, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext {
@@ -167,12 +141,7 @@ pub fn decode_source(
     let unsupported = |why: String| Error::Unsupported(format!("{name}: {why}"));
 
     let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| unsupported(e.to_string()))?;
     let track = format
         .default_track(TrackType::Audio)
@@ -265,58 +234,27 @@ impl Rechunk {
         let rs = if from == to || from == 0 {
             None
         } else {
-            Some(
-                Fft::<f32>::new(from as usize, to as usize, 1024, ch, FixedSync::Input)
-                    .map_err(|e| Error::Unsupported(format!("resampling failed: {e}")))?,
-            )
+            Some(Fft::<f32>::new(from as usize, to as usize, 1024, ch, FixedSync::Input).map_err(|e| Error::Unsupported(format!("resampling failed: {e}")))?)
         };
         let skip = rs.as_ref().map_or(0, |r| r.output_delay());
         let out = vec![0.0; rs.as_ref().map_or(0, |r| r.output_frames_max()) * ch];
-        Ok(Rechunk {
-            rs,
-            ch,
-            pending: Vec::new(),
-            out,
-            skip,
-            total_in: 0,
-            total_out: 0,
-            ratio: if from == 0 {
-                1.0
-            } else {
-                to as f64 / from as f64
-            },
-        })
+        Ok(Rechunk { rs, ch, pending: Vec::new(), out, skip, total_in: 0, total_out: 0, ratio: if from == 0 { 1.0 } else { to as f64 / from as f64 } })
     }
 
-    fn run(
-        &mut self,
-        frames: usize,
-        partial: bool,
-        emit: &mut dyn FnMut(&[f32]),
-    ) -> Result<usize, Error> {
+    fn run(&mut self, frames: usize, partial: bool, emit: &mut dyn FnMut(&[f32])) -> Result<usize, Error> {
         use rubato::audioadapter_buffers::direct::InterleavedSlice;
         use rubato::{Indexing, Resampler};
         let err = |e: &dyn std::fmt::Display| Error::Unsupported(format!("resampling failed: {e}"));
-        let Some(rs) = self.rs.as_mut() else {
-            return Ok(0);
-        };
+        let Some(rs) = self.rs.as_mut() else { return Ok(0) };
         let need = rs.input_frames_next();
         if self.pending.len() < need * self.ch {
             self.pending.resize(need * self.ch, 0.0);
         }
-        let input = InterleavedSlice::new(&self.pending[..need * self.ch], self.ch, need)
-            .map_err(|e| err(&e))?;
+        let input = InterleavedSlice::new(&self.pending[..need * self.ch], self.ch, need).map_err(|e| err(&e))?;
         let max = self.out.len() / self.ch;
-        let mut output =
-            InterleavedSlice::new_mut(&mut self.out[..], self.ch, max).map_err(|e| err(&e))?;
-        let idx = if partial {
-            Some(Indexing::new().partial_len(frames))
-        } else {
-            None
-        };
-        let (used, made) = rs
-            .process_into_buffer(&input, &mut output, idx.as_ref())
-            .map_err(|e| err(&e))?;
+        let mut output = InterleavedSlice::new_mut(&mut self.out[..], self.ch, max).map_err(|e| err(&e))?;
+        let idx = if partial { Some(Indexing::new().partial_len(frames)) } else { None };
+        let (used, made) = rs.process_into_buffer(&input, &mut output, idx.as_ref()).map_err(|e| err(&e))?;
         let mut piece = &self.out[..made * self.ch];
         let drop = self.skip.min(made);
         self.skip -= drop;
@@ -343,13 +281,9 @@ impl Rechunk {
             emit(input);
             return Ok(());
         }
-        self.pending
-            .extend_from_slice(&input[..frames_in * self.ch]);
+        self.pending.extend_from_slice(&input[..frames_in * self.ch]);
         loop {
-            let need = self
-                .rs
-                .as_ref()
-                .map_or(usize::MAX, rubato::Resampler::input_frames_next);
+            let need = self.rs.as_ref().map_or(usize::MAX, rubato::Resampler::input_frames_next);
             if self.pending.len() / self.ch < need {
                 return Ok(());
             }
@@ -383,11 +317,7 @@ pub fn write_wav(path: &Path, audio: &Audio, bits: u16) -> Result<(), Error> {
         channels: audio.channels as u16,
         sample_rate: audio.sample_rate,
         bits_per_sample: if float { 32 } else { 16 },
-        sample_format: if float {
-            hound::SampleFormat::Float
-        } else {
-            hound::SampleFormat::Int
-        },
+        sample_format: if float { hound::SampleFormat::Float } else { hound::SampleFormat::Int },
     };
     let mut w = hound::WavWriter::create(path, spec).map_err(io)?;
     for &s in &audio.samples {
@@ -413,16 +343,9 @@ pub fn resample(audio: &Audio, rate: u32) -> Result<Audio, Error> {
     let err = |e: &dyn std::fmt::Display| Error::Unsupported(format!("resampling failed: {e}"));
     let c = audio.channels;
     let frames = audio.frames();
-    let input =
-        InterleavedSlice::new(&audio.samples[..frames * c], c, frames).map_err(|e| err(&e))?;
-    let mut rs = Fft::<f32>::new(
-        audio.sample_rate as usize,
-        rate as usize,
-        1024,
-        c,
-        FixedSync::Input,
-    )
-    .map_err(|e| err(&e))?;
+    let input = InterleavedSlice::new(&audio.samples[..frames * c], c, frames).map_err(|e| err(&e))?;
+    let mut rs = Fft::<f32>::new(audio.sample_rate as usize, rate as usize, 1024, c, FixedSync::Input)
+        .map_err(|e| err(&e))?;
     let out = rs.process_all(&input, frames, None).map_err(|e| err(&e))?;
     Ok(Audio::new(rate, c, out.take_data()))
 }
@@ -449,17 +372,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sono-audio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.wav");
-        let a = Audio::new(
-            8000,
-            2,
-            (0..1600).map(|i| (i as f32 / 1600.0) - 0.5).collect(),
-        );
+        let a = Audio::new(8000, 2, (0..1600).map(|i| (i as f32 / 1600.0) - 0.5).collect());
         write_wav(&f, &a, 16).unwrap();
         let b = decode(&f).unwrap();
-        assert_eq!(
-            (b.sample_rate, b.channels, b.samples.len()),
-            (8000, 2, 1600)
-        );
+        assert_eq!((b.sample_rate, b.channels, b.samples.len()), (8000, 2, 1600));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
@@ -471,12 +387,10 @@ mod rechunk_tests {
     #[test]
     fn resampling_in_pieces_matches_all_at_once() {
         let rate = 44_100;
-        let tone: Vec<f32> = (0..rate * 2)
-            .flat_map(|i| {
-                let v = (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5;
-                [v, -v]
-            })
-            .collect();
+        let tone: Vec<f32> = (0..rate * 2).flat_map(|i| {
+            let v = (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5;
+            [v, -v]
+        }).collect();
         let whole = resample(&Audio::new(rate as u32, 2, tone.clone()), 48_000).unwrap();
         let mut rc = Rechunk::new(rate as u32, 48_000, 2).unwrap();
         let mut out = Vec::new();
@@ -485,17 +399,10 @@ mod rechunk_tests {
         }
         rc.finish(&mut |p| out.extend_from_slice(p)).unwrap();
         let frames = out.len() / 2;
-        assert!(
-            frames.abs_diff(whole.frames()) <= 2,
-            "{frames} vs {}",
-            whole.frames()
-        );
+        assert!(frames.abs_diff(whole.frames()) <= 2, "{frames} vs {}", whole.frames());
         // same sound, sample for sample (away from the very ends)
         for i in (1000..frames - 1000).step_by(997) {
-            assert!(
-                (out[i * 2] - whole.samples[i * 2]).abs() < 1e-3,
-                "frame {i}"
-            );
+            assert!((out[i * 2] - whole.samples[i * 2]).abs() < 1e-3, "frame {i}");
         }
     }
 
@@ -512,12 +419,7 @@ mod rechunk_tests {
     fn decodes_while_it_arrives() {
         let mut wav = std::io::Cursor::new(Vec::new());
         {
-            let spec = hound::WavSpec {
-                channels: 2,
-                sample_rate: 22_050,
-                bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
-            };
+            let spec = hound::WavSpec { channels: 2, sample_rate: 22_050, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
             let mut w = hound::WavWriter::new(&mut wav, spec).unwrap();
             for i in 0..22_050i32 {
                 w.write_sample((i % 3000) as i16).unwrap();
@@ -528,16 +430,11 @@ mod rechunk_tests {
         let bytes = wav.into_inner();
         let mut got = Vec::new();
         let mut calls = 0;
-        let (rate, ch) = decode_source(
-            Box::new(Forward::new(Trickle(std::io::Cursor::new(bytes)))),
-            Some("wav"),
-            "test",
-            |_, _, s| {
-                calls += 1;
-                got.extend_from_slice(s);
-                true
-            },
-        )
+        let (rate, ch) = decode_source(Box::new(Forward::new(Trickle(std::io::Cursor::new(bytes)))), Some("wav"), "test", |_, _, s| {
+            calls += 1;
+            got.extend_from_slice(s);
+            true
+        })
         .unwrap();
         assert_eq!((rate, ch), (22_050, 2));
         assert_eq!(got.len(), 22_050 * 2);
@@ -549,8 +446,7 @@ mod rechunk_tests {
     fn same_rate_passes_through() {
         let mut rc = Rechunk::new(48_000, 48_000, 2).unwrap();
         let mut out = Vec::new();
-        rc.push(&[0.1, 0.2, 0.3, 0.4], &mut |p| out.extend_from_slice(p))
-            .unwrap();
+        rc.push(&[0.1, 0.2, 0.3, 0.4], &mut |p| out.extend_from_slice(p)).unwrap();
         rc.finish(&mut |p| out.extend_from_slice(p)).unwrap();
         assert_eq!(out, [0.1, 0.2, 0.3, 0.4]);
     }

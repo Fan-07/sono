@@ -30,9 +30,7 @@ pub fn seal(plain: &[u8], passphrase: &str) -> Vec<u8> {
     rand::fill(&mut nonce);
     let key = derive_key(passphrase, &salt);
     let cipher = XChaCha20Poly1305::new_from_slice(&key).expect("32-byte key");
-    let ct = cipher
-        .encrypt(&XNonce::from(nonce), plain)
-        .expect("encryption");
+    let ct = cipher.encrypt(&XNonce::from(nonce), plain).expect("encryption");
     let mut out = Vec::with_capacity(OVERHEAD + plain.len());
     out.extend_from_slice(&salt);
     out.extend_from_slice(&nonce);
@@ -49,9 +47,7 @@ pub fn open(blob: &[u8], passphrase: &str) -> Result<Vec<u8>, Error> {
     let key = derive_key(passphrase, salt);
     let cipher = XChaCha20Poly1305::new_from_slice(&key).expect("32-byte key");
     let nonce: [u8; NONCE_LEN] = nonce.try_into().expect("nonce length");
-    cipher
-        .decrypt(&XNonce::from(nonce), ct)
-        .map_err(|_| Error::WrongPassphrase)
+    cipher.decrypt(&XNonce::from(nonce), ct).map_err(|_| Error::WrongPassphrase)
 }
 
 #[cfg(test)]
@@ -64,10 +60,6 @@ mod tests {
         assert_eq!(blob.len(), 12 + OVERHEAD);
         assert_eq!(open(&blob, "correct horse").unwrap(), b"meet at dawn");
         assert!(matches!(open(&blob, "wrong"), Err(Error::WrongPassphrase)));
-        assert_ne!(
-            seal(b"x", "p"),
-            seal(b"x", "p"),
-            "salt/nonce must be random"
-        );
+        assert_ne!(seal(b"x", "p"), seal(b"x", "p"), "salt/nonce must be random");
     }
 }

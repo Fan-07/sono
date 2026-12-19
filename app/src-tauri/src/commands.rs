@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use sono_core::Error as CoreError;
 use sono_core::audio::{self, Audio};
 use sono_core::dsp::spectrogram;
 use sono_core::library::{self, Album, Track};
 use sono_core::stego::{self, Found, HideOptions, Ink, Payload, Strength};
+use sono_core::Error as CoreError;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::{self, AppState, Loaded, QItem, Repeat, Status};
@@ -36,43 +36,28 @@ impl From<CoreError> for Fail {
             CoreError::Device(_) => "device",
             _ => "error",
         };
-        Fail {
-            code,
-            message: e.to_string(),
-        }
+        Fail { code, message: e.to_string() }
     }
 }
 
 pub(crate) fn fail(message: impl Into<String>) -> Fail {
-    Fail {
-        code: "error",
-        message: message.into(),
-    }
+    Fail { code: "error", message: message.into() }
 }
 
 impl Fail {
     pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Fail {
-        Fail {
-            code,
-            message: message.into(),
-        }
+        Fail { code, message: message.into() }
     }
 }
 
 type Res<T> = Result<T, Fail>;
 
-pub(crate) async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Res<T> + Send + 'static,
-) -> Res<T> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| fail(e.to_string()))?
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| fail(e.to_string()))?
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
 // ---------------------------------------------------------------- library
@@ -86,11 +71,7 @@ pub struct LibraryView {
 
 fn view(st: &AppState) -> LibraryView {
     let lib = st.library.lock().unwrap();
-    LibraryView {
-        folders: lib.folders.clone(),
-        albums: lib.albums(),
-        tracks: lib.tracks.clone(),
-    }
+    LibraryView { folders: lib.folders.clone(), albums: lib.albums(), tracks: lib.tracks.clone() }
 }
 
 #[tauri::command]
@@ -99,10 +80,7 @@ pub fn library_get(st: State<'_, AppState>) -> LibraryView {
 }
 
 /// Scanning happens on a copy of the library so playback and browsing keep working.
-async fn rescan_with(
-    app: AppHandle,
-    change: impl FnOnce(&mut library::Library) + Send + 'static,
-) -> Res<LibraryView> {
+async fn rescan_with(app: AppHandle, change: impl FnOnce(&mut library::Library) + Send + 'static) -> Res<LibraryView> {
     blocking(move || {
         let st = app.state::<AppState>();
         // one at a time: two folders added quickly (or a download landing mid-scan) used to
@@ -111,8 +89,7 @@ async fn rescan_with(
         let mut lib = st.library.lock().unwrap().clone();
         change(&mut lib);
         lib.scan();
-        lib.save(&st.lib_path)
-            .map_err(|e| fail(format!("couldn't save the library: {e}")))?;
+        lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
         *st.library.lock().unwrap() = lib;
         st.covers.lock().unwrap().clear();
         Ok(view(&st))
@@ -148,24 +125,15 @@ pub async fn cover(app: AppHandle, album_id: String) -> Res<Option<String>> {
         }
         let path = {
             let lib = st.library.lock().unwrap();
-            lib.tracks
-                .iter()
-                .find(|t| t.album_id == album_id || t.id == album_id)
-                .map(|t| t.path.clone())
+            lib.tracks.iter().find(|t| t.album_id == album_id || t.id == album_id).map(|t| t.path.clone())
         }
         .or_else(|| {
             let q = st.queue.lock().unwrap();
-            q.items
-                .iter()
-                .find(|t| t.album_id == album_id || t.id == album_id)
-                .map(|t| t.path.clone())
+            q.items.iter().find(|t| t.album_id == album_id || t.id == album_id).map(|t| t.path.clone())
         });
-        let url = path.and_then(|p| library::cover_thumb(&p, 640)).map(|jpg| {
-            format!(
-                "data:image/jpeg;base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(jpg)
-            )
-        });
+        let url = path
+            .and_then(|p| library::cover_thumb(&p, 640))
+            .map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)));
         st.covers.lock().unwrap().insert(album_id, url.clone());
         Ok(url)
     })
@@ -284,10 +252,7 @@ pub async fn play_files(app: AppHandle, paths: Vec<PathBuf>) -> Res<Status> {
                 files.push(p);
             }
         }
-        Ok(files
-            .iter()
-            .map(|p| qitem(&library::read_track(p)))
-            .collect::<Vec<_>>())
+        Ok(files.iter().map(|p| qitem(&library::read_track(p))).collect::<Vec<_>>())
     })
     .await?;
     if items.is_empty() {
@@ -392,10 +357,7 @@ pub async fn prev(app: AppHandle) -> Res<Status> {
 /// What the interface is showing: 2 = the visualizer, 1 = just a progress bar, 0 = hidden.
 #[tauri::command]
 pub fn set_visuals(st: State<'_, AppState>, mode: u8) {
-    st.visuals.store(
-        mode.min(state::VISUALS_FULL),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    st.visuals.store(mode.min(state::VISUALS_FULL), std::sync::atomic::Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -469,11 +431,8 @@ pub async fn cipher_open(app: AppHandle, path: PathBuf) -> Res<CipherInfo> {
             found: found.clone(),
             path,
         };
-        *app.state::<AppState>().cipher.lock().unwrap() = Some(Loaded {
-            mono: Arc::new(mono),
-            sample_rate: a.sample_rate,
-            found,
-        });
+        *app.state::<AppState>().cipher.lock().unwrap() =
+            Some(Loaded { mono: Arc::new(mono), sample_rate: a.sample_rate, found });
         *app.state::<AppState>().revealed_file.lock().unwrap() = None;
         Ok(info)
     })
@@ -495,14 +454,7 @@ pub const FLOOR_DB: f32 = -100.0;
 /// The spectrogram of the open file between `t0` and `t1` seconds, already laid out as a
 /// `width` x `height` picture on a linear or logarithmic frequency axis.
 #[tauri::command]
-pub async fn cipher_graph(
-    app: AppHandle,
-    t0: f64,
-    t1: f64,
-    width: usize,
-    height: usize,
-    log: bool,
-) -> Res<Graph> {
+pub async fn cipher_graph(app: AppHandle, t0: f64, t1: f64, width: usize, height: usize, log: bool) -> Res<Graph> {
     blocking(move || {
         let st = app.state::<AppState>();
         let (mono, sr) = {
@@ -527,11 +479,7 @@ pub async fn cipher_graph(
         for row in 0..height {
             // row 0 is the top of the picture: the highest frequency
             let f = 1.0 - (row as f64 + 0.5) / height as f64;
-            let hz = if log {
-                lo_hz * (max_hz / lo_hz).powf(f)
-            } else {
-                f * max_hz
-            };
+            let hz = if log { lo_hz * (max_hz / lo_hz).powf(f) } else { f * max_hz };
             let b = (hz / bin_hz).clamp(0.0, (sg.bins - 1) as f64);
             let (b0, frac) = (b.floor() as usize, (b - b.floor()) as f32);
             let b1 = (b0 + 1).min(sg.bins - 1);
@@ -539,17 +487,10 @@ pub async fn cipher_graph(
                 let c = ((x as f64 + 0.5) / width as f64 * sg.cols as f64) as usize;
                 let c = c.min(sg.cols.saturating_sub(1));
                 let db = sg.at(c, b0) * (1.0 - frac) + sg.at(c, b1) * frac;
-                levels[row * width + x] =
-                    (((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0) * 255.0) as u8;
+                levels[row * width + x] = (((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0) * 255.0) as u8;
             }
         }
-        Ok(Graph {
-            width,
-            height,
-            t0,
-            t1,
-            levels: base64::engine::general_purpose::STANDARD.encode(levels),
-        })
+        Ok(Graph { width, height, t0, t1, levels: base64::engine::general_purpose::STANDARD.encode(levels) })
     })
     .await
 }
@@ -557,15 +498,8 @@ pub async fn cipher_graph(
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RevealView {
-    Text {
-        text: String,
-        found: Found,
-    },
-    File {
-        name: String,
-        size: usize,
-        found: Found,
-    },
+    Text { text: String, found: Found },
+    File { name: String, size: usize, found: Found },
 }
 
 #[tauri::command]
@@ -580,18 +514,11 @@ pub async fn cipher_reveal(app: AppHandle, passphrase: Option<String>) -> Res<Re
         let pass = passphrase.filter(|p| !p.is_empty());
         let r = stego::reveal_found(&mono, sr, &found, pass.as_deref())?;
         Ok(match r.payload {
-            Payload::Text(text) => RevealView::Text {
-                text,
-                found: r.found,
-            },
+            Payload::Text(text) => RevealView::Text { text, found: r.found },
             Payload::File { name, data } => {
                 let size = data.len();
                 *st.revealed_file.lock().unwrap() = Some((name.clone(), data));
-                RevealView::File {
-                    name,
-                    size,
-                    found: r.found,
-                }
+                RevealView::File { name, size, found: r.found }
             }
         })
     })
@@ -603,13 +530,8 @@ pub async fn cipher_save_revealed(app: AppHandle, path: PathBuf) -> Res<PathBuf>
     blocking(move || {
         let st = app.state::<AppState>();
         let g = st.revealed_file.lock().unwrap();
-        let (_, data) = g
-            .as_ref()
-            .ok_or_else(|| fail("there's no revealed file to save"))?;
-        crate::phone::save_to(&app, &path, |to| {
-            std::fs::write(to, data)
-                .map_err(|e| fail(format!("couldn't save {}: {e}", to.display())))
-        })?;
+        let (_, data) = g.as_ref().ok_or_else(|| fail("there's no revealed file to save"))?;
+        crate::phone::save_to(&app, &path, |to| std::fs::write(to, data).map_err(|e| fail(format!("couldn't save {}: {e}", to.display()))))?;
         Ok(path)
     })
     .await
@@ -636,10 +558,7 @@ pub async fn carrier_open(app: AppHandle, path: PathBuf) -> Res<CarrierInfo> {
     blocking(move || {
         let a = audio::decode(&path)?;
         let cap = [0, 1, 2].map(|i| stego::capacity(&a, stego::modem::BAND_PRESETS_HZ[i]));
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "track".into());
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "track".into());
         // a song from the online library sits in the stream cache: offer Music/Sono instead
         let suggested_out = match crate::web::out_dir_for(&app, &path) {
             Some(dir) => dir.join(format!("{stem}.sono.wav")),
@@ -692,23 +611,9 @@ pub async fn hide(app: AppHandle, mut req: HideRequest) -> Res<HideResult> {
     }
     blocking(move || {
         let st = app.state::<AppState>();
-        let carrier: Arc<Audio> = st
-            .carrier
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(_, a)| a.clone())
-            .ok_or_else(|| fail("choose a track to hide it in first"))?;
+        let carrier: Arc<Audio> = st.carrier.lock().unwrap().as_ref().map(|(_, a)| a.clone()).ok_or_else(|| fail("choose a track to hide it in first"))?;
         let out = req.out.clone();
-        let mut done = crate::phone::save_to(&app, &out, |to| {
-            hide_into(
-                &carrier,
-                HideRequest {
-                    out: to.to_path_buf(),
-                    ..req
-                },
-            )
-        })?;
+        let mut done = crate::phone::save_to(&app, &out, |to| hide_into(&carrier, HideRequest { out: to.to_path_buf(), ..req }))?;
         done.out = out;
         Ok(done)
     })
@@ -719,12 +624,8 @@ pub async fn hide(app: AppHandle, mut req: HideRequest) -> Res<HideResult> {
 fn hide_into(carrier: &Audio, req: HideRequest) -> Res<HideResult> {
     let payload = match (&req.file, &req.message) {
         (Some(f), _) => {
-            let data = std::fs::read(f)
-                .map_err(|e| fail(format!("couldn't read {}: {e}", f.display())))?;
-            Payload::File {
-                name: file_name(f),
-                data,
-            }
+            let data = std::fs::read(f).map_err(|e| fail(format!("couldn't read {}: {e}", f.display())))?;
+            Payload::File { name: file_name(f), data }
         }
         (None, Some(m)) if !m.is_empty() => Payload::Text(m.clone()),
         _ => return Err(fail("write a message or choose a file to hide")),
@@ -743,12 +644,7 @@ fn hide_into(carrier: &Audio, req: HideRequest) -> Res<HideResult> {
     };
     let (out_audio, report) = stego::hide(carrier, &payload, &opts)?;
     audio::write_wav(&req.out, &out_audio, 16)?;
-    Ok(HideResult {
-        out: req.out,
-        copies: report.copies.len(),
-        message_bytes: report.message_bytes,
-        capacity: report.capacity,
-    })
+    Ok(HideResult { out: req.out, copies: report.copies.len(), message_bytes: report.message_bytes, capacity: report.capacity })
 }
 
 #[derive(Serialize)]
@@ -761,15 +657,11 @@ pub struct FileInfo {
 #[tauri::command]
 pub async fn file_info(app: AppHandle, path: PathBuf) -> Res<FileInfo> {
     let path = crate::phone::local_one(&app, path).await?;
-    let m = std::fs::metadata(&path)
-        .map_err(|e| fail(format!("couldn't read {}: {e}", path.display())))?;
+    let m = std::fs::metadata(&path).map_err(|e| fail(format!("couldn't read {}: {e}", path.display())))?;
     if !m.is_file() {
         return Err(fail(format!("{} isn't a file", path.display())));
     }
-    Ok(FileInfo {
-        name: file_name(&path),
-        size: m.len(),
-    })
+    Ok(FileInfo { name: file_name(&path), size: m.len() })
 }
 
 // ---------------------------------------------------------------- about
@@ -785,20 +677,12 @@ pub struct CliStatus {
 #[tauri::command]
 pub fn cli_status() -> CliStatus {
     let exe = if cfg!(windows) { "sono.exe" } else { "sono" };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    if let Some(d) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
         dirs.push(d);
     }
     let path = dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file());
-    CliStatus {
-        path,
-        version: env!("CARGO_PKG_VERSION"),
-    }
+    CliStatus { path, version: env!("CARGO_PKG_VERSION") }
 }
 
 /// Mac: frosts the desktop behind a see-through window (see `mac::blur`). Elsewhere there's no
@@ -913,17 +797,11 @@ mod tests {
                 let t = i as f32 / sr as f32;
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
-                let v = 0.2 * (t * 220.0 * std::f32::consts::TAU).sin()
-                    + 0.1 * (t * 330.0 * std::f32::consts::TAU).sin()
-                    + 0.02 * noise;
+                let v = 0.2 * (t * 220.0 * std::f32::consts::TAU).sin() + 0.1 * (t * 330.0 * std::f32::consts::TAU).sin() + 0.02 * noise;
                 [v, v]
             })
             .collect();
-        Audio {
-            sample_rate: sr,
-            channels: 2,
-            samples,
-        }
+        Audio { sample_rate: sr, channels: 2, samples }
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -962,14 +840,8 @@ mod tests {
             Payload::Text(t) => assert_eq!(t, "meet me where the river bends"),
             other => panic!("expected text, got {other:?}"),
         }
-        assert!(
-            read_back(&out, Some("wrong")).is_err(),
-            "a wrong passphrase must not open it"
-        );
-        assert!(
-            read_back(&out, None).is_err(),
-            "no passphrase must not open it"
-        );
+        assert!(read_back(&out, Some("wrong")).is_err(), "a wrong passphrase must not open it");
+        assert!(read_back(&out, None).is_err(), "no passphrase must not open it");
     }
 
     #[test]
@@ -999,9 +871,7 @@ mod tests {
             "band": 0, "ink_text": null, "ink_image": null, "out": scratch("nothing.wav"),
         }))
         .unwrap();
-        let e = hide_into(&carrier(), req)
-            .err()
-            .expect("an empty message should be refused");
+        let e = hide_into(&carrier(), req).err().expect("an empty message should be refused");
         assert!(e.message.contains("write a message"), "{}", e.message);
     }
 }

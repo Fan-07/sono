@@ -17,10 +17,7 @@ pub fn add(app: &AppHandle, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
     }
-    OPENED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .extend(files);
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).extend(files);
     let _ = app.emit("sono://opened", ());
 }
 
@@ -44,11 +41,7 @@ mod tests {
     fn only_real_files_count_as_opened() {
         let f = std::env::temp_dir().join(format!("sono-opened-{}.wav", std::process::id()));
         std::fs::write(&f, b"x").unwrap();
-        let args = vec![
-            f.to_string_lossy().into_owned(),
-            "--some-flag".into(),
-            "/no/such/song.mp3".into(),
-        ];
+        let args = vec![f.to_string_lossy().into_owned(), "--some-flag".into(), "/no/such/song.mp3".into()];
         assert_eq!(from_args(args.into_iter()), vec![f.clone()]);
         std::fs::remove_file(f).ok();
     }

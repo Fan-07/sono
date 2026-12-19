@@ -126,14 +126,7 @@ fn rand_u64() -> u64 {
 pub fn run(args: PlayArgs) -> Result<()> {
     let queue = expand(&args.files);
     if queue.is_empty() {
-        bail!(
-            "nothing to play: no audio files found in {}",
-            args.files
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        bail!("nothing to play: no audio files found in {}", args.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
     }
     for p in &queue {
         if !p.exists() {
@@ -142,11 +135,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     let engine = Engine::new(args.device.as_deref())?;
     engine.set_volume(args.volume.min(100) as f32 / 100.0);
-    let order = if args.shuffle {
-        shuffled(queue.len())
-    } else {
-        (0..queue.len()).collect()
-    };
+    let order = if args.shuffle { shuffled(queue.len()) } else { (0..queue.len()).collect() };
     let mut s = Session {
         engine,
         queue,
@@ -182,11 +171,7 @@ impl Session {
     fn open(&mut self, term: &mut DefaultTerminal, mut at: usize, dir: isize) -> Result<bool> {
         for _ in 0..self.queue.len() {
             let path = self.queue[self.order[at]].clone();
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             term.draw(|f| {
                 let a = f.area();
                 draw_loading(f.buffer_mut(), a, &name)
@@ -222,11 +207,7 @@ impl Session {
         if self.at + 1 < self.queue.len() {
             self.open(term, self.at + 1, 1)
         } else if self.repeat == Repeat::All || !auto {
-            if self.repeat == Repeat::All {
-                self.open(term, 0, 1)
-            } else {
-                Ok(true)
-            }
+            if self.repeat == Repeat::All { self.open(term, 0, 1) } else { Ok(true) }
         } else {
             Ok(false)
         }
@@ -261,12 +242,7 @@ fn main_loop(term: &mut DefaultTerminal, s: &mut Session) -> Result<()> {
     }
 }
 
-fn handle_key(
-    term: &mut DefaultTerminal,
-    s: &mut Session,
-    code: KeyCode,
-    mods: KeyModifiers,
-) -> Result<bool> {
+fn handle_key(term: &mut DefaultTerminal, s: &mut Session, code: KeyCode, mods: KeyModifiers) -> Result<bool> {
     if s.help && matches!(code, KeyCode::Esc | KeyCode::Char('?')) {
         s.help = false;
         return Ok(true);
@@ -301,17 +277,9 @@ fn handle_key(
         KeyCode::Char('s') => {
             s.shuffle = !s.shuffle;
             let current = s.order[s.at];
-            s.order = if s.shuffle {
-                shuffled(s.queue.len())
-            } else {
-                (0..s.queue.len()).collect()
-            };
+            s.order = if s.shuffle { shuffled(s.queue.len()) } else { (0..s.queue.len()).collect() };
             s.at = s.order.iter().position(|&i| i == current).unwrap_or(0);
-            s.toast(if s.shuffle {
-                "shuffle on"
-            } else {
-                "shuffle off"
-            });
+            s.toast(if s.shuffle { "shuffle on" } else { "shuffle off" });
         }
         KeyCode::Char('r') => {
             s.repeat = match s.repeat {
@@ -350,33 +318,18 @@ fn draw_loading(buf: &mut Buffer, area: Rect, name: &str) {
 
 fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
     if area.width < 30 || area.height < 10 {
-        buf.set_string(
-            area.x,
-            area.y,
-            "make the window larger",
-            Style::default().fg(dim()),
-        );
+        buf.set_string(area.x, area.y, "make the window larger", Style::default().fg(dim()));
         return;
     }
     // layout: 1 margin row, visual, 1 gap, title, subtitle, gap, progress, status
     let x0 = area.x + 3;
     let w = area.width - 6;
-    let vis = Rect {
-        x: x0,
-        y: area.y + 2,
-        width: w,
-        height: area.height - 9,
-    };
+    let vis = Rect { x: x0, y: area.y + 2, width: w, height: area.height - 9 };
     let ty = vis.y + vis.height + 1;
 
     // header: a single red dot and the word, Nothing-style
     put(buf, x0, area.y, '●', red());
-    buf.set_string(
-        x0 + 2,
-        area.y,
-        "SONO",
-        Style::default().add_modifier(Modifier::BOLD),
-    );
+    buf.set_string(x0 + 2, area.y, "SONO", Style::default().add_modifier(Modifier::BOLD));
     if let Some((t, at)) = &s.toast
         && at.elapsed() < Duration::from_millis(1400)
     {
@@ -469,10 +422,7 @@ fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
                 for r in 0..rows {
                     // band index 0 = lowest; screen row 0 = top
                     let hi = col.get(n_bands - 1 - 2 * r).copied().unwrap_or(0.0);
-                    let lo = col
-                        .get(n_bands.saturating_sub(2 + 2 * r))
-                        .copied()
-                        .unwrap_or(0.0);
+                    let lo = col.get(n_bands.saturating_sub(2 + 2 * r)).copied().unwrap_or(0.0);
                     if let Some(c) = buf.cell_mut((x, vis.y + r as u16)) {
                         c.set_char('▀')
                             .set_fg(rgb(sono_core::colormap::dark(hi.powf(1.4))))
@@ -487,27 +437,12 @@ fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
     let (title, sub) = match &s.current {
         Some(t) => (
             t.title.clone(),
-            [t.artist.as_str(), t.album.as_str()]
-                .iter()
-                .filter(|s| !s.starts_with("Unknown"))
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" · "),
+            [t.artist.as_str(), t.album.as_str()].iter().filter(|s| !s.starts_with("Unknown")).cloned().collect::<Vec<_>>().join(" · "),
         ),
         None => (String::new(), String::new()),
     };
-    buf.set_string(
-        x0,
-        ty,
-        clip(&title, w as usize),
-        Style::default().add_modifier(Modifier::BOLD),
-    );
-    buf.set_string(
-        x0,
-        ty + 1,
-        clip(&sub, w as usize),
-        Style::default().fg(dim()),
-    );
+    buf.set_string(x0, ty, clip(&title, w as usize), Style::default().add_modifier(Modifier::BOLD));
+    buf.set_string(x0, ty + 1, clip(&sub, w as usize), Style::default().fg(dim()));
 
     // progress: ━━━━●──────
     let pos = s.engine.position();
@@ -520,30 +455,15 @@ fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
     buf.set_string(x0, py, &left, Style::default());
     let filled = ((pos / dur).clamp(0.0, 1.0) * bar_w.saturating_sub(1) as f64) as usize;
     for i in 0..bar_w {
-        let (ch, col) = if i < filled {
-            ('━', Color::Reset)
-        } else if i == filled {
-            ('●', red())
-        } else {
-            ('─', faint())
-        };
+        let (ch, col) = if i < filled { ('━', Color::Reset) } else if i == filled { ('●', red()) } else { ('─', faint()) };
         put(buf, bar_x + i as u16, py, ch, col);
     }
-    buf.set_string(
-        x0 + w - right.len() as u16,
-        py,
-        &right,
-        Style::default().fg(dim()),
-    );
+    buf.set_string(x0 + w - right.len() as u16, py, &right, Style::default().fg(dim()));
 
     // status: only what's not default
     let mut bits: Vec<String> = Vec::new();
     if !s.engine.is_playing() {
-        bits.push(if s.engine.is_finished() {
-            "finished".into()
-        } else {
-            "paused".into()
-        });
+        bits.push(if s.engine.is_finished() { "finished".into() } else { "paused".into() });
     }
     if s.queue.len() > 1 {
         bits.push(format!("{}/{}", s.at + 1, s.queue.len()));
@@ -565,11 +485,7 @@ fn draw(buf: &mut Buffer, area: Rect, s: &mut Session, dt: f32) {
 }
 
 fn clip(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        s.to_string()
-    } else {
-        s.chars().take(w.saturating_sub(1)).collect::<String>() + "…"
-    }
+    if s.chars().count() <= w { s.to_string() } else { s.chars().take(w.saturating_sub(1)).collect::<String>() + "…" }
 }
 
 fn draw_help(buf: &mut Buffer, area: Rect) {
@@ -586,30 +502,14 @@ fn draw_help(buf: &mut Buffer, area: Rect) {
     ];
     let w = 34u16;
     let h = keys.len() as u16 + 4;
-    let r = Rect {
-        x: area.x + area.width.saturating_sub(w) / 2,
-        y: area.y + area.height.saturating_sub(h) / 2,
-        width: w.min(area.width),
-        height: h.min(area.height),
-    };
+    let r = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 2, width: w.min(area.width), height: h.min(area.height) };
     let lines: Vec<Line> = keys
         .iter()
-        .map(|(k, d)| {
-            Line::from(vec![
-                Span::styled(format!("  {k:<8}"), Style::default().fg(red())),
-                Span::raw(*d),
-            ])
-        })
+        .map(|(k, d)| Line::from(vec![Span::styled(format!("  {k:<8}"), Style::default().fg(red())), Span::raw(*d)]))
         .collect();
     use ratatui::widgets::Widget;
     Clear.render(r, buf);
     Paragraph::new(lines)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(faint()))
-                .padding(ratatui::widgets::Padding::vertical(1)),
-        )
+        .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(faint())).padding(ratatui::widgets::Padding::vertical(1)))
         .render(r, buf);
 }

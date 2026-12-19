@@ -168,11 +168,7 @@ fn main() {
             Cli::command().print_help().ok();
             Ok(())
         }
-        None => player::run(PlayArgs {
-            files: cli.files,
-            volume: 80,
-            ..Default::default()
-        }),
+        None => player::run(PlayArgs { files: cli.files, volume: 80, ..Default::default() }),
         Some(Command::Play(a)) => player::run(a),
         Some(Command::Hide(a)) => commands::hide(a),
         Some(Command::Reveal(a)) => commands::reveal(a),

@@ -12,17 +12,14 @@ use tauri::AppHandle;
 #[cfg(mobile)]
 use tauri::Manager;
 
-use crate::commands::{Fail, blocking, fail};
+use crate::commands::{blocking, fail, Fail};
 
 /// Where songs live on a phone: inside Sono's own storage, so nothing needs a storage
 /// permission and uninstalling Sono leaves nothing behind. Discover's downloads go in
 /// `Music/Sono`, songs added from the phone in `Music/Added`.
 #[cfg(mobile)]
 pub fn music_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("sono"))
-        .join("Music")
+    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono")).join("Music")
 }
 
 /// Whether this is a phone's link rather than a path.
@@ -51,21 +48,13 @@ pub async fn local_all(app: &AppHandle, paths: Vec<PathBuf>) -> Result<Vec<PathB
 
 /// Write something to `out`: straight there on desktops; on phones, when `out` is a link
 /// from the save dialog, to a temporary file that is then copied into the link.
-pub fn save_to<T>(
-    app: &AppHandle,
-    out: &Path,
-    write: impl FnOnce(&Path) -> Result<T, Fail>,
-) -> Result<T, Fail> {
+pub fn save_to<T>(app: &AppHandle, out: &Path, write: impl FnOnce(&Path) -> Result<T, Fail>) -> Result<T, Fail> {
     if !is_link(out) {
         return write(out);
     }
     #[cfg(mobile)]
     {
-        let tmp = app
-            .path()
-            .app_cache_dir()
-            .map_err(|e| fail(e.to_string()))?
-            .join("saving");
+        let tmp = app.path().app_cache_dir().map_err(|e| fail(e.to_string()))?.join("saving");
         std::fs::create_dir_all(&tmp).map_err(|e| fail(format!("couldn't save ({e})")))?;
         let tmp = tmp.join("out.tmp");
         let r = write(&tmp)?;
@@ -89,15 +78,10 @@ fn copy_in(app: &AppHandle, link: &Path, into: Option<&Path>) -> Result<PathBuf,
     use tauri_plugin_fs::{FsExt, OpenOptions};
 
     let uri = link.to_string_lossy().into_owned();
-    let file_path: tauri_plugin_fs::FilePath = uri
-        .parse()
-        .map_err(|_| fail("Sono couldn't open that file"))?;
+    let file_path: tauri_plugin_fs::FilePath = uri.parse().map_err(|_| fail("Sono couldn't open that file"))?;
     let mut opts = OpenOptions::new();
     opts.read(true);
-    let mut src = app
-        .fs()
-        .open(file_path, opts)
-        .map_err(|e| fail(format!("Sono couldn't open that file ({e})")))?;
+    let mut src = app.fs().open(file_path, opts).map_err(|e| fail(format!("Sono couldn't open that file ({e})")))?;
 
     let mut head = [0u8; 16];
     let got = {
@@ -107,26 +91,13 @@ fn copy_in(app: &AppHandle, link: &Path, into: Option<&Path>) -> Result<PathBuf,
         n
     };
     let name = name_of(&src)
-        .or_else(|| {
-            sniff(&head[..got]).map(|ext| {
-                format!(
-                    "{} {}.{ext}",
-                    if into.is_some() { "Song" } else { "file" },
-                    short_hash(&uri)
-                )
-            })
-        })
+        .or_else(|| sniff(&head[..got]).map(|ext| format!("{} {}.{ext}", if into.is_some() { "Song" } else { "file" }, short_hash(&uri))))
         .unwrap_or_else(|| format!("file {}", short_hash(&uri)));
 
     let to = match into {
         Some(dir) => free_name(dir, &name),
         None => {
-            let dir = app
-                .path()
-                .app_cache_dir()
-                .map_err(|e| fail(e.to_string()))?
-                .join("picked")
-                .join(short_hash(&uri));
+            let dir = app.path().app_cache_dir().map_err(|e| fail(e.to_string()))?.join("picked").join(short_hash(&uri));
             let to = dir.join(&name);
             if to.is_file() {
                 return Ok(to);
@@ -135,8 +106,7 @@ fn copy_in(app: &AppHandle, link: &Path, into: Option<&Path>) -> Result<PathBuf,
         }
     };
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| fail(format!("couldn't make room for it ({e})")))?;
+        std::fs::create_dir_all(dir).map_err(|e| fail(format!("couldn't make room for it ({e})")))?;
     }
     let part = to.with_extension("part");
     let copied = std::fs::File::create(&part).and_then(|mut f| std::io::copy(&mut src, &mut f));
@@ -158,16 +128,10 @@ fn copy_in(_app: &AppHandle, link: &Path, _into: Option<&Path>) -> Result<PathBu
 #[cfg(mobile)]
 fn copy_out(app: &AppHandle, from: &Path, link: &Path) -> Result<(), Fail> {
     use tauri_plugin_fs::{FsExt, OpenOptions};
-    let file_path: tauri_plugin_fs::FilePath = link
-        .to_string_lossy()
-        .parse()
-        .map_err(|_| fail("Sono couldn't save there"))?;
+    let file_path: tauri_plugin_fs::FilePath = link.to_string_lossy().parse().map_err(|_| fail("Sono couldn't save there"))?;
     let mut opts = OpenOptions::new();
     opts.write(true).truncate(true).create(true);
-    let mut dst = app
-        .fs()
-        .open(file_path, opts)
-        .map_err(|e| fail(format!("Sono couldn't save there ({e})")))?;
+    let mut dst = app.fs().open(file_path, opts).map_err(|e| fail(format!("Sono couldn't save there ({e})")))?;
     let mut src = std::fs::File::open(from).map_err(|e| fail(format!("couldn't save ({e})")))?;
     std::io::copy(&mut src, &mut dst).map_err(|e| fail(format!("couldn't save ({e})")))?;
     Ok(())
@@ -191,21 +155,7 @@ pub fn sniff(head: &[u8]) -> Option<&'static str> {
         [b'I', b'D', b'3', ..] => "mp3",
         [0xFF, b, ..] if b & 0xE0 == 0xE0 => "mp3",
         [b'f', b'L', b'a', b'C', ..] => "flac",
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'A',
-            b'V',
-            b'E',
-            ..,
-        ] => "wav",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => "wav",
         [b'O', b'g', b'g', b'S', ..] => "ogg",
         [_, _, _, _, b'f', b't', b'y', b'p', ..] => "m4a",
         [0x89, b'P', b'N', b'G', ..] => "png",
@@ -234,27 +184,15 @@ pub fn free_name(dir: &Path, name: &str) -> PathBuf {
         return first;
     }
     let p = Path::new(name);
-    let stem = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| name.to_string());
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    (2..)
-        .map(|i| dir.join(format!("{stem} ({i}){ext}")))
-        .find(|c| !c.exists())
-        .unwrap()
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.to_string());
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|c| !c.exists()).unwrap()
 }
 
 /// Phones: add songs picked from the phone to the library. They're copied into Sono's own
 /// Music folder, which the library then reads.
 #[tauri::command]
-pub async fn library_import(
-    app: AppHandle,
-    paths: Vec<PathBuf>,
-) -> Result<crate::commands::LibraryView, Fail> {
+pub async fn library_import(app: AppHandle, paths: Vec<PathBuf>) -> Result<crate::commands::LibraryView, Fail> {
     #[cfg(mobile)]
     {
         let music = music_dir(&app);
@@ -266,13 +204,9 @@ pub async fn library_import(
                 if is_link(&p) {
                     copy_in(&a, &p, Some(&added))?;
                 } else if p.is_file() {
-                    let name = p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     std::fs::create_dir_all(&added).map_err(|e| fail(e.to_string()))?;
-                    std::fs::copy(&p, free_name(&added, &name))
-                        .map_err(|e| fail(format!("couldn't copy {name} ({e})")))?;
+                    std::fs::copy(&p, free_name(&added, &name)).map_err(|e| fail(format!("couldn't copy {name} ({e})")))?;
                 } else {
                     continue;
                 }
@@ -289,10 +223,7 @@ pub async fn library_import(
     #[cfg(desktop)]
     {
         // desktops add folders in place instead; add each file's folder
-        let mut dirs: Vec<PathBuf> = paths
-            .iter()
-            .filter_map(|p| p.parent().map(Path::to_path_buf))
-            .collect();
+        let mut dirs: Vec<PathBuf> = paths.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
         dirs.dedup();
         let mut last = None;
         for d in dirs {
@@ -306,9 +237,7 @@ pub async fn library_import(
 #[cfg(mobile)]
 pub fn open_url(app: &AppHandle, url: &str) -> Result<(), Fail> {
     use tauri_plugin_opener::OpenerExt;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| fail(format!("couldn't open the browser ({e})")))
+    app.opener().open_url(url, None::<&str>).map_err(|e| fail(format!("couldn't open the browser ({e})")))
 }
 
 /// How much room Sono takes on a phone.
@@ -323,9 +252,7 @@ pub struct Storage {
 
 fn folder_size(dir: &Path) -> (u64, usize) {
     let mut total = (0u64, 0usize);
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return total;
-    };
+    let Ok(rd) = std::fs::read_dir(dir) else { return total };
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
         if m.is_dir() {
@@ -343,10 +270,7 @@ fn folder_size(dir: &Path) -> (u64, usize) {
 fn stream_cache(app: &AppHandle) -> Option<PathBuf> {
     use tauri::Manager as _;
     // where WebState keeps it
-    app.path()
-        .app_data_dir()
-        .ok()
-        .map(|d| d.join("stream-cache"))
+    app.path().app_data_dir().ok().map(|d| d.join("stream-cache"))
 }
 
 #[cfg(mobile)]
@@ -366,11 +290,7 @@ pub async fn storage_info(app: AppHandle) -> Result<Storage, Fail> {
     blocking(move || {
         let (songs, song_count) = folder_size(&own_music(&app));
         let cache = stream_cache(&app).map(|d| folder_size(&d).0).unwrap_or(0);
-        Ok(Storage {
-            songs,
-            song_count,
-            cache,
-        })
+        Ok(Storage { songs, song_count, cache })
     })
     .await
 }
@@ -392,18 +312,12 @@ pub async fn storage_clear_cache(app: AppHandle) -> Result<Storage, Fail> {
 /// Delete a song Sono keeps itself (added from the phone, or downloaded) and drop it from the
 /// library. Refuses anything outside Sono's own Music folder: your other files are never touched.
 #[tauri::command]
-pub async fn library_delete_own(
-    app: AppHandle,
-    path: PathBuf,
-) -> Result<crate::commands::LibraryView, Fail> {
+pub async fn library_delete_own(app: AppHandle, path: PathBuf) -> Result<crate::commands::LibraryView, Fail> {
     let own = own_music(&app);
     if !is_inside(&path, &own) {
         return Err(fail("Sono only deletes songs it saved itself"));
     }
-    blocking(move || {
-        std::fs::remove_file(&path).map_err(|e| fail(format!("couldn't delete it ({e})")))
-    })
-    .await?;
+    blocking(move || std::fs::remove_file(&path).map_err(|e| fail(format!("couldn't delete it ({e})")))).await?;
     crate::commands::library_rescan(app).await
 }
 
@@ -421,9 +335,7 @@ mod tests {
 
     #[test]
     fn links_are_told_apart_from_paths() {
-        assert!(is_link(Path::new(
-            "content://com.android.providers.media.documents/document/audio%3A12"
-        )));
+        assert!(is_link(Path::new("content://com.android.providers.media.documents/document/audio%3A12")));
         assert!(!is_link(Path::new("/home/fawn/Music/song.mp3")));
         assert!(!is_link(Path::new("C:\\Music\\song.mp3")));
     }

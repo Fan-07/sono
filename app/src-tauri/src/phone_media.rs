@@ -69,9 +69,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 pub fn spawn(app: AppHandle) {
     #[cfg(target_os = "android")]
     {
-        let Some(phone) = app.try_state::<Phone<tauri::Wry>>() else {
-            return;
-        };
+        let Some(phone) = app.try_state::<Phone<tauri::Wry>>() else { return };
         let handler = app.clone();
         let channel = tauri::ipc::Channel::new(move |body: tauri::ipc::InvokeResponseBody| {
             if let Ok(p) = body.deserialize::<Press>() {
@@ -83,17 +81,12 @@ pub fn spawn(app: AppHandle) {
         struct Listen {
             channel: tauri::ipc::Channel,
         }
-        if let Err(e) = phone
-            .0
-            .run_mobile_plugin::<serde_json::Value>("listen", Listen { channel })
-        {
+        if let Err(e) = phone.0.run_mobile_plugin::<serde_json::Value>("listen", Listen { channel }) {
             eprintln!("sono: no now-playing controls: {e}");
             return;
         }
     }
-    let _ = std::thread::Builder::new()
-        .name("sono-now-playing".into())
-        .spawn(move || run(&app));
+    let _ = std::thread::Builder::new().name("sono-now-playing".into()).spawn(move || run(&app));
 }
 
 fn press(app: &AppHandle, p: Press) {
@@ -148,9 +141,7 @@ pub fn phone_bars(app: AppHandle, background: String, dark: bool) {
             background: String,
             dark: bool,
         }
-        let _ = phone
-            .0
-            .run_mobile_plugin::<serde_json::Value>("bars", Bars { background, dark });
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("bars", Bars { background, dark });
     }
 }
 
@@ -164,20 +155,14 @@ pub fn phone_immersive(app: AppHandle, on: bool) {
         struct Immersive {
             on: bool,
         }
-        let _ = phone
-            .0
-            .run_mobile_plugin::<serde_json::Value>("immersive", Immersive { on });
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("immersive", Immersive { on });
     }
 }
 
 /// Tell Android what's playing whenever that changes, and where in the song every few
 /// seconds (the lock screen counts along by itself in between).
 fn run(app: &AppHandle) {
-    let covers = app
-        .path()
-        .app_cache_dir()
-        .ok()
-        .map(|d| d.join("now-playing"));
+    let covers = app.path().app_cache_dir().ok().map(|d| d.join("now-playing"));
     let mut shown = NowPlaying::default();
     let mut shown_track: Option<String> = None;
     let mut art: Option<PathBuf> = None;
@@ -224,19 +209,11 @@ fn run(app: &AppHandle) {
 /// Whether Android needs telling: something changed besides the position moving along, the
 /// position jumped (a seek), or it's been 5 seconds.
 fn needs_update(shown: &NowPlaying, now: &NowPlaying, ticks: u32) -> bool {
-    let same = NowPlaying {
-        position: shown.position,
-        ..now.clone()
-    } == *shown;
+    let same = NowPlaying { position: shown.position, ..now.clone() } == *shown;
     if !same {
         return true;
     }
-    let expected = shown.position
-        + if shown.playing {
-            0.5 * shown.speed
-        } else {
-            0.0
-        };
+    let expected = shown.position + if shown.playing { 0.5 * shown.speed } else { 0.0 };
     (now.position - expected).abs() > 1.5 || (now.playing && ticks.is_multiple_of(10))
 }
 
@@ -244,20 +221,12 @@ fn needs_update(shown: &NowPlaying, now: &NowPlaying, ticks: u32) -> bool {
 fn send(app: &AppHandle, now: &NowPlaying) {
     #[cfg(target_os = "android")]
     if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
-        let _ = phone
-            .0
-            .run_mobile_plugin::<serde_json::Value>("update", now.clone());
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("update", now.clone());
     }
 }
 
 /// The cover as a small JPEG in the cache, for the notification and the lock screen.
-fn write_cover(
-    app: &AppHandle,
-    dir: &Path,
-    id: &str,
-    album_id: &str,
-    track: &Path,
-) -> Option<PathBuf> {
+fn write_cover(app: &AppHandle, dir: &Path, id: &str, album_id: &str, track: &Path) -> Option<PathBuf> {
     let jpeg = if album_id.starts_with("web:") {
         // online songs: the cover the app already fetched
         let url = crate::web::cover(app, album_id).flatten()?;
@@ -268,11 +237,7 @@ fn write_cover(
         sono_core::library::cover_thumb(track, 512)?
     };
     std::fs::create_dir_all(dir).ok()?;
-    let safe: String = id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .take(32)
-        .collect();
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
     let path = dir.join(format!("{safe}.jpg"));
     std::fs::write(&path, jpeg).ok()?;
     Some(path)
@@ -283,14 +248,7 @@ mod tests {
     use super::*;
 
     fn playing(at: f64) -> NowPlaying {
-        NowPlaying {
-            title: Some("a".into()),
-            position: at,
-            speed: 1.0,
-            playing: true,
-            duration: 100.0,
-            ..Default::default()
-        }
+        NowPlaying { title: Some("a".into()), position: at, speed: 1.0, playing: true, duration: 100.0, ..Default::default() }
     }
 
     #[test]
@@ -305,22 +263,8 @@ mod tests {
 
     #[test]
     fn pausing_or_a_new_song_needs_an_update() {
-        assert!(needs_update(
-            &playing(10.0),
-            &NowPlaying {
-                playing: false,
-                ..playing(10.0)
-            },
-            3
-        ));
-        assert!(needs_update(
-            &playing(10.0),
-            &NowPlaying {
-                title: Some("b".into()),
-                ..playing(10.5)
-            },
-            3
-        ));
+        assert!(needs_update(&playing(10.0), &NowPlaying { playing: false, ..playing(10.0) }, 3));
+        assert!(needs_update(&playing(10.0), &NowPlaying { title: Some("b".into()), ..playing(10.5) }, 3));
         assert!(needs_update(&playing(10.0), &NowPlaying::default(), 3));
     }
 

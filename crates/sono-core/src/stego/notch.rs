@@ -80,35 +80,16 @@ mod tests {
     use super::*;
 
     fn tone(f: f64, n: usize) -> Vec<f32> {
-        (0..n)
-            .map(|i| (0.3 * (std::f64::consts::TAU * f * i as f64 / 44100.0).sin()) as f32)
-            .collect()
+        (0..n).map(|i| (0.3 * (std::f64::consts::TAU * f * i as f64 / 44100.0).sin()) as f32).collect()
     }
 
     #[test]
     fn untouched_outside_and_cleared_inside() {
         let n = 44100;
-        let mut x: Vec<f32> = tone(1000.0, n)
-            .iter()
-            .zip(tone(16000.0, n))
-            .map(|(a, b)| a + b)
-            .collect();
+        let mut x: Vec<f32> = tone(1000.0, n).iter().zip(tone(16000.0, n)).map(|(a, b)| a + b).collect();
         let original_low = tone(1000.0, n);
-        clear(
-            &mut x,
-            44100,
-            &[Rect {
-                t0: -1.0,
-                t1: 10.0,
-                f0: 15000.0,
-                f1: 17000.0,
-            }],
-        );
-        let err: f32 = x[2048..n - 2048]
-            .iter()
-            .zip(&original_low[2048..n - 2048])
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0, f32::max);
+        clear(&mut x, 44100, &[Rect { t0: -1.0, t1: 10.0, f0: 15000.0, f1: 17000.0 }]);
+        let err: f32 = x[2048..n - 2048].iter().zip(&original_low[2048..n - 2048]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(err < 1e-3, "residual {err}");
     }
 

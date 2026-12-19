@@ -42,12 +42,7 @@ fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
 }
 
-fn request(
-    url: &str,
-    headers: &[&str],
-    user_agent: &str,
-    timeout: Duration,
-) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+fn request(url: &str, headers: &[&str], user_agent: &str, timeout: Duration) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     let mut req = agent().get(url).header("User-Agent", user_agent);
     for h in headers {
         if let Some((k, v)) = h.split_once(':') {
@@ -64,15 +59,8 @@ pub fn get(url: &str, headers: &[&str], user_agent: &str) -> Result<Vec<u8>, Str
 
 /// `get`, giving up after `timeout` (searches use a short one, so one slow library
 /// doesn't hold up the rest).
-pub fn get_within(
-    url: &str,
-    headers: &[&str],
-    user_agent: &str,
-    timeout: Duration,
-) -> Result<Vec<u8>, String> {
-    let mut res = request(url, headers, user_agent, timeout)
-        .call()
-        .map_err(|e| why(url, &e))?;
+pub fn get_within(url: &str, headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut res = request(url, headers, user_agent, timeout).call().map_err(|e| why(url, &e))?;
     res.body_mut()
         .with_config()
         .limit(64 * 1024 * 1024)
@@ -91,14 +79,8 @@ fn why(url: &str, e: &ureq::Error) -> String {
 /// Start downloading `url` and hand back the body as it arrives, with its size when the
 /// server says. Reading it reads the network: the player starts on the first bytes.
 pub fn open(url: &str, user_agent: &str) -> Result<(Box<dyn Read + Send>, Option<u64>), String> {
-    let res = request(url, &[], user_agent, Duration::from_secs(900))
-        .call()
-        .map_err(|e| why(url, &e))?;
-    let len = res
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok());
+    let res = request(url, &[], user_agent, Duration::from_secs(900)).call().map_err(|e| why(url, &e))?;
+    let len = res.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
     Ok((Box::new(res.into_body().into_reader()), len))
 }
 
@@ -116,8 +98,7 @@ pub fn download(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
 
 fn download_once(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
     let (mut body, _) = open(url, user_agent)?;
-    let mut file =
-        std::fs::File::create(to).map_err(|e| format!("couldn't save the song ({e})"))?;
+    let mut file = std::fs::File::create(to).map_err(|e| format!("couldn't save the song ({e})"))?;
     std::io::copy(&mut body, &mut file).map_err(|_| "the download stopped halfway".to_string())?;
     Ok(())
 }
