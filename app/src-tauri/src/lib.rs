@@ -4,6 +4,7 @@
 mod commands;
 mod connection;
 mod history;
+mod lyrics;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(desktop)]
@@ -48,6 +49,7 @@ pub fn run() {
             let music = phone::music_dir(app.handle());
             app.manage(web::WebState::new(&data, music.join("Sono")));
             app.manage(history::History::new(&data));
+            app.manage(lyrics::LyricsCache::new(&data));
             let st = state::AppState::new(data);
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
@@ -146,6 +148,8 @@ pub fn run() {
             web::web_keep,
             web::web_unkeep,
             web::web_kept,
+            web::web_download_all,
+            lyrics::lyrics_get,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Sono")

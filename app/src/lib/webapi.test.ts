@@ -49,3 +49,13 @@ describe("import summary and fame", () => {
     expect(fame({ name: "weezer", art: null, songs: 0, plays: 0, followers: 3, id: "audius:1" }, k)).toBe("3 followers");
   });
 });
+
+import { downloadSummary } from "./webapi";
+describe("download summary", () => {
+  it("says how many came down and how many have no free copy", () => {
+    expect(downloadSummary({ saved: 100, kept: 20, none: 380, failed: 0 })).toBe("120 downloaded, 380 have no free copy");
+    expect(downloadSummary({ saved: 1, kept: 0, none: 1, failed: 2 })).toBe("1 downloaded, 1 has no free copy, 2 couldn't download right now (tried again next time)");
+    expect(downloadSummary({ saved: 0, kept: 0, none: 5, failed: 0 })).toBe("None of these 5 songs have a free copy");
+    expect(downloadSummary({ saved: 3, kept: 0, none: 0, failed: 0 })).toBe("3 downloaded");
+  });
+});

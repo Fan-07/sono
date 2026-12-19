@@ -16,6 +16,8 @@
   let editing = $state<Playlist | null>(null);
   let importOpen = $state(false);
   let importText = $state("");
+  /** Download the songs as soon as the playlist's imported. */
+  let importDownload = $state(false);
   let dragFrom = $state<number | null>(null);
   let dragOver = $state<number | null>(null);
   let textFile = $state<HTMLInputElement>();
@@ -44,7 +46,7 @@
 
   // a downloaded playlist's download: how far along it is
   const dl = $derived(open ? web.offline[open.id] : undefined);
-  const dlDone = $derived(!!open?.offline && !!dl && dl.done >= dl.total);
+  const dlDone = $derived(!!open?.offline && !!dl && dl.done >= dl.total - dl.none);
 
   // offline (or downloaded): which online songs here can play with no internet
   let ready = $state<Set<string> | null>(null);
@@ -110,6 +112,8 @@
     if (await web.importFrom(importText)) {
       importOpen = false;
       importText = "";
+      const p = web.playlists.find((x) => x.id === web.openId);
+      if (importDownload && p) web.toggleDownload(p);
     }
   }
   async function readTextFile(e: Event) {
@@ -133,7 +137,7 @@
           <h1>{open.name}</h1>
           {#if open.description}<div class="desc">{open.description}</div>{/if}
           <div class="faint">
-            {#if stats.missing || stats.previews}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}
+            {#if stats.missing || stats.previews}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{open.offline && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
           </div>
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
@@ -143,7 +147,7 @@
             {#if stats.online}
               <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
                 <Icon name={dlDone ? "check" : "save"} size={18} />
-                {#if !open.offline}Download{:else if dl && dl.done < dl.total}{dl.running ? `Downloading ${dl.done} of ${dl.total}` : `Downloaded ${dl.done} of ${dl.total}`}{:else}Downloaded{/if}
+                {#if !open.offline}Download{:else if dl && dl.done < dl.total - dl.none}{dl.running ? `Downloading ${dl.done} of ${dl.total - dl.none}` : `Downloaded ${dl.done} of ${dl.total - dl.none}`}{:else}Downloaded{/if}
               </button>
             {/if}
             {#if stats.missing || stats.previews}
@@ -242,6 +246,9 @@
             <div class="ibtns">
               <button class="btn tonal small" onclick={() => textFile?.click()}><Icon name="file" size={16} />Open a file</button>
               <input type="file" accept=".txt,.csv,.m3u,.m3u8,text/*" hidden bind:this={textFile} onchange={readTextFile} />
+              <label class="dlopt" title="Each song is downloaded in full from a free library. Songs no free library has are skipped, and you're told how many">
+                <input type="checkbox" bind:checked={importDownload} />Download the songs too
+              </label>
               <span class="grow"></span>
               <button class="btn tonal" onclick={() => (importOpen = false)}>Cancel</button>
               <button class="btn" onclick={doImport} disabled={!importText.trim()}>Import</button>
@@ -298,6 +305,7 @@
   .import p { margin: 0; max-width: 720px; }
   .ibtns { display: flex; gap: 8px; align-items: center; }
   .grow { flex: 1; }
+  .dlopt { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; cursor: pointer; }
   .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
   .note { margin-top: 8px; font-size: 13px; color: var(--ink-2); max-width: 60ch; }
   .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }

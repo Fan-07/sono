@@ -140,6 +140,11 @@ mockIPC(
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
+      case "lyrics_get": return {
+        plain: "", instrumental: false, source: "LRCLIB",
+        synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
+          .map((text, i) => ({ at: 58 + i * 4, text })),
+      };
       case "set_speed": status.speed = a.speed; return status;
       case "sleep_get": return sleep;
       case "sleep_set":
@@ -218,6 +223,19 @@ mockIPC(
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
       // downloading a playlist: a song every 700 ms (?dl=slow stops halfway, for screenshots)
       case "playlists_offline": return mockOffline;
+      case "web_download_all": {
+        // a pretend batch: a song every 400 ms, every third one has no free copy
+        const total = (a.tracks as unknown[]).length;
+        const b = { job: "j1", total, done: 0, saved: 0, kept: 0, none: 0, failed: 0, running: true };
+        const step = () => {
+          if (b.done < total) { b.done++; if (b.done % 3 === 0) b.none++; else b.saved++; }
+          b.running = b.done < total && !(q.get("dl") === "slow" && b.done >= total / 2);
+          emit("sono://downloads", { ...b, running: b.done < total });
+          if (b.running) setTimeout(step, 400);
+        };
+        setTimeout(step, 100);
+        return "j1";
+      }
       case "web_kept": return [];
       case "playlist_download": {
         if (offline) throw { code: "offline", message: "You're offline." };
@@ -225,7 +243,7 @@ mockIPC(
         const total = playlists.find((x) => x.id === a.id).items.filter((i: any) => i.web && !i.local).length;
         let done = 0;
         const step = () => {
-          const p = { id: a.id, done, total, failed: 0, running: done < total };
+          const p = { id: a.id, done, total, failed: 0, none: 0, running: done < total };
           mockOffline = [...mockOffline.filter((o) => o.id !== a.id), p];
           emit("sono://offline", p);
           if (done < total && !(q.get("dl") === "slow" && done >= total / 2)) { done++; setTimeout(step, 700); }

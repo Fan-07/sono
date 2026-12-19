@@ -88,6 +88,10 @@ pub struct WebState {
     search_seq: AtomicU64,
     /// What recent searches found.
     search_cache: Mutex<search::Cache>,
+    /// Full free copies found for catalog previews, by the preview's id (None: looked, and
+    /// no library has it). The found ones are kept on disk.
+    full_copies: Mutex<HashMap<String, Option<WebTrack>>>,
+    full_copies_path: PathBuf,
 }
 
 /// Online songs played recently stay in the cache up to this size.
@@ -117,10 +121,39 @@ impl WebState {
             seen_art: Mutex::new(HashMap::new()),
             search_seq: AtomicU64::new(0),
             search_cache: Mutex::new(search::Cache::default()),
+            full_copies: Mutex::new(
+                read(&data_dir.join("full-copies.json"))
+                    .and_then(|b| serde_json::from_slice::<HashMap<String, WebTrack>>(&b).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(k, v)| (k, Some(v)))
+                    .collect(),
+            ),
+            full_copies_path: data_dir.join("full-copies.json"),
         };
         let dir = st.cache_dir.clone();
         std::thread::spawn(move || trim_cache(&dir, CACHE_LIMIT));
         st
+    }
+
+    /// The full free copy found for a preview, if one was.
+    fn full_copy(&self, t: &WebTrack) -> Option<WebTrack> {
+        if !t.preview {
+            return None;
+        }
+        self.full_copies.lock().unwrap().get(&t.id).cloned().flatten()
+    }
+
+    fn remember_full_copy(&self, preview_id: &str, full: Option<WebTrack>) {
+        let mut all = self.full_copies.lock().unwrap();
+        let found = full.is_some();
+        all.insert(preview_id.to_string(), full);
+        if found {
+            let keep: HashMap<&String, &WebTrack> = all.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))).collect();
+            if let Ok(bytes) = serde_json::to_vec(&keep) {
+                let _ = write_atomic(&self.full_copies_path, &bytes);
+            }
+        }
     }
 
     pub fn playlists_snapshot(&self) -> Vec<Playlist> {
@@ -242,9 +275,28 @@ fn cache_path(st: &WebState, t: &WebTrack) -> PathBuf {
     st.cache_dir.join(library::id_of(&t.id)).join(online::file_name_for(t))
 }
 
-/// Where a downloaded copy of an online song is kept (Music/Sono).
+/// Where a downloaded copy of an online song is kept: Music/Sono/Artist/Album/Title, like a
+/// tidy music collection (songs with no album go in "Singles").
 fn saved_path(st: &WebState, t: &WebTrack) -> PathBuf {
-    st.music_dir.join(online::file_name_for(t))
+    organized_path(&st.music_dir, t)
+}
+
+fn organized_path(music: &Path, t: &WebTrack) -> PathBuf {
+    let name = online::file_name_for(t);
+    let ext = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_string();
+    let artist = sono_core::catalog::primary_artist(&t.artist);
+    music
+        .join(safe_name(&artist, "Unknown artist"))
+        .join(safe_name(&t.album, "Singles"))
+        .join(format!("{}.{ext}", safe_name(&t.title, "Untitled")))
+}
+
+/// A file or folder name made from a song's details: no characters any system refuses,
+/// not too long, never empty.
+fn safe_name(s: &str, empty: &str) -> String {
+    let clean: String = s.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).take(100).collect();
+    let clean = clean.trim().trim_matches('.').trim();
+    if clean.is_empty() { empty.to_string() } else { clean.to_string() }
 }
 
 /// Where a song kept for offline lives: a folder per song, like the cache.
@@ -255,7 +307,8 @@ fn offline_path(st: &WebState, t: &WebTrack) -> PathBuf {
 /// Your own copy of an online song, if there is one: downloaded to Music/Sono, or kept for
 /// offline.
 fn local_copy(st: &WebState, t: &WebTrack) -> Option<PathBuf> {
-    [saved_path(st, t), offline_path(st, t)].into_iter().find(|p| p.is_file())
+    // (downloads from before 1.4.11 sit loose in Music/Sono)
+    [saved_path(st, t), st.music_dir.join(online::file_name_for(t)), offline_path(st, t)].into_iter().find(|p| p.is_file())
 }
 
 /// A queue entry for an online song. A song you downloaded plays from your copy, so it
@@ -276,6 +329,73 @@ pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
         duration: if t.preview { t.duration.min(30.0) } else { t.duration },
         url,
         art: t.art.clone(),
+    }
+}
+
+/// Whether a library song (its title and artist through `online::norm`) is the song named
+/// `title` by `artist` (normalised the same way).
+fn same_song(lt: &str, la: &str, title: &str, artist: &str) -> bool {
+    !title.is_empty() && lt == title && (artist.is_empty() || la == artist || la.contains(artist) || artist.contains(la))
+}
+
+/// Your own file of an online song, when it's one Sono can only preview: the library song
+/// with its title and artist, about as long.
+fn own_copy<'a>(tracks: &'a [library::Track], t: &WebTrack) -> Option<&'a library::Track> {
+    if let Some(id) = &t.mine
+        && let Some(lt) = tracks.iter().find(|lt| &lt.id == id)
+    {
+        return Some(lt);
+    }
+    if !(t.preview || t.stream.is_empty()) {
+        return None;
+    }
+    let (title, artist) = (online::norm(&t.title), online::norm(&sono_core::catalog::primary_artist(&t.artist)));
+    tracks.iter().find(|lt| {
+        same_song(&online::norm(&lt.title), &online::norm(&lt.artist), &title, &artist)
+            && (lt.duration <= 0.0 || t.duration <= 0.0 || (lt.duration - t.duration).abs() <= 15.0)
+    })
+}
+
+/// Songs to show: previews that a full copy was found for since play that, and the ones
+/// you have a file of are marked as yours.
+fn upgraded(app: &AppHandle, mut tracks: Vec<WebTrack>) -> Vec<WebTrack> {
+    let web = app.state::<WebState>();
+    for t in tracks.iter_mut() {
+        if let Some(full) = web.full_copy(t) {
+            *t = full;
+        }
+    }
+    mark_mine(&app.state::<AppState>(), &mut tracks);
+    tracks
+}
+
+/// Mark the preview songs you have a file of, so they show and play as yours.
+fn mark_mine(st: &AppState, tracks: &mut [WebTrack]) {
+    if !tracks.iter().any(|t| t.preview) {
+        return;
+    }
+    let lib = st.library.lock().unwrap();
+    for t in tracks.iter_mut().filter(|t| t.preview && t.mine.is_none()) {
+        t.mine = own_copy(&lib.tracks, t).map(|lt| lt.id.clone());
+    }
+}
+
+fn local_qitem(t: library::Track) -> QItem {
+    QItem { id: t.id, path: t.path, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration: t.duration, url: None, art: None }
+}
+
+/// What an online song plays as: your own file when Sono would otherwise only have its
+/// 30-second preview, or a full free copy found for it since, or the song itself.
+fn play_item(st: &AppState, web: &WebState, t: &WebTrack) -> QItem {
+    if t.preview || t.stream.is_empty() || t.mine.is_some() {
+        let lib = st.library.lock().unwrap();
+        if let Some(lt) = own_copy(&lib.tracks, t).filter(|lt| lt.path.is_file()) {
+            return local_qitem(lt.clone());
+        }
+    }
+    match web.full_copy(t) {
+        Some(full) => web_qitem(web, &full),
+        None => web_qitem(web, t),
     }
 }
 
@@ -630,16 +750,30 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
         let mut taste = history.taste();
         taste.library_artists = app.state::<AppState>().library.lock().unwrap().tracks.iter().map(|t| search::squash(&t.artist)).collect();
         let local = local_hits(&app, &q, &taste);
+        let st = app.state::<AppState>();
+        // returns the songs shown, best first
         let emit =
             |mut tracks: Vec<WebTrack>, artists: &[ArtistHit], pending: Vec<String>, failed: Vec<String>, done: bool, offline: bool, provisional: bool| {
                 if !current() {
-                    return;
+                    return Vec::new();
                 }
                 tracks.extend(history.played_web(offline));
-                let results = search::results(&q, tracks, artists, local.clone(), &taste);
+                // previews a full free copy has turned up for since play that copy
+                for t in tracks.iter_mut() {
+                    if let Some(full) = web.full_copy(t) {
+                        *t = full;
+                    }
+                }
+                let mut results = search::results(&q, tracks, artists, local.clone(), &taste);
+                mark_mine(&st, &mut results.tracks);
+                if let Some(search::Top::Song(t)) = &mut results.top {
+                    mark_mine(&st, std::slice::from_mut(t));
+                }
                 remember_art_of(&app, &results.tracks);
                 remember_artist_art(&app, &results.artists);
+                let shown = results.tracks.clone();
                 let _ = app.emit("sono://search", SearchUpdate { seq, query: query.clone(), results, pending, failed, done, offline, provisional });
+                shown
             };
         if q.is_empty() {
             emit(Vec::new(), &[], Vec::new(), Vec::new(), true, false, false);
@@ -667,10 +801,57 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
         if p.failed.is_empty() {
             web.search_cache.lock().unwrap().put(&scope, &q, p.tracks.clone(), p.artists.clone());
         }
-        emit(if offline { Vec::new() } else { p.tracks }, &p.artists, Vec::new(), p.failed, true, offline, false);
+        let tracks = if offline { Vec::new() } else { p.tracks };
+        let shown = emit(tracks.clone(), &p.artists, Vec::new(), p.failed.clone(), true, offline, false);
+        if offline {
+            return Ok(());
+        }
+        // then look harder for full copies of the best previews, and show them as they turn up
+        if q.typing {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+        }
+        find_full_copies(&web, &shown, &current, || {
+            emit(tracks.clone(), &p.artists, Vec::new(), p.failed.clone(), true, false, false);
+        });
         Ok(())
     })
     .await
+}
+
+/// How many of a search's previews to look for full copies of, best first.
+const UPGRADE_TOP: usize = 6;
+
+/// Look on the free libraries for full copies of the best few previews among `shown`, a
+/// few at a time, calling `found` each time one turns up. Stops when `current` says a newer
+/// search has started. Each preview is only looked for once a session (found ones are
+/// remembered for good).
+fn find_full_copies(web: &WebState, shown: &[WebTrack], current: &(dyn Fn() -> bool + Sync), found: impl Fn() + Sync) {
+    let todo: Vec<&WebTrack> = {
+        let known = web.full_copies.lock().unwrap();
+        shown.iter().filter(|t| t.preview && t.mine.is_none() && !known.contains_key(&t.id)).take(UPGRADE_TOP).collect()
+    };
+    if todo.is_empty() {
+        return;
+    }
+    let keys = web.keys.lock().unwrap().clone();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while current() {
+                    let Some(t) = todo.get(next.fetch_add(1, Ordering::SeqCst)) else { break };
+                    let want =
+                        online::Wanted { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, isrc: t.isrc.clone() };
+                    let full = online::find_free(&want, &keys).map(|(f, _)| sono_core::catalog::adopt(t, f));
+                    let hit = full.is_some();
+                    web.remember_full_copy(&t.id, full);
+                    if hit && current() {
+                        found();
+                    }
+                }
+            });
+        }
+    });
 }
 
 fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
@@ -727,7 +908,7 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
             rest.sort_by_key(|x| std::cmp::Reverse(x.plays.unwrap_or(0)));
             head.append(&mut rest);
             remember_art_of(&app, &head);
-            return Ok(head);
+            return Ok(upgraded(&app, head));
         }
         let mut t: Vec<WebTrack> = p.tracks.into_iter().filter(|t| search::squash(&t.artist) == want).collect();
         t.extend(app.state::<crate::history::History>().played_web(false).into_iter().filter(|t| search::squash(&t.artist) == want));
@@ -738,7 +919,7 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
             return Err(fail("couldn't reach the music libraries"));
         }
         remember_art_of(&app, &t);
-        Ok(t)
+        Ok(upgraded(&app, t))
     })
     .await
 }
@@ -779,8 +960,8 @@ pub fn web_open(url: String) -> Res<()> {
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
     let items: Vec<QItem> = {
-        let web = app.state::<WebState>();
-        tracks.iter().map(|t| web_qitem(&web, t)).collect()
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        tracks.iter().map(|t| play_item(&st, &web, t)).collect()
     };
     crate::commands::replace_queue(app, items, start).await
 }
@@ -789,8 +970,8 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
 #[tauri::command]
 pub async fn web_queue(app: AppHandle, tracks: Vec<WebTrack>, next: bool) -> Res<Status> {
     let items: Vec<QItem> = {
-        let web = app.state::<WebState>();
-        tracks.iter().map(|t| web_qitem(&web, t)).collect()
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        tracks.iter().map(|t| play_item(&st, &web, t)).collect()
     };
     crate::commands::add_to_queue(app, items, next).await
 }
@@ -808,26 +989,160 @@ pub struct Saved {
 /// to the library. Only for songs whose artist allows downloads.
 #[tauri::command]
 pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
-    if !track.downloadable {
-        return Err(fail("the artist only allows streaming this song, not downloading it"));
-    }
     blocking(move || {
         let web = app.state::<WebState>();
-        let to = saved_path(&web, &track);
-        let existed = to.exists();
-        if !existed {
-            // already played it? then it's in the cache: no need to download it twice
-            let cached = cache_path(&web, &track);
-            if !(cached.exists() && std::fs::copy(&cached, &to).is_ok()) {
-                online::download(&track.stream, &to).map_err(|e| crate::connection::explain(&app, e))?;
-            }
-            let art = track.art.as_deref().and_then(|u| online::get(u, &[]).ok());
-            online::tag_file(&to, &track, art);
+        let keys = web.keys.lock().unwrap().clone();
+        // a 30-second preview: download a full free copy, if a free library has one
+        let Some(full) = full_version(&web, &track, &keys) else {
+            return Err(fail("no free library has this song in full, so Sono can't download it (it only plays a 30-second preview)"));
+        };
+        if !full.downloadable {
+            return Err(fail("the artist only allows streaming this song, not downloading it"));
         }
+        let to = saved_path(&web, &full);
+        let existed = local_copy(&web, &full).is_some_and(|p| p.starts_with(&web.music_dir));
+        let to = if existed { local_copy(&web, &full).unwrap_or(to) } else { save_file(&web, &full).map_err(|e| crate::connection::explain(&app, e))? };
         add_to_library(&app, &web.music_dir, &to)?;
         Ok(Saved { path: to, existed })
     })
     .await
+}
+
+/// The full song to download for `t`: itself, or for a 30-second preview the full free copy
+/// a library has (looked for now if it hasn't been yet). `None`: no free library has it in
+/// full, and Sono never takes songs from anywhere else.
+fn full_version(web: &WebState, t: &WebTrack, keys: &Keys) -> Option<WebTrack> {
+    if !t.preview && !t.stream.is_empty() {
+        return Some(t.clone());
+    }
+    if let Some(known) = web.full_copies.lock().unwrap().get(&t.id) {
+        return known.clone();
+    }
+    let want = online::Wanted { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, isrc: t.isrc.clone() };
+    let full = online::find_free(&want, keys).map(|(f, _)| sono_core::catalog::adopt(t, f));
+    web.remember_full_copy(&t.id, full.clone());
+    full
+}
+
+/// Download a song to Music/Sono/Artist/Album with its name and cover written in. A song
+/// that's in the cache from playing it is copied from there instead of fetched again.
+fn save_file(web: &WebState, t: &WebTrack) -> Result<PathBuf, String> {
+    save_file_with(web, t, online::download, |u| online::get(u, &[]).ok())
+}
+
+fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -> Result<(), String>, art: impl Fn(&str) -> Option<Vec<u8>>) -> Result<PathBuf, String> {
+    let to = saved_path(web, t);
+    if to.is_file() {
+        return Ok(to);
+    }
+    let dir = to.parent().ok_or("no folder for that song")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make the folder {} ({e})", dir.display()))?;
+    let tmp = to.with_extension("part");
+    let cached = cache_path(web, t);
+    let kept = offline_path(web, t);
+    let copied = [cached, kept].iter().any(|from| from.is_file() && std::fs::copy(from, &tmp).is_ok());
+    if !copied
+        && let Err(e) = download(&t.stream, &tmp)
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    online::tag_file(&tmp, t, t.art.as_deref().and_then(art));
+    std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))?;
+    Ok(to)
+}
+
+/// What became of one song asked to be downloaded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Got {
+    /// Saved to your music folder and library.
+    Saved,
+    /// The artist only allows streaming: kept inside Sono for offline instead.
+    Kept,
+    /// No free library has it in full.
+    NoFreeCopy,
+}
+
+/// Download one song the way that fits it: a full free copy saved to your library, kept
+/// inside Sono when its artist only allows streaming, or nothing when no free library has
+/// it in full. Songs you already have count as done.
+fn fetch_song(app: &AppHandle, web: &WebState, t: &WebTrack, keys: &Keys) -> Result<Got, String> {
+    if t.mine.is_some() {
+        return Ok(Got::Saved);
+    }
+    let Some(full) = full_version(web, t, keys) else { return Ok(Got::NoFreeCopy) };
+    if full.downloadable {
+        let path = save_file(web, &full)?;
+        add_to_library(app, &web.music_dir, &path).map_err(|e| e.message)?;
+        Ok(Got::Saved)
+    } else {
+        keep_song(web, &full)?;
+        Ok(Got::Kept)
+    }
+}
+
+/// How a batch of downloads is going ("sono://downloads").
+#[derive(Clone, Debug, Serialize, Default, PartialEq)]
+pub struct Batch {
+    pub job: String,
+    pub total: usize,
+    pub done: usize,
+    /// Saved to your music folder.
+    pub saved: usize,
+    /// Kept inside Sono (the artist only allows streaming).
+    pub kept: usize,
+    /// No free library has them in full.
+    pub none: usize,
+    /// Couldn't be fetched just now (the connection, usually).
+    pub failed: usize,
+    pub running: bool,
+}
+
+/// Download many songs at once (a search's results, an album, an artist's songs) in the
+/// background, a few at a time. "sono://downloads" events say how it's going; the last one
+/// (running false) is the summary. Returns the batch's id.
+#[tauri::command]
+pub fn web_download_all(app: AppHandle, tracks: Vec<WebTrack>) -> Res<String> {
+    if !crate::connection::check(&app) {
+        return Err(crate::connection::offline());
+    }
+    let job = new_id();
+    let mut seen = HashSet::new();
+    let tracks: Vec<WebTrack> = tracks.into_iter().filter(|t| seen.insert(t.id.clone())).collect();
+    let (app2, id) = (app.clone(), job.clone());
+    std::thread::spawn(move || {
+        let web = app2.state::<WebState>();
+        let keys = web.keys.lock().unwrap().clone();
+        let batch = Mutex::new(Batch { job: id, total: tracks.len(), running: true, ..Default::default() });
+        let _ = app2.emit("sono://downloads", batch.lock().unwrap().clone());
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..3.min(tracks.len()) {
+                scope.spawn(|| {
+                    while let Some(t) = tracks.get(next.fetch_add(1, Ordering::SeqCst)) {
+                        let got = fetch_song(&app2, &web, t, &keys);
+                        if got == Ok(Got::Kept) {
+                            let full = web.full_copy(t).unwrap_or_else(|| t.clone());
+                            let _ = remember_kept(&web, &full.id);
+                        }
+                        let mut b = batch.lock().unwrap();
+                        b.done += 1;
+                        match got {
+                            Ok(Got::Saved) => b.saved += 1,
+                            Ok(Got::Kept) => b.kept += 1,
+                            Ok(Got::NoFreeCopy) => b.none += 1,
+                            Err(_) => b.failed += 1,
+                        }
+                        let _ = app2.emit("sono://downloads", b.clone());
+                    }
+                });
+            }
+        });
+        let mut b = batch.into_inner().unwrap();
+        b.running = false;
+        let _ = app2.emit("sono://downloads", b);
+    });
+    Ok(job)
 }
 
 /// Put one new file into the library (and its folder into the library's folders), without
@@ -903,8 +1218,41 @@ pub fn out_dir_for(app: &AppHandle, carrier: &Path) -> Option<PathBuf> {
 // ---------------------------------------------------------------- playlists
 
 #[tauri::command]
-pub fn playlists_get(web: State<'_, WebState>) -> Vec<Playlist> {
+pub fn playlists_get(st: State<'_, AppState>, web: State<'_, WebState>) -> Vec<Playlist> {
+    if upgrade_playlists(&st, &web) {
+        let _ = web.save_playlists();
+    }
     web.playlists.lock().unwrap().clone()
+}
+
+/// Playlist songs that were only previews (or not found) play your own file of the song
+/// once it's in your library, or a full free copy a search has found for it since.
+/// Returns whether anything changed.
+fn upgrade_playlists(st: &AppState, web: &WebState) -> bool {
+    let mut all = web.playlists.lock().unwrap();
+    let lacking = |i: &PItem| i.local.is_none() && i.web.as_ref().is_none_or(|w| w.preview || w.stream.is_empty());
+    if !all.iter().any(|p| p.items.iter().any(lacking)) {
+        return false;
+    }
+    let lib = st.library.lock().unwrap();
+    let mut changed = false;
+    for item in all.iter_mut().flat_map(|p| p.items.iter_mut()).filter(|i| lacking(i)) {
+        let probe = item.web.clone().unwrap_or_else(|| WebTrack {
+            title: item.title.clone(),
+            artist: item.artist.clone(),
+            duration: item.duration,
+            ..Default::default()
+        });
+        if let Some(lt) = own_copy(&lib.tracks, &probe) {
+            item.local = Some(lt.path.clone());
+            item.sure = Some(1.0);
+            changed = true;
+        } else if let Some(full) = web.full_copy(&probe) {
+            item.web = Some(full);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn now_secs() -> u64 {
@@ -1000,19 +1348,11 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
         }
         let lib = st.library.lock().unwrap();
         let t = lib.tracks.iter().find(|t| &t.path == path).cloned().unwrap_or_else(|| library::read_track(path));
-        return Some(QItem {
-            id: t.id,
-            path: t.path,
-            title: t.title,
-            artist: t.artist,
-            album: t.album,
-            album_id: t.album_id,
-            duration: t.duration,
-            url: None,
-            art: None,
-        });
+        return Some(local_qitem(t));
     }
-    item.web.as_ref().filter(|w| !w.stream.is_empty()).map(|w| web_qitem(web, w))
+    let w = item.web.as_ref()?;
+    let q = play_item(st, web, w);
+    (q.url.is_none() || !w.stream.is_empty() || q.id != w.id).then_some(q)
 }
 
 /// Play a playlist from song `start` (its place in the playlist). Songs that can't play
@@ -1053,21 +1393,44 @@ pub struct OfflineProgress {
     pub done: usize,
     pub total: usize,
     pub failed: usize,
+    /// No free library has these in full (previews, and songs not found at all): they
+    /// can't be downloaded.
+    pub none: usize,
     /// Still fetching songs.
     pub running: bool,
 }
 
-/// The online songs of a playlist (each once).
+/// The online songs of a playlist (each once), previews included.
 fn web_songs(p: &Playlist) -> Vec<WebTrack> {
     let mut seen = HashSet::new();
-    p.items.iter().filter(|i| i.local.is_none()).filter_map(|i| i.web.clone()).filter(|t| !t.preview && !t.stream.is_empty() && seen.insert(t.id.clone())).collect()
+    p.items.iter().filter(|i| i.local.is_none()).filter_map(|i| i.web.clone()).filter(|t| seen.insert(t.id.clone())).collect()
+}
+
+/// The song that actually gets downloaded for `t`: the full copy found for a preview.
+fn as_full(web: &WebState, t: &WebTrack) -> WebTrack {
+    web.full_copy(t).unwrap_or_else(|| t.clone())
+}
+
+/// Whether there's nothing to download for this song: a preview no free library has in
+/// full (once that's been looked into).
+fn no_free_copy(web: &WebState, t: &WebTrack) -> bool {
+    (t.preview || t.stream.is_empty()) && t.mine.is_none() && matches!(web.full_copies.lock().unwrap().get(&t.id), Some(None))
+}
+
+fn have_copy(web: &WebState, t: &WebTrack) -> bool {
+    t.mine.is_some() || local_copy(web, &as_full(web, t)).is_some_and(|_| !as_full(web, t).preview)
 }
 
 fn progress_of(web: &WebState, id: &str, failed: usize) -> Option<OfflineProgress> {
-    let songs = web.playlists.lock().unwrap().iter().find(|p| p.id == id && p.offline).map(web_songs)?;
-    let done = songs.iter().filter(|t| local_copy(web, t).is_some()).count();
+    let (songs, not_found) = {
+        let all = web.playlists.lock().unwrap();
+        let p = all.iter().find(|p| p.id == id && p.offline)?;
+        (web_songs(p), p.items.iter().filter(|i| i.local.is_none() && i.web.is_none()).count())
+    };
+    let done = songs.iter().filter(|t| have_copy(web, t)).count();
+    let none = not_found + songs.iter().filter(|t| !have_copy(web, t) && no_free_copy(web, t)).count();
     let running = web.jobs.lock().unwrap().contains(id);
-    Some(OfflineProgress { id: id.to_string(), done, total: songs.len(), failed, running })
+    Some(OfflineProgress { id: id.to_string(), done, total: songs.len() + not_found, failed, none, running })
 }
 
 /// Keep one online song in full for offline. Nothing to do if you already have a copy.
@@ -1101,13 +1464,17 @@ fn keep_song_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
 
 /// Whether a kept song is still wanted: by a downloaded playlist, or saved on its own.
 fn still_needed(web: &WebState, id: &str) -> bool {
-    web.kept.lock().unwrap().iter().any(|k| k == id)
-        || web.playlists.lock().unwrap().iter().filter(|p| p.offline).any(|p| p.items.iter().any(|i| i.local.is_none() && i.web.as_ref().is_some_and(|w| w.id == id)))
+    if web.kept.lock().unwrap().iter().any(|k| k == id) {
+        return true;
+    }
+    let songs: Vec<WebTrack> = web.playlists.lock().unwrap().iter().filter(|p| p.offline).flat_map(web_songs).collect();
+    songs.iter().any(|w| w.id == id || as_full(web, w).id == id)
 }
 
-/// Delete the kept copies of a playlist's songs that nothing else wants any more.
+/// Delete the kept copies of a playlist's songs that nothing else wants any more. (Songs
+/// saved to your music folder are yours now, and stay.)
 fn forget_unneeded(web: &WebState, p: &Playlist) {
-    for t in web_songs(p) {
+    for t in web_songs(p).iter().map(|t| as_full(web, t)) {
         if !still_needed(web, &t.id) {
             let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&t.id)));
         }
@@ -1137,7 +1504,7 @@ fn start_download(app: &AppHandle, id: &str) {
             let todo: Vec<WebTrack> = {
                 let all = web.playlists.lock().unwrap();
                 let Some(p) = all.iter().find(|p| p.id == id && p.offline) else { break };
-                web_songs(p).into_iter().filter(|t| !tried.contains(&t.id) && local_copy(&web, t).is_none()).collect()
+                web_songs(p).into_iter().filter(|t| !tried.contains(&t.id) && !have_copy(&web, t) && !no_free_copy(&web, t)).collect()
             };
             if todo.is_empty() {
                 break;
@@ -1147,6 +1514,7 @@ fn start_download(app: &AppHandle, id: &str) {
             }
             tell(failed.load(Ordering::SeqCst));
             tried.extend(todo.iter().map(|t| t.id.clone()));
+            let keys = web.keys.lock().unwrap().clone();
             let next = AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for _ in 0..3.min(todo.len()) {
@@ -1157,11 +1525,16 @@ fn start_download(app: &AppHandle, id: &str) {
                         if !web.playlists.lock().unwrap().iter().any(|p| p.id == id && p.offline) {
                             break;
                         }
-                        match keep_song(&web, t) {
-                            Ok(()) if !still_needed(&web, &t.id) => {
-                                let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&t.id)));
+                        // free songs land in your music folder (Artist/Album), streaming-only
+                        // ones inside Sono, previews only if a free library has them in full
+                        match fetch_song(&app, &web, t, &keys) {
+                            Ok(Got::Kept) => {
+                                let full = as_full(&web, t);
+                                if !still_needed(&web, &full.id) {
+                                    let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&full.id)));
+                                }
                             }
-                            Ok(()) => {}
+                            Ok(_) => {}
                             Err(_) => {
                                 failed.fetch_add(1, Ordering::SeqCst);
                             }
@@ -1224,14 +1597,19 @@ pub async fn web_keep(app: AppHandle, track: WebTrack) -> Res<()> {
     blocking(move || {
         let web = app.state::<WebState>();
         keep_song(&web, &track).map_err(|e| crate::connection::explain(&app, e))?;
-        let mut kept = web.kept.lock().unwrap();
-        if !kept.contains(&track.id) {
-            kept.push(track.id.clone());
-        }
-        let json = serde_json::to_vec(&*kept).map_err(|e| fail(e.to_string()))?;
-        write_atomic(&web.kept_path, &json).map_err(|e| fail(format!("couldn't save that ({e})")))
+        remember_kept(&web, &track.id)
     })
     .await
+}
+
+/// Note a song as saved for offline on its own (so removing a playlist's download keeps it).
+fn remember_kept(web: &WebState, id: &str) -> Res<()> {
+    let mut kept = web.kept.lock().unwrap();
+    if !kept.iter().any(|k| k == id) {
+        kept.push(id.to_string());
+    }
+    let json = serde_json::to_vec(&*kept).map_err(|e| fail(e.to_string()))?;
+    write_atomic(&web.kept_path, &json).map_err(|e| fail(format!("couldn't save that ({e})")))
 }
 
 /// Undo "Save for offline" on one song (a downloaded playlist that has it keeps it).
@@ -1406,7 +1784,7 @@ fn match_all(app: &AppHandle, songs: &[online::Wanted], keys: &Keys) -> Vec<PIte
 fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Keys) -> PItem {
     let item = PItem { title: w.title.clone(), artist: w.artist.clone(), album: w.album.clone(), duration: w.duration, ..Default::default() };
     let (nt, na) = (online::norm(&w.title), online::norm(&sono_core::catalog::primary_artist(&w.artist)));
-    if let Some((_, _, path)) = local.iter().find(|(t, a, _)| *t == nt && (na.is_empty() || *a == na || a.contains(&na) || na.contains(a.as_str()))) {
+    if let Some((_, _, path)) = local.iter().find(|(t, a, _)| same_song(t, a, &nt, &na)) {
         return PItem { local: Some(path.clone()), sure: Some(1.0), ..item };
     }
     let cat = sono_core::catalog::lookup(w);
@@ -1525,7 +1903,81 @@ mod tests {
         *web.playlists.lock().unwrap() = vec![p];
         keep_song_with(&web, &song("a"), |_, to| std::fs::write(to, b"x").map_err(|e| e.to_string()), |_| None).unwrap();
         let got = progress_of(&web, "p", 0).unwrap();
-        assert_eq!((got.done, got.total, got.running), (1, 2, false));
+        // the song that wasn't found anywhere counts, as one with no free copy
+        assert_eq!((got.done, got.total, got.none, got.running), (1, 3, 1, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloads_are_sorted_into_artist_and_album_folders() {
+        let music = Path::new("/m");
+        let mut t = song("a");
+        t.title = "Night: Drive?".into();
+        t.artist = "Kito feat. Someone".into();
+        t.album = "Late".into();
+        assert_eq!(organized_path(music, &t), Path::new("/m/Kito/Late/Night_ Drive_.mp3"));
+        t.album = String::new();
+        t.artist = "  ".into();
+        assert_eq!(organized_path(music, &t), Path::new("/m/Unknown artist/Singles/Night_ Drive_.mp3"));
+        t.title = "..".into();
+        assert_eq!(organized_path(music, &t).file_name().unwrap(), "Untitled.mp3");
+    }
+
+    #[test]
+    fn a_saved_file_goes_in_its_folder_with_no_leftovers() {
+        let dir = std::env::temp_dir().join(format!("sono-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let mut t = song("s");
+        t.album = "First".into();
+        t.downloadable = true;
+        let got = save_file_with(&web, &t, |_, to| std::fs::write(to, b"whole").map_err(|e| e.to_string()), |_| None).unwrap();
+        assert_eq!(got, dir.join("Music/Mira Vale/First/Song s.mp3"));
+        assert_eq!(std::fs::read(&got).unwrap(), b"whole");
+        assert!(!got.with_extension("part").exists());
+        assert_eq!(local_copy(&web, &t), Some(got.clone()), "plays from the saved file");
+        // a second time: nothing fetched
+        save_file_with(&web, &t, |_, _| panic!("fetched twice"), |_| None).unwrap();
+        // a broken download leaves nothing
+        let mut u = song("u");
+        u.downloadable = true;
+        assert!(save_file_with(&web, &u, |_, to| { std::fs::write(to, b"half").unwrap(); Err("dropped".into()) }, |_| None).is_err());
+        assert!(local_copy(&web, &u).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_loose_downloads_still_count() {
+        let dir = std::env::temp_dir().join(format!("sono-loose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let t = song("old");
+        std::fs::create_dir_all(dir.join("Music")).unwrap();
+        std::fs::write(dir.join("Music").join(online::file_name_for(&t)), b"x").unwrap();
+        assert!(web_qitem(&web, &t).url.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preview_downloads_its_full_free_copy_or_nothing() {
+        let dir = std::env::temp_dir().join(format!("sono-preview-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let keys = Keys::default();
+        let p = preview("Buddy Holly", "Weezer", 159.0);
+        // looked for before and not found: nothing to download, and no searching again
+        web.remember_full_copy(&p.id, None);
+        assert!(full_version(&web, &p, &keys).is_none());
+        let mut prog = offline_playlist("pl", &[]);
+        prog.items.push(PItem { title: p.title.clone(), web: Some(p.clone()), ..Default::default() });
+        *web.playlists.lock().unwrap() = vec![prog];
+        assert_eq!(progress_of(&web, "pl", 0).map(|g| (g.done, g.total, g.none)), Some((0, 1, 1)));
+        // found: the full copy is what gets downloaded
+        let full = WebTrack { id: "audius:full".into(), preview: false, stream: "https://x/full".into(), downloadable: true, ..p.clone() };
+        web.remember_full_copy(&p.id, Some(full.clone()));
+        assert_eq!(full_version(&web, &p, &keys).map(|t| t.id), Some("audius:full".into()));
+        save_file_with(&web, &full, |_, to| std::fs::write(to, b"x").map_err(|e| e.to_string()), |_| None).unwrap();
+        assert_eq!(progress_of(&web, "pl", 0).map(|g| (g.done, g.total, g.none)), Some((1, 1, 0)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1604,6 +2056,102 @@ mod tests {
         assert!(fetch_once(&other, Some("u"), |_, _| Err("no".into())).is_err());
         assert!(fetch_once(&other, Some("u"), slow).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn lib_song(id: &str, title: &str, artist: &str, duration: f64, path: PathBuf) -> library::Track {
+        library::Track {
+            id: id.into(),
+            path,
+            title: title.into(),
+            artist: artist.into(),
+            album: String::new(),
+            album_id: String::new(),
+            track_no: None,
+            disc: None,
+            year: None,
+            duration,
+        }
+    }
+
+    fn preview(title: &str, artist: &str, duration: f64) -> WebTrack {
+        WebTrack {
+            id: format!("deezer:{title}"),
+            source: "deezer".into(),
+            title: title.into(),
+            artist: artist.into(),
+            duration,
+            stream: "deezer-preview:1".into(),
+            preview: true,
+            canonical: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_preview_you_have_a_file_of_plays_your_file() {
+        let dir = std::env::temp_dir().join(format!("sono-mine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("buddy.mp3");
+        std::fs::write(&file, b"x").unwrap();
+        let tracks = vec![
+            lib_song("other", "Buddy Holly", "Someone Else", 159.0, dir.join("other.mp3")),
+            lib_song("mine", "Buddy Holly (Remastered 2004)", "Weezer", 160.0, file.clone()),
+        ];
+        let p = preview("Buddy Holly", "Weezer", 159.0);
+        assert_eq!(own_copy(&tracks, &p).map(|t| t.id.as_str()), Some("mine"));
+        // a live take of 7 minutes isn't the same song; a full online copy needs no file
+        assert!(own_copy(&tracks, &preview("Buddy Holly", "Weezer", 420.0)).is_none());
+        assert!(own_copy(&tracks, &WebTrack { preview: false, stream: "https://x".into(), ..p.clone() }).is_none());
+        // features in the name don't matter
+        assert!(own_copy(&tracks, &preview("Buddy Holly", "Weezer, Someone", 0.0)).is_some());
+
+        let st = AppState::new(dir.join("data"));
+        st.library.lock().unwrap().tracks = tracks;
+        let web = WebState::new(&dir.join("data"), dir.join("Music"));
+        let q = play_item(&st, &web, &p);
+        assert_eq!((q.path.as_path(), q.url.as_deref()), (file.as_path(), None), "plays the file, in full");
+        let mut shown = vec![p.clone(), preview("Say It Ain't So", "Weezer", 258.0)];
+        mark_mine(&st, &mut shown);
+        assert_eq!(shown[0].mine.as_deref(), Some("mine"));
+        assert!(shown[1].mine.is_none());
+        // the file's gone: back to the preview
+        std::fs::remove_file(&file).unwrap();
+        assert!(play_item(&st, &web, &shown[0]).url.is_some());
+    }
+
+    #[test]
+    fn full_copies_found_later_replace_previews_and_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("sono-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let p = preview("Scarlet Begonias", "Grateful Dead", 255.0);
+        let full = WebTrack { id: "archive:gd/a.mp3".into(), source: "archive".into(), stream: "https://archive/a.mp3".into(), ..song("x") };
+        web.remember_full_copy(&p.id, Some(full.clone()));
+        web.remember_full_copy("deezer:nobody-has-it", None);
+        assert_eq!(play_item(&AppState::new(dir.join("data")), &web, &p).url.as_deref(), Some("https://archive/a.mp3"));
+        let again = WebState::new(&dir, dir.join("Music"));
+        assert_eq!(again.full_copy(&p).map(|t| t.id), Some(full.id.clone()), "kept across restarts");
+        assert!(!again.full_copies.lock().unwrap().contains_key("deezer:nobody-has-it"), "misses are looked for again next time");
+
+        // a playlist's preview gets the copy too, and a song nobody had plays your file once you have it
+        let st = AppState::new(dir.join("data"));
+        let file = dir.join("mine.mp3");
+        std::fs::write(&file, b"x").unwrap();
+        st.library.lock().unwrap().tracks = vec![lib_song("m", "Lost Song", "Nobody Famous", 200.0, file.clone())];
+        *again.playlists.lock().unwrap() = vec![Playlist {
+            id: "p".into(),
+            items: vec![
+                PItem { title: p.title.clone(), web: Some(p.clone()), ..Default::default() },
+                PItem { title: "Lost Song".into(), artist: "Nobody Famous".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        }];
+        assert!(upgrade_playlists(&st, &again));
+        let all = again.playlists.lock().unwrap().clone();
+        assert_eq!(all[0].items[0].web.as_ref().map(|w| w.id.as_str()), Some("archive:gd/a.mp3"));
+        assert_eq!(all[0].items[1].local.as_deref(), Some(file.as_path()));
+        assert!(!upgrade_playlists(&st, &again), "nothing left to do");
     }
 
     #[test]

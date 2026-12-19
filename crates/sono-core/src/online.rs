@@ -57,6 +57,9 @@ pub struct WebTrack {
     /// The released song itself (from the catalog, or a free copy matched to it), not an
     /// upload that only shares its name.
     pub canonical: bool,
+    /// Your own copy of this song (a library song's id): it plays that file, in full,
+    /// instead of the preview.
+    pub mine: Option<String>,
 }
 
 /// Keys for sources that need one.
@@ -109,7 +112,7 @@ fn get_json(url: &str) -> Result<Value, String> {
 /// Download `url` to `to`, through a temporary file so a half-finished download never
 /// looks like a song.
 pub fn download(url: &str, to: &Path) -> Result<(), String> {
-    let url = &crate::catalog::resolve_stream(url)?;
+    let url = &crate::sources::resolve_url(url)?;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
@@ -123,7 +126,7 @@ pub fn download(url: &str, to: &Path) -> Result<(), String> {
 
 /// Start fetching a song and read it as it arrives (see `net::open`).
 pub fn open_stream(url: &str) -> Result<(Box<dyn std::io::Read + Send>, Option<u64>), String> {
-    let url = &crate::catalog::resolve_stream(url)?;
+    let url = &crate::sources::resolve_url(url)?;
     crate::net::open(url, UA)
 }
 
@@ -362,17 +365,28 @@ const ARCHIVE_FREE: &str = "mediatype:audio AND (licenseurl:*creativecommons* OR
 pub fn archive_items(query: &str, rows: usize) -> Result<Vec<Value>, String> {
     let q = format!("({query}) AND {ARCHIVE_FREE}");
     let url = format!(
-        "https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&sort[]=downloads+desc&rows={rows}&page=1&output=json",
+        "https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&fl[]=collection&sort[]=downloads+desc&rows={rows}&page=1&output=json",
         enc(&q)
     );
     let v = get_json(&url)?;
     Ok(v["response"]["docs"].as_array().cloned().unwrap_or_default())
 }
 
-/// The playable songs inside one archive item, from its file list.
+/// Whether an archive item belongs to a collection ("etree": live concert recordings).
+fn in_collection(item: &Value, meta: &Value, name: &str) -> bool {
+    [&item["collection"], &meta["metadata"]["collection"]].iter().any(|c| match c {
+        Value::String(x) => x.eq_ignore_ascii_case(name),
+        Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|x| x.eq_ignore_ascii_case(name))),
+        _ => false,
+    })
+}
+
+/// The playable songs inside one archive item, from its file list. Songs from a concert
+/// recording are named "(Live)", so they're never mistaken for the studio song.
 pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
     let id = s(&item["identifier"]);
     let md = &meta["metadata"];
+    let concert = in_collection(item, meta, "etree");
     let album = Some(s(&md["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| s(&item["title"]));
     let creator = Some(s(&md["creator"])).filter(|t| !t.is_empty()).unwrap_or_else(|| s(&item["creator"]));
     let license = Some(s(&md["licenseurl"])).filter(|l| !l.is_empty()).or_else(|| Some(s(&item["licenseurl"])).filter(|l| !l.is_empty()));
@@ -389,7 +403,10 @@ pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
             continue;
         }
         let stem = name.rsplit('/').next().unwrap_or(&name).trim_end_matches(".mp3").replace('_', " ");
-        let title = Some(s(&file["title"])).filter(|t| !t.is_empty()).unwrap_or(stem);
+        let mut title = Some(s(&file["title"])).filter(|t| !t.is_empty()).unwrap_or(stem);
+        if concert && !crate::catalog::version_tags(&title).contains(&"live") {
+            title = format!("{title} (Live)");
+        }
         let artist = Some(s(&file["creator"]))
             .filter(|t| !t.is_empty())
             .or_else(|| Some(s(&file["artist"])).filter(|t| !t.is_empty()))
@@ -435,19 +452,35 @@ pub fn archive_search(query: &str, items: usize, per_item: usize) -> Result<Vec<
         return Ok(Vec::new());
     }
     let q = words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" AND ");
-    let found = archive_items(&q, items)?;
+    Ok(archive_open(&archive_items(&q, items)?, query, per_item))
+}
+
+/// One artist's albums and concerts on the Internet Archive, most downloaded first, with
+/// all their songs, the ones named like `title` first.
+pub fn archive_by_artist(artist: &str, title: &str, items: usize) -> Result<Vec<WebTrack>, String> {
+    let name = artist.replace(['"', '(', ')', ':', '\\'], " ");
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(archive_open(&archive_items(&format!("creator:(\"{name}\")"), items)?, title, usize::MAX))
+}
+
+/// The songs of these archive items (each opened at the same time), `per_item` of each,
+/// those whose names hold `key` first.
+fn archive_open(found: &[Value], key: &str, per_item: usize) -> Vec<WebTrack> {
     let lists: Vec<Vec<WebTrack>> = std::thread::scope(|scope| {
         let jobs: Vec<_> =
             found.iter().map(|item| scope.spawn(move || archive_meta(&s(&item["identifier"])).map(|m| archive_tracks(item, &m)).unwrap_or_default())).collect();
         jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
     });
+    let key = norm(key);
     let mut out = Vec::new();
     for mut list in lists {
-        let key = norm(query);
         list.sort_by_key(|t| if norm(&t.title).contains(&key) { 0 } else { 1 });
         out.extend(list.into_iter().take(per_item));
     }
-    Ok(out)
+    out
 }
 
 // ---------------------------------------------------------------- jamendo
@@ -859,30 +892,45 @@ pub fn best_match(want: &Wanted, found: &[WebTrack]) -> Option<(WebTrack, f64)> 
     best.filter(|(sc, _)| *sc >= FREE_SURE).map(|(sc, t)| (t.clone(), sc.min(1.0)))
 }
 
-/// Look one song up on the free libraries: a full copy to play, or none.
+/// Look one song up on the free libraries: a full copy to play, or none. Asks each library
+/// in turn (the quick ones first) and stops at the first sure match. When no library has
+/// the studio song, a live recording of it (a concert on the Internet Archive, a live
+/// session upload) will do: it comes back named "(Live)".
 pub fn find_free(want: &Wanted, keys: &Keys) -> Option<(WebTrack, f64)> {
-    let q = format!("{} {}", norm(&crate::catalog::primary_artist(&want.artist)), norm(&want.title));
-    let q = q.trim();
-    if q.is_empty() {
+    if crate::sources::plain_query(want).is_empty() {
         return None;
     }
-    if let Ok(found) = audius_search(q, 10)
-        && let Some(t) = best_match(want, &found)
-    {
-        return Some(t);
+    let mut seen: Vec<WebTrack> = Vec::new();
+    for source in crate::sources::free_sources(keys) {
+        let found = source.find(want).unwrap_or_default();
+        if let Some(hit) = best_match(want, &found) {
+            return Some(hit);
+        }
+        seen.extend(found);
     }
-    if let Ok(found) = openverse_search(q, 10)
-        && let Some(t) = best_match(want, &found)
-    {
-        return Some(t);
+    live_match(want, &seen)
+}
+
+/// A live recording of the song asked for, when it was asked for as the studio song: the
+/// same title and artist, plus "live", any length (concerts run long).
+pub fn live_match(want: &Wanted, found: &[WebTrack]) -> Option<(WebTrack, f64)> {
+    let mut tags = crate::catalog::version_tags(&want.title);
+    if tags.contains(&"live") {
+        return None; // asked for a live take: the strict search already looked for one
     }
-    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty())
-        && let Ok(found) = jamendo_search(k, q, 10)
-        && let Some(t) = best_match(want, &found)
-    {
-        return Some(t);
-    }
-    None
+    tags.push("live");
+    tags.sort_unstable();
+    let as_live = Wanted { title: format!("{} (Live)", want.title), duration: 0.0, isrc: None, ..want.clone() };
+    let live: Vec<WebTrack> = found
+        .iter()
+        .filter(|t| {
+            let mut got = crate::catalog::version_tags(&t.title);
+            got.sort_unstable();
+            got == tags
+        })
+        .cloned()
+        .collect();
+    best_match(&as_live, &live)
 }
 
 // ---------------------------------------------------------------- playlist import
@@ -1511,6 +1559,48 @@ mod tests {
         assert!(best_match(&w("Weightless Part 2", ""), &[playable(wt("Weightless", "Marconi Union", true))]).is_none());
         // previews never count as a free copy
         assert!(best_match(&w("Night Drive", "Kito"), &[WebTrack { preview: true, ..playable(wt("Night Drive", "Kito", false)) }]).is_none());
+    }
+
+    #[test]
+    fn a_live_recording_stands_in_only_when_there_is_no_studio_copy() {
+        let want = Wanted { title: "Scarlet Begonias".into(), artist: "Grateful Dead".into(), duration: 255.0, ..Default::default() };
+        let live = WebTrack { stream: "https://archive/1".into(), duration: 568.0, ..wt("Scarlet Begonias (Live)", "Grateful Dead", true) };
+        assert!(best_match(&want, std::slice::from_ref(&live)).is_none(), "a concert take isn't the studio song");
+        let (m, sure) = live_match(&want, std::slice::from_ref(&live)).unwrap();
+        assert_eq!(m.stream, "https://archive/1");
+        assert!(sure >= FREE_SURE, "a long concert take still counts: {sure}");
+        // the wrong song or someone else's band never does, nor a live remix
+        let other = WebTrack { stream: "https://archive/2".into(), ..wt("Sugar Magnolia (Live)", "Grateful Dead", true) };
+        let band = WebTrack { stream: "https://archive/3".into(), ..wt("Scarlet Begonias (Live)", "Some Cover Band", true) };
+        let remix = WebTrack { stream: "https://archive/4".into(), ..wt("Scarlet Begonias (Live Remix)", "Grateful Dead", true) };
+        assert!(live_match(&want, &[other, band, remix]).is_none());
+        // asked for a remix: a live take of the original won't do
+        assert!(live_match(&Wanted { title: "Scarlet Begonias (Remix)".into(), ..want.clone() }, std::slice::from_ref(&live)).is_none());
+        // the catalog's name goes on it, still saying it's live
+        let cat = WebTrack {
+            id: "deezer:1".into(),
+            title: "Scarlet Begonias".into(),
+            artist: "Grateful Dead".into(),
+            preview: true,
+            canonical: true,
+            ..Default::default()
+        };
+        let got = crate::catalog::adopt(&cat, m);
+        assert_eq!(got.title, "Scarlet Begonias (Live)");
+        assert!(!got.preview && !got.canonical);
+    }
+
+    #[test]
+    fn concert_recordings_say_they_are_live() {
+        let item = json!({"identifier": "gd1977", "collection": ["GratefulDead", "etree"]});
+        let meta = json!({"metadata": {"creator": "Grateful Dead"}, "files": [
+            {"name": "a.mp3", "format": "VBR MP3", "title": "Scarlet Begonias"},
+            {"name": "b.mp3", "format": "VBR MP3", "title": "Fire on the Mountain (live)"}
+        ]});
+        let titles: Vec<String> = archive_tracks(&item, &meta).into_iter().map(|t| t.title).collect();
+        assert_eq!(titles, ["Scarlet Begonias (Live)", "Fire on the Mountain (live)"]);
+        let netlabel = json!({"identifier": "x", "collection": "netlabels"});
+        assert_eq!(archive_tracks(&netlabel, &meta)[0].title, "Scarlet Begonias");
     }
 
     #[test]

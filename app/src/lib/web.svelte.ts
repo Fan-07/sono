@@ -4,7 +4,7 @@ import { app } from "./store.svelte";
 import { api } from "./api";
 import { buzz } from "./platform";
 import { net } from "./net.svelte";
-import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack } from "./webapi";
+import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack, type Batch, downloadSummary } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
  *  stopping the whole app from opening. */
@@ -31,6 +31,10 @@ class Web {
   kept = $state<Set<string>>(new Set());
   /** How far each downloaded playlist has got, by playlist id. */
   offline = $state<Record<string, OfflineProgress>>({});
+  /** The "Download all" running now (or that just ended). */
+  batch = $state<Batch | null>(null);
+  /** Playlists whose download was started here: their summary is said when they finish. */
+  private telling = new Set<string>();
   /** The "Add to playlist" picker, when open. */
   picker = $state<{ localIds: string[]; tracks: WebTrack[] } | null>(null);
   importing = $state<ImportProgress | null>(null);
@@ -44,7 +48,22 @@ class Web {
     if (this.started) return;
     this.started = true;
     await listen<ImportProgress>("sono://import", (e) => (this.importing = e.payload)).catch(() => {});
-    await listen<OfflineProgress>("sono://offline", (e) => (this.offline = { ...this.offline, [e.payload.id]: e.payload })).catch(() => {});
+    await listen<OfflineProgress>("sono://offline", (e) => {
+      const p = e.payload;
+      this.offline = { ...this.offline, [p.id]: p };
+      if (!p.running && this.telling.delete(p.id)) {
+        app.say(downloadSummary({ saved: p.done, kept: 0, none: p.none, failed: p.failed }));
+        api.libraryGet().then((l) => (app.library = l), () => {});
+      }
+    }).catch(() => {});
+    await listen<Batch>("sono://downloads", (e) => {
+      if (this.batch && this.batch.job && e.payload.job !== this.batch.job && this.batch.running) return;
+      this.batch = e.payload;
+      if (!e.payload.running) {
+        app.say(downloadSummary(e.payload));
+        api.libraryGet().then((l) => (app.library = l), () => {});
+      }
+    }).catch(() => {});
     this.playlists = (await app.run(webapi.playlists())) ?? [];
     this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null };
     this.kept = new Set((await webapi.kept().catch(() => [])) ?? []);
@@ -69,11 +88,25 @@ class Web {
       this.offline = rest;
       app.say("Download removed: it plays online again");
     } else {
-      this.offline = { ...this.offline, [p.id]: { id: p.id, done: 0, total: 0, failed: 0, running: true } };
+      this.offline = { ...this.offline, [p.id]: { id: p.id, done: 0, total: 0, failed: 0, none: 0, running: true } };
+      this.telling.add(p.id);
       this.setPlaylists(await app.run(webapi.downloadPlaylist(p.id)));
       // (offline: it's marked now, and downloads once the internet's back)
       this.setPlaylists(await webapi.playlists().catch(() => undefined));
       if (!net.online) this.offline = { ...this.offline, [p.id]: { ...this.offline[p.id], running: false } };
+    }
+  }
+
+  /** Download many songs (search results, an album, an artist's songs). */
+  async downloadAll(tracks: WebTrack[]) {
+    if (this.batch?.running) return app.say("Still downloading the last lot");
+    if (!tracks.length) return;
+    this.batch = { job: "", total: tracks.length, done: 0, saved: 0, kept: 0, none: 0, failed: 0, running: true };
+    const job = await app.run(webapi.downloadAll(tracks));
+    if (job === undefined) this.batch = null;
+    else {
+      if (this.batch && !this.batch.job) this.batch = { ...this.batch, job };
+      app.say(`Downloading ${tracks.length} ${tracks.length === 1 ? "song" : "songs"}…`);
     }
   }
 

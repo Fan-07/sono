@@ -61,9 +61,26 @@ For every search Sono asks the catalog and the free libraries at once, then:
    any of them, "Tyler, The Creator" kept whole), version (a remix isn't the original)
    and length. Used at 0.70 or more; under 0.85 it's marked with a "?" as not sure.
 4. **Free full copy**: searched under the catalog's spelling, used only at 0.80 or more,
-   which means the artist's own upload (someone else's re-upload doesn't count).
+   which means the artist's own upload (someone else's re-upload doesn't count). The
+   libraries are asked in turn, stopping at the first sure match: Audius (artist and
+   title, then the title alone for uploads that spell the artist their own way),
+   Openverse, Jamendo, ccMixter, then the artist's albums and concerts on the Internet
+   Archive. When none has the studio song, a live recording of it will do (a concert
+   on the Archive's live music collection, a live session upload): it plays in full and
+   is named "(Live)" so it's never passed off as the studio song.
 5. **Report**: "542 songs: 120 play in full, 380 as 30-second previews, 42 not found".
    Missing songs stay in the list. **Find full songs** tries again later.
+
+## Fewer previews
+
+- **Your own file wins.** A preview song that's in your library (same title and artist,
+  about as long) plays your file in full, in search, on artist pages and in playlists,
+  and shows as "Your library". Playlists pick up songs you add to your library later.
+- **Searches look harder after showing results.** Once a search is done, Sono looks on
+  the free libraries (as in step 4 above) for full copies of the best six previews it
+  showed, and swaps each in as it turns up. Copies found are remembered for good
+  (`full-copies.json`), so the next search and playlists play them straight away; misses
+  are looked for again next session, since the libraries keep growing.
 
 Deezer allows about 50 requests per 5 seconds; Sono spaces requests to stay under it,
 so a 500-song import takes a minute or two.

@@ -8,6 +8,7 @@
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
+  import { web } from "./web.svelte";
   import * as fmt from "./format";
 
   let { u }: { u: SearchUpdate } = $props();
@@ -39,6 +40,12 @@
   }
 </script>
 
+{#if web.batch?.running}
+  <div class="batch" role="status">
+    <span>Downloading {web.batch.done} of {web.batch.total}{web.batch.none ? ` · ${web.batch.none} have no free copy` : ""}</span>
+    <div class="bar"><div class="fill" style="width:{web.batch.total ? (web.batch.done / web.batch.total) * 100 : 0}%"></div></div>
+  </div>
+{/if}
 {#if search.page}
   {@const p = search.page}
   <div class="page">
@@ -52,6 +59,7 @@
           <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} songs` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => search.playSong(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
+            <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
           {/if}
         </div>
       </div>
@@ -75,6 +83,7 @@
           <h2 class="big">{p.album.title}</h2>
           <p class="muted">{p.album.artist} · {p.album.tracks.length} songs</p>
           <button class="btn" onclick={() => search.playSong(p.album.tracks, 0)}><Icon name="play" size={18} />Play</button>
+          <button class="btn tonal" onclick={() => web.downloadAll(p.album.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
         </div>
       </div>
       <div class="list">
@@ -124,7 +133,7 @@
             <button class="topcard" onclick={() => playTopSong(t)}>
               <Cover id={"web:" + t.id} size="96px" />
               <span class="tname">{t.title}</span>
-              <span class="tmeta"><span class="badge">Song</span>{t.artist}</span>
+              <span class="tmeta"><span class="badge">{t.mine ? "Your song" : "Song"}</span>{t.artist}</span>
               <span class="fab"><Icon name="play" size={22} /></span>
             </button>
           {:else if topLocal}
@@ -185,7 +194,10 @@
     {#if r.tracks.length > 4}
       <div class="head">
         <h3>More songs</h3>
-        <button class="btn small" onclick={() => search.playSong(r.tracks, 0)}><Icon name="play" size={16} />Play all</button>
+        <span class="hbtns">
+          <button class="btn small" onclick={() => search.playSong(r.tracks, 0)}><Icon name="play" size={16} />Play all</button>
+          <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+        </span>
       </div>
       <div class="list" class:dim={u.provisional}>
         {#each r.tracks.slice(4) as t, i (t.id)}
@@ -194,6 +206,10 @@
       </div>
     {/if}
   {:else if f === "songs"}
+    <div class="head">
+      <h3>{r.tracks.length} songs</h3>
+      <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+    </div>
     <div class="list" class:dim={u.provisional}>
       {#each r.tracks as t, i (t.id)}
         <WebRow {t} onplay={() => search.playSong(r.tracks, i)} />
@@ -270,6 +286,7 @@
   .list { display: flex; flex-direction: column; transition: opacity 160ms var(--ease); }
   .dim { opacity: 0.55; }
   .head { display: flex; align-items: center; justify-content: space-between; margin-right: 6px; }
+  .hbtns { display: flex; gap: 8px; flex-wrap: wrap; }
   .lrow { display: flex; align-items: center; gap: 14px; padding: 6px 10px; height: 58px; border-radius: 16px; text-align: left; }
   .lrow:hover { background: var(--surface-3); }
   .lrow .text { flex: 1.5; min-width: 0; display: flex; flex-direction: column; }
@@ -288,6 +305,10 @@
   .back { align-self: flex-start; margin: 0 6px 16px; }
   .hero { display: flex; align-items: center; gap: 22px; margin: 0 6px 10px; }
   .hero .btn { margin-top: 10px; }
+  .hero .btn + .btn { margin-left: 6px; }
+  .batch { margin: 0 6px 14px; color: var(--ink-2); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+  .bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+  .fill { height: 100%; background: var(--ink); transition: width 200ms var(--ease); }
   .kicker { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }

@@ -76,7 +76,7 @@
     {/if}
     <button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>
     {#if one}
-      {#if one.downloadable}
+      {#if one.downloadable || (one.preview && one.stream && !one.mine)}
         <button role="menuitem" disabled={web.saved.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : "Download"}
         </button>
