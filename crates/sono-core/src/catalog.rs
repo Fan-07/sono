@@ -117,10 +117,8 @@ fn now_secs() -> u64 {
 }
 
 fn shared_up() -> bool {
-    if SHARED_DOWN.load(Ordering::Relaxed) && now_secs().saturating_sub(SHARED_DOWN_AT.load(Ordering::Relaxed)) < 300 {
-        return false;
-    }
-    true
+    // after a failure, try again in five minutes
+    !SHARED_DOWN.load(Ordering::Relaxed) || now_secs().saturating_sub(SHARED_DOWN_AT.load(Ordering::Relaxed)) >= 300
 }
 
 /// Ask the shared index. `None` when it can't answer (and then Deezer is asked directly).
