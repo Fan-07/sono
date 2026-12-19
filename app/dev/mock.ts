@@ -105,6 +105,7 @@ const webTracks = webNames.map(([title, artist, source, downloadable], i) => ({
   id: `${source}:w${i}`, source, title, artist, album: "", duration: 140 + i * 23, art: "x", stream: "", downloadable,
   license: source === "archive" ? "https://creativecommons.org/licenses/by/4.0/" : null, page: "https://example.org", genre: "Lo-Fi",
 }));
+let mockOffline: any[] = [];
 let playlists: any[] = q.get("playlists") === "0" ? [] : [
   { id: "p1", name: "Rainy day", icon: "🌧️", picture: null, description: "Soft songs for grey afternoons", source: null, created: 1,
     items: [
@@ -215,6 +216,24 @@ mockIPC(
         return playlists;
       }
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
+      // downloading a playlist: a song every 700 ms (?dl=slow stops halfway, for screenshots)
+      case "playlists_offline": return mockOffline;
+      case "web_kept": return [];
+      case "playlist_download": {
+        if (offline) throw { code: "offline", message: "You're offline." };
+        playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: true } : x));
+        const total = playlists.find((x) => x.id === a.id).items.filter((i: any) => i.web && !i.local).length;
+        let done = 0;
+        const step = () => {
+          const p = { id: a.id, done, total, failed: 0, running: done < total };
+          mockOffline = [...mockOffline.filter((o) => o.id !== a.id), p];
+          emit("sono://offline", p);
+          if (done < total && !(q.get("dl") === "slow" && done >= total / 2)) { done++; setTimeout(step, 700); }
+        };
+        setTimeout(step, 50);
+        return playlists;
+      }
+      case "playlist_undownload": playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: false } : x)); mockOffline = mockOffline.filter((o) => o.id !== a.id); return playlists;
       case "web_play": case "playlist_play": return status;
       case "web_cipher_fetch": {
         if (a.hide && !a.track.downloadable) throw "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it";
