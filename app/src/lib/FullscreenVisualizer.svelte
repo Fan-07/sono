@@ -3,12 +3,16 @@
   // sit at the bottom and fade away when the mouse is still. Esc, F or double-click leaves.
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { app } from "./store.svelte";
-  import { api } from "./api";
+  import { api, type Repeat } from "./api";
   import Icon from "./Icon.svelte";
   import Visualizer from "./Visualizer.svelte";
   import { phone } from "./platform";
 
   let { onclose }: { onclose: () => void } = $props();
+
+  const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
+  const repeatLabel: Record<Repeat, string> = { off: "Repeat off", all: "Repeat all", one: "Repeat this song" };
+  const s = $derived(app.status);
 
   let awake = $state(true);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +65,7 @@
 <svelte:window onkeydown={key} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="full" class:asleep={!awake} onpointermove={wake} ondblclick={onclose}>
+<div class="full" data-zoom="fullscreen" class:asleep={!awake} onpointermove={wake} ondblclick={onclose}>
   <div class="vis"><Visualizer /></div>
   <div class="bottom">
     {#if t}
@@ -71,11 +75,14 @@
       </div>
     {/if}
     <div class="ctl" ondblclick={(e) => e.stopPropagation()}>
-      <button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>
-      <button class="icon-btn" onclick={() => app.apply(api.toggle())} aria-label={app.status.playing ? "Pause" : "Play"}>
-        <Icon name={app.status.playing ? "pause" : "play"} size={20} />
+      <button class="icon-btn mode" class:on={s.shuffle} aria-pressed={s.shuffle} onclick={() => app.apply(api.setShuffle(!s.shuffle))} aria-label="Shuffle" title={s.shuffle ? "Shuffle on" : "Shuffle off"}><Icon name="shuffle" size={20} /></button>
+      <button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={22} /></button>
+      <button class="play" onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
+        <Icon name={s.playing ? "pause" : "play"} size={22} />
       </button>
-      <button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>
+      <button class="icon-btn" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={22} /></button>
+      <button class="icon-btn mode" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} aria-label={repeatLabel[s.repeat]} title={repeatLabel[s.repeat]}><Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} size={20} /></button>
+      <span class="gap"></span>
       {#if customize}
         <button
           class="icon-btn"
@@ -108,11 +115,21 @@
     transition: opacity 500ms var(--ease);
   }
   .asleep .bottom { opacity: 0; }
-  .who { min-width: 0; }
-  .title { font-size: clamp(22px, 3vw, 40px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .artist { color: var(--ink-2); font-size: 15px; margin-top: 4px; }
-  .ctl { display: flex; gap: 4px; flex: none; }
+  /* the full title and artist, wrapping onto more lines rather than being cut off */
+  .who { min-width: 0; flex: 1; }
+  .title { font-size: clamp(22px, 3vw, 40px); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
+  .artist { color: var(--ink-2); font-size: clamp(15px, 1.4vw, 20px); margin-top: 6px; overflow-wrap: anywhere; }
+  .ctl { display: flex; align-items: center; gap: 4px; flex: none; }
+  .play { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--on-ink); margin: 0 4px; }
+  .mode { position: relative; color: var(--ink-3); }
+  .mode.on { color: var(--ink); }
+  .mode.on::after { content: ""; position: absolute; bottom: 3px; left: 50%; translate: -50% 0; width: 4px; height: 4px; border-radius: 50%; background: var(--red); }
+  .gap { width: 16px; }
   .busy { animation: blink 0.9s var(--ease) infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
   @media (prefers-reduced-motion: reduce) { .full, .busy { animation: none; } }
+  @media (max-width: 700px) {
+    .bottom { flex-direction: column; align-items: stretch; gap: 14px; }
+    .ctl { justify-content: center; }
+  }
 </style>

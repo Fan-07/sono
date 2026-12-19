@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -29,7 +29,8 @@ const playing = q.get("screen") === "listen" || q.get("play") === "1"; // ?play=
 // ?sleep=30 starts with the sleep timer set
 let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60_000 : null, end_of_song: false };
 const status: Status = {
-  track: playing ? { ...tracks[0] } : null,
+  // &long=1: a song with a very long name and artist, to check nothing gets cut off
+  track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,

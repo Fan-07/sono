@@ -4,6 +4,8 @@
   import { app } from "./store.svelte";
   import * as sp from "./speed";
 
+  /** Which side the panel lines up with (right when the pill sits at the right edge). */
+  let { align = "left" }: { align?: "left" | "right" } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
   const speed = $derived(app.status.speed ?? 1);
@@ -41,7 +43,7 @@
     {sp.label(speed)}
   </button>
   {#if open}
-    <div class="bubble" role="group" aria-label="Playback speed">
+    <div class="bubble" class:right={align === "right"} role="group" aria-label="Playback speed">
       <div class="head">
         <span class="big">{sp.label(speed)}</span>
         <button class="btn tonal small" onclick={() => app.setSpeed(1)} disabled={speed === 1}>Normal</button>
@@ -87,6 +89,7 @@
     animation: pop 200ms var(--ease-out);
     z-index: 20;
   }
+  .bubble.right { left: auto; right: -8px; width: min(300px, calc(100vw - 40px)); }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
   @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
   .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
