@@ -48,9 +48,12 @@ For every search Sono asks the catalog and the free libraries at once, then:
 
 ## Playlist import
 
-1. **Read the list**: a Spotify link (first 100 songs; the shared index reads the whole
-   playlist when Spotify allows it), YouTube Music, pasted "Artist - Title" lines, or a
-   CSV (Exportify's has ISRCs and albums, the best case).
+1. **Read the list**: a Spotify link, YouTube Music, pasted "Artist - Title" lines, or a
+   CSV (Exportify's has ISRCs and albums, the best case). Spotify's embed page lists
+   only 100 songs; for the rest Sono reuses the anonymous pass that page hands its own
+   player and asks Spotify's player API (`fetchPlaylist`) for the full list, as Riff
+   does. It's not a public API and is against Spotify's terms (Fawn chose to use it):
+   if it breaks, the import keeps the first 100 and says so.
 2. **Your own files first**, by name.
 3. **Catalog match**: by ISRC when known (exact), else Deezer's advanced search
    (`artist:"…" track:"…"`), each candidate scored 0 to 1 on title (case, punctuation,

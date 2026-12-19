@@ -224,7 +224,7 @@
       {#if importOpen}
         <div class="import card">
           <h2>Bring a playlist over</h2>
-          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the first 100 songs; for bigger playlists, export a CSV at exportify.net and paste it here.</p>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
           <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
           {#if web.importing}
             <div class="importing">
