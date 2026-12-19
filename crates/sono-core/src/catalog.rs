@@ -84,6 +84,7 @@ pub fn track(v: &Value) -> Option<WebTrack> {
         isrc: Some(s(&v["isrc"])).filter(|i| !i.is_empty()),
         preview: true,
         canonical: true,
+        mine: None,
     })
 }
 
@@ -565,15 +566,17 @@ pub fn confidence(w: &Want, got: &WebTrack) -> f64 {
 /// preview: the free copy keeps its audio, the catalog lends its proper name, cover,
 /// album, ISRC and popularity.
 pub fn adopt(catalog: &WebTrack, free: WebTrack) -> WebTrack {
+    // a live recording standing in for the studio song says so
+    let live = version_tags(&free.title).contains(&"live") && !version_tags(&catalog.title).contains(&"live");
     WebTrack {
-        title: catalog.title.clone(),
+        title: if live { format!("{} (Live)", catalog.title) } else { catalog.title.clone() },
         artist: catalog.artist.clone(),
         album: if catalog.album.is_empty() { free.album.clone() } else { catalog.album.clone() },
         art: catalog.art.clone().or(free.art.clone()),
         plays: catalog.plays.max(free.plays),
         isrc: catalog.isrc.clone().or(free.isrc.clone()),
         duration: if free.duration > 0.0 { free.duration } else { catalog.duration },
-        canonical: true,
+        canonical: !live,
         preview: false,
         ..free
     }
