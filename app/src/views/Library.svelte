@@ -98,6 +98,12 @@
           <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : phone ? "Add songs" : "Add folder"}
         </button>
       </div>
+      <!-- settings live here, top right of Library -->
+      <button class="icon-btn gear" onclick={() => (app.screen = "settings")} aria-label="Settings"
+        title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : "Settings"}>
+        <Icon name="gear" />
+        {#if app.update || app.updated}<span class="badge" aria-label="Update available"></span>{/if}
+      </button>
     </header>
 
     {#if !app.library.tracks.length}
@@ -168,9 +174,15 @@
 </section>
 
 <style>
+  .gear { position: relative; flex: none; }
+  .badge {
+    position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--red); box-shadow: 0 0 0 2px var(--surface);
+  }
   .lib { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
   .tools { display: flex; gap: 10px; align-items: center; }
+  .bar h1 { flex: 1; }
   .search {
     display: flex; align-items: center; gap: 10px; height: 44px; width: 300px;
     padding: 0 8px 0 16px; border-radius: var(--pill); background: var(--surface-2);
@@ -244,7 +256,8 @@
     .ainfo h1 { font-size: 30px; }
     .lib { padding-top: 18px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
-    .tools { flex: 1 1 100%; }
+    .tools { flex: 1 1 100%; order: 2; }
+
     .search { flex: 1 1 0; width: 0; min-width: 0; }
     .body { padding: 0 16px 18px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
