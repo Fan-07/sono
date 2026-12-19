@@ -80,6 +80,11 @@
         <button role="menuitem" disabled={web.saved.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : "Download"}
         </button>
+      {:else}
+        <!-- streaming-only: kept inside Sono for offline, not as a file -->
+        <button role="menuitem" disabled={web.saving.has(one.id)} onclick={() => then(() => web.toggleKeep(one))}>
+          <Icon name={web.kept.has(one.id) ? "check" : "save"} size={20} />{web.kept.has(one.id) ? "Saved for offline (remove)" : web.saving.has(one.id) ? "Saving…" : "Save for offline"}
+        </button>
       {/if}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>

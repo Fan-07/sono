@@ -3,7 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
 import { buzz } from "./platform";
-import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type Playlist, type WebTrack } from "./webapi";
+import { net } from "./net.svelte";
+import { webapi, parseTaste, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
  *  stopping the whole app from opening. */
@@ -26,6 +27,10 @@ class Web {
   /** Songs saved for offline, by id: shows a tick instead of the download button. */
   saved = $state<Set<string>>(new Set(readList("sono.saved")));
   saving = $state<Set<string>>(new Set());
+  /** Streaming-only songs saved for offline inside the app, by id. */
+  kept = $state<Set<string>>(new Set());
+  /** How far each downloaded playlist has got, by playlist id. */
+  offline = $state<Record<string, OfflineProgress>>({});
   /** The "Add to playlist" picker, when open. */
   picker = $state<{ localIds: string[]; tracks: WebTrack[] } | null>(null);
   importing = $state<ImportProgress | null>(null);
@@ -39,8 +44,54 @@ class Web {
     if (this.started) return;
     this.started = true;
     await listen<ImportProgress>("sono://import", (e) => (this.importing = e.payload)).catch(() => {});
+    await listen<OfflineProgress>("sono://offline", (e) => (this.offline = { ...this.offline, [e.payload.id]: e.payload })).catch(() => {});
     this.playlists = (await app.run(webapi.playlists())) ?? [];
     this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null };
+    this.kept = new Set((await webapi.kept().catch(() => [])) ?? []);
+    await this.resumeDownloads();
+    // a download the internet cut short carries on once it's back
+    net.onBack(() => this.resumeDownloads());
+  }
+
+  /** Fetch what's still missing from downloaded playlists (after a restart, or offline). */
+  async resumeDownloads() {
+    const all = await webapi.offlineProgress().catch(() => [] as OfflineProgress[]);
+    this.offline = Object.fromEntries(all.map((p) => [p.id, p]));
+    if (!net.online) return;
+    for (const p of all) if (p.done < p.total && !p.running) await webapi.downloadPlaylist(p.id).catch(() => {});
+  }
+
+  /** Download a whole playlist, or remove its download. */
+  async toggleDownload(p: Playlist) {
+    if (p.offline) {
+      this.setPlaylists(await app.run(webapi.undownloadPlaylist(p.id)));
+      const { [p.id]: _, ...rest } = this.offline;
+      this.offline = rest;
+      app.say("Download removed: it plays online again");
+    } else {
+      this.offline = { ...this.offline, [p.id]: { id: p.id, done: 0, total: 0, failed: 0, running: true } };
+      this.setPlaylists(await app.run(webapi.downloadPlaylist(p.id)));
+      // (offline: it's marked now, and downloads once the internet's back)
+      this.setPlaylists(await webapi.playlists().catch(() => undefined));
+      if (!net.online) this.offline = { ...this.offline, [p.id]: { ...this.offline[p.id], running: false } };
+    }
+  }
+
+  /** "Save for offline" on a streaming-only song, or undo it. */
+  async toggleKeep(t: WebTrack) {
+    if (this.saving.has(t.id)) return;
+    if (this.kept.has(t.id)) {
+      if (!(await app.run(webapi.unkeep(t.id).then(() => true)))) return;
+      this.kept = new Set([...this.kept].filter((x) => x !== t.id));
+      app.say("Removed from offline");
+      return;
+    }
+    this.saving = new Set([...this.saving, t.id]);
+    const ok = (await app.run(webapi.keep(t).then(() => true))) ?? false;
+    this.saving = new Set([...this.saving].filter((x) => x !== t.id));
+    if (!ok) return;
+    this.kept = new Set([...this.kept, t.id]);
+    app.say(`“${t.title}” plays offline now`);
   }
 
   openMenu(e: MouseEvent, tracks: WebTrack[], local?: string[]) {
