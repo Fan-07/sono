@@ -8,8 +8,12 @@ fn plays_seeks_pauses_and_taps_audio() {
     let engine = Engine::new(None).expect("an output device");
     assert!(engine.sample_rate >= 8000);
     let sr = 44100;
-    let tone: Vec<f32> = (0..sr * 2).map(|i| 0.2 * (i as f32 * 440.0 * std::f32::consts::TAU / sr as f32).sin()).collect();
-    let p = engine.prepare_audio(&Audio::new(sr as u32, 1, tone)).unwrap();
+    let tone: Vec<f32> = (0..sr * 2)
+        .map(|i| 0.2 * (i as f32 * 440.0 * std::f32::consts::TAU / sr as f32).sin())
+        .collect();
+    let p = engine
+        .prepare_audio(&Audio::new(sr as u32, 1, tone))
+        .unwrap();
     assert!((p.duration() - 2.0).abs() < 0.01);
     engine.set_volume(0.03);
     engine.load(p, true);

@@ -4,9 +4,9 @@
 pub mod audio;
 pub mod dsp;
 pub mod font;
+pub mod reach;
 pub mod stego;
 pub mod update;
-pub mod reach;
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -16,7 +16,9 @@ pub enum Error {
     Unsupported(String),
     #[error("audio device: {0}")]
     Device(String),
-    #[error("the message needs {needed} bytes but this track holds {capacity}; use a longer track or a shorter message")]
+    #[error(
+        "the message needs {needed} bytes but this track holds {capacity}; use a longer track or a shorter message"
+    )]
     TooLarge { needed: usize, capacity: usize },
     #[error("no hidden message found")]
     NotFound,
@@ -29,9 +31,10 @@ pub enum Error {
     #[error("{0}")]
     Invalid(String),
 }
+pub mod catalog;
+pub mod colormap;
 pub mod engine;
 pub mod library;
+pub mod net;
 pub mod online;
 pub mod search;
-pub mod net;
-pub mod colormap;

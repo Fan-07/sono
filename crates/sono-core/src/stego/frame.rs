@@ -42,13 +42,18 @@ impl Header {
             return None;
         }
         let body_len = u32::from_le_bytes(d[4..8].try_into().ok()?);
-        (body_len > 0 && body_len < 64 << 20).then_some(Header { flags: d[3], body_len })
+        (body_len > 0 && body_len < 64 << 20).then_some(Header {
+            flags: d[3],
+            body_len,
+        })
     }
 }
 
 fn block_sizes(len: usize) -> Vec<usize> {
     let blocks = len.div_ceil(BLOCK_DATA).max(1);
-    (0..blocks).map(|i| len / blocks + usize::from(i < len % blocks)).collect()
+    (0..blocks)
+        .map(|i| len / blocks + usize::from(i < len % blocks))
+        .collect()
 }
 
 /// Length after error correction.
@@ -91,7 +96,10 @@ pub fn encode_body(body: &[u8]) -> Vec<u8> {
 }
 
 pub fn decode_body(coded: &[u8], body_len: usize) -> Result<Vec<u8>, Error> {
-    let sizes: Vec<usize> = block_sizes(body_len).into_iter().map(|n| n + BLOCK_ECC).collect();
+    let sizes: Vec<usize> = block_sizes(body_len)
+        .into_iter()
+        .map(|n| n + BLOCK_ECC)
+        .collect();
     if coded.len() < sizes.iter().sum() {
         return Err(Error::Damaged);
     }
@@ -118,18 +126,28 @@ pub fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         crc ^= b as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
 }
 
 pub fn bytes_to_bits(bytes: &[u8]) -> Vec<bool> {
-    bytes.iter().flat_map(|&b| (0..8).rev().map(move |i| b >> i & 1 == 1)).collect()
+    bytes
+        .iter()
+        .flat_map(|&b| (0..8).rev().map(move |i| b >> i & 1 == 1))
+        .collect()
 }
 
 pub fn bits_to_bytes(bits: &[bool]) -> Vec<u8> {
-    bits.chunks(8).filter(|c| c.len() == 8).map(|c| c.iter().fold(0u8, |a, &b| a << 1 | b as u8)).collect()
+    bits.chunks(8)
+        .filter(|c| c.len() == 8)
+        .map(|c| c.iter().fold(0u8, |a, &b| a << 1 | b as u8))
+        .collect()
 }
 
 #[cfg(test)]
@@ -138,7 +156,10 @@ mod tests {
 
     #[test]
     fn header_roundtrip_survives_errors() {
-        let h = Header { flags: FLAG_ENCRYPTED, body_len: 1234 };
+        let h = Header {
+            flags: FLAG_ENCRYPTED,
+            body_len: 1234,
+        };
         let mut b = h.encode();
         assert_eq!(b.len(), HEADER_BYTES);
         b[0] ^= 0xFF;
@@ -162,7 +183,10 @@ mod tests {
     fn capacity_math_is_consistent() {
         for coded in [40usize, 255, 256, 1000, 5000] {
             let m = max_body_for(coded);
-            assert!(coded_len(m) <= coded && coded_len(m + 1) > coded, "coded={coded} m={m}");
+            assert!(
+                coded_len(m) <= coded && coded_len(m + 1) > coded,
+                "coded={coded} m={m}"
+            );
         }
     }
 

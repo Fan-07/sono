@@ -56,8 +56,13 @@ impl Payload {
             return Err(Error::Damaged);
         }
         match kind {
-            0 => Ok(Payload::Text(String::from_utf8_lossy(&rest[nlen..]).into_owned())),
-            1 => Ok(Payload::File { name: String::from_utf8_lossy(&rest[..nlen]).into_owned(), data: rest[nlen..].to_vec() }),
+            0 => Ok(Payload::Text(
+                String::from_utf8_lossy(&rest[nlen..]).into_owned(),
+            )),
+            1 => Ok(Payload::File {
+                name: String::from_utf8_lossy(&rest[..nlen]).into_owned(),
+                data: rest[nlen..].to_vec(),
+            }),
             _ => Err(Error::Damaged),
         }
     }
@@ -113,7 +118,13 @@ pub struct HideOptions {
 
 impl Default for HideOptions {
     fn default() -> Self {
-        HideOptions { passphrase: None, strength: Strength::default(), band_hz: modem::BAND_PRESETS_HZ[0], copies: None, ink: None }
+        HideOptions {
+            passphrase: None,
+            strength: Strength::default(),
+            band_hz: modem::BAND_PRESETS_HZ[0],
+            copies: None,
+            ink: None,
+        }
     }
 }
 
@@ -188,7 +199,8 @@ pub fn capacity(audio: &Audio, band_hz: f64) -> usize {
         return 0;
     }
     let usable = audio.duration() - 2.0 * LEAD_SECONDS;
-    let symbols = (usable / modem::SYMBOL_SECONDS).floor() as isize - (PREAMBLE_SYMBOLS + header_symbols()) as isize;
+    let symbols = (usable / modem::SYMBOL_SECONDS).floor() as isize
+        - (PREAMBLE_SYMBOLS + header_symbols()) as isize;
     if symbols <= 0 {
         return 0;
     }
@@ -198,7 +210,11 @@ pub fn capacity(audio: &Audio, band_hz: f64) -> usize {
 }
 
 /// Hide `payload` in `carrier`. Returns the new audio (same rate and channels).
-pub fn hide(carrier: &Audio, payload: &Payload, opts: &HideOptions) -> Result<(Audio, HideReport), Error> {
+pub fn hide(
+    carrier: &Audio,
+    payload: &Payload,
+    opts: &HideOptions,
+) -> Result<(Audio, HideReport), Error> {
     let band = band_for(carrier, opts.band_hz)?;
     let envelope = payload.envelope();
     let (body, flags) = match opts.passphrase.as_deref().filter(|p| !p.is_empty()) {
@@ -217,18 +233,35 @@ pub fn hide(carrier: &Audio, payload: &Payload, opts: &HideOptions) -> Result<(A
     let usable = carrier.duration() - 2.0 * LEAD_SECONDS;
     if frame_secs > usable {
         let enc_overhead = if flags != 0 { crypto::OVERHEAD } else { 0 };
-        return Err(Error::TooLarge { needed: message_bytes + enc_overhead, capacity: cap });
+        return Err(Error::TooLarge {
+            needed: message_bytes + enc_overhead,
+            capacity: cap,
+        });
     }
 
     let mut symbols = modem::preamble();
-    symbols.extend(bits_to_symbols(&frame::bytes_to_bits(&Header { flags, body_len: body.len() as u32 }.encode())));
-    symbols.extend(bits_to_symbols(&frame::bytes_to_bits(&frame::encode_body(&body))));
+    symbols.extend(bits_to_symbols(&frame::bytes_to_bits(
+        &Header {
+            flags,
+            body_len: body.len() as u32,
+        }
+        .encode(),
+    )));
+    symbols.extend(bits_to_symbols(&frame::bytes_to_bits(&frame::encode_body(
+        &body,
+    ))));
 
-    let fit = ((usable + GAP_SECONDS) / (frame_secs + GAP_SECONDS)).floor().max(1.0) as usize;
+    let fit = ((usable + GAP_SECONDS) / (frame_secs + GAP_SECONDS))
+        .floor()
+        .max(1.0) as usize;
     let copies = opts.copies.unwrap_or(4).clamp(1, fit);
     // spread copies evenly over the track
     let slack = usable - copies as f64 * frame_secs;
-    let gap = if copies > 1 { slack / (copies - 1) as f64 } else { 0.0 };
+    let gap = if copies > 1 {
+        slack / (copies - 1) as f64
+    } else {
+        0.0
+    };
     let origins: Vec<usize> = (0..copies)
         .map(|i| ((LEAD_SECONDS + i as f64 * (frame_secs + gap)) * sr as f64) as usize)
         .collect();
@@ -242,10 +275,14 @@ pub fn hide(carrier: &Audio, payload: &Payload, opts: &HideOptions) -> Result<(A
     }];
     if let Some(ink) = &opts.ink {
         if ink.high_hz >= sr as f64 / 2.0 || ink.low_hz <= 0.0 || ink.high_hz <= ink.low_hz {
-            return Err(Error::Invalid("the ink band must sit between 0 Hz and half the sample rate".into()));
+            return Err(Error::Invalid(
+                "the ink band must sit between 0 Hz and half the sample rate".into(),
+            ));
         }
         if ink.start + ink.duration() > carrier.duration() {
-            return Err(Error::Invalid("the ink is longer than the track; use shorter text or start it earlier".into()));
+            return Err(Error::Invalid(
+                "the ink is longer than the track; use shorter text or start it earlier".into(),
+            ));
         }
         rects.push(ink.rect());
     }
@@ -291,7 +328,14 @@ pub fn hide(carrier: &Audio, payload: &Payload, opts: &HideOptions) -> Result<(A
             band,
         })
         .collect();
-    Ok((Audio::new(sr, ch, out), HideReport { copies, capacity: cap, message_bytes }))
+    Ok((
+        Audio::new(sr, ch, out),
+        HideReport {
+            copies,
+            capacity: cap,
+            message_bytes,
+        },
+    ))
 }
 
 /// Find every hidden frame (no passphrase needed: headers aren't secret, messages are).
@@ -309,7 +353,10 @@ pub fn scan_mono(mono: &[f32], sample_rate: u32) -> Vec<Found> {
             .filter(|band| band.fits(sample_rate))
             .map(|band| scope.spawn(move || scan_band(mono, sample_rate, band)))
             .collect();
-        bands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        bands
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
     })
 }
 
@@ -318,9 +365,16 @@ fn scan_band(mono: &[f32], sample_rate: u32, band: Band) -> Vec<Found> {
     let mut demod = modem::Demod::new(sample_rate, band);
     for (origin, confidence) in modem::find_frames(mono, sample_rate, band) {
         let bits: Vec<bool> = (0..header_symbols())
-            .flat_map(|i| demod.bits(mono, modem::symbol_start(origin, PREAMBLE_SYMBOLS + i, sample_rate)))
+            .flat_map(|i| {
+                demod.bits(
+                    mono,
+                    modem::symbol_start(origin, PREAMBLE_SYMBOLS + i, sample_rate),
+                )
+            })
             .collect();
-        let Some(h) = Header::decode(&frame::bits_to_bytes(&bits)) else { continue };
+        let Some(h) = Header::decode(&frame::bits_to_bytes(&bits)) else {
+            continue;
+        };
         let secs = frame_symbols(h.body_len as usize) as f64 * modem::SYMBOL_SECONDS;
         let start = origin as f64 / sample_rate as f64;
         out.push(Found {
@@ -354,12 +408,21 @@ pub fn reveal(audio: &Audio, passphrase: Option<&str>) -> Result<Revealed, Error
     reveal_mono(&mono, audio.sample_rate, passphrase)
 }
 
-pub fn reveal_mono(mono: &[f32], sample_rate: u32, passphrase: Option<&str>) -> Result<Revealed, Error> {
+pub fn reveal_mono(
+    mono: &[f32],
+    sample_rate: u32,
+    passphrase: Option<&str>,
+) -> Result<Revealed, Error> {
     reveal_found(mono, sample_rate, &scan_mono(mono, sample_rate), passphrase)
 }
 
 /// Read a message from frames already located with [`scan_mono`] (avoids scanning twice).
-pub fn reveal_found(mono: &[f32], sample_rate: u32, found: &[Found], passphrase: Option<&str>) -> Result<Revealed, Error> {
+pub fn reveal_found(
+    mono: &[f32],
+    sample_rate: u32,
+    found: &[Found],
+    passphrase: Option<&str>,
+) -> Result<Revealed, Error> {
     if found.is_empty() {
         return Err(Error::NotFound);
     }
@@ -373,7 +436,9 @@ pub fn reveal_found(mono: &[f32], sample_rate: u32, found: &[Found], passphrase:
             }
         };
         let envelope = if f.encrypted {
-            let Some(pass) = passphrase.filter(|p| !p.is_empty()) else { return Err(Error::NeedsPassphrase) };
+            let Some(pass) = passphrase.filter(|p| !p.is_empty()) else {
+                return Err(Error::NeedsPassphrase);
+            };
             match crypto::open(&body, pass) {
                 Ok(e) => e,
                 Err(e) => {
@@ -393,7 +458,10 @@ pub fn reveal_found(mono: &[f32], sample_rate: u32, found: &[Found], passphrase:
             }
             env.to_vec()
         };
-        return Ok(Revealed { payload: Payload::from_envelope(&envelope)?, found: f });
+        return Ok(Revealed {
+            payload: Payload::from_envelope(&envelope)?,
+            found: f,
+        });
     }
     Err(last)
 }

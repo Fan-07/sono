@@ -34,10 +34,17 @@ pub fn reachable(targets: &[&str], timeout: Duration) -> bool {
         let tx = tx.clone();
         let target = t.to_string();
         // (a thread that can't start just never answers; the others still can)
-        let _ = std::thread::Builder::new().name("sono-reach".into()).spawn(move || {
-            let ok = target.to_socket_addrs().ok().into_iter().flatten().any(|a| TcpStream::connect_timeout(&a, timeout).is_ok());
-            let _ = tx.send(ok);
-        });
+        let _ = std::thread::Builder::new()
+            .name("sono-reach".into())
+            .spawn(move || {
+                let ok = target
+                    .to_socket_addrs()
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .any(|a| TcpStream::connect_timeout(&a, timeout).is_ok());
+                let _ = tx.send(ok);
+            });
     }
     drop(tx);
     let deadline = std::time::Instant::now() + timeout;
@@ -55,7 +62,9 @@ pub fn reachable(targets: &[&str], timeout: Duration) -> bool {
 /// The proxy `curl` would use for https, as "host:port", read through `var` (the
 /// environment, or a stand-in in tests).
 pub fn proxy_from_env(var: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let raw = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"].iter().find_map(|k| var(k).filter(|v| !v.trim().is_empty()))?;
+    let raw = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+        .iter()
+        .find_map(|k| var(k).filter(|v| !v.trim().is_empty()))?;
     proxy_host_port(&raw)
 }
 
@@ -69,8 +78,16 @@ pub fn proxy_host_port(url: &str) -> Option<String> {
         return None;
     }
     // [::1]:8080, or a bare host
-    let has_port = if hostport.starts_with('[') { hostport.contains("]:") } else { hostport.contains(':') };
-    Some(if has_port { hostport.to_string() } else { format!("{hostport}:1080") })
+    let has_port = if hostport.starts_with('[') {
+        hostport.contains("]:")
+    } else {
+        hostport.contains(':')
+    };
+    Some(if has_port {
+        hostport.to_string()
+    } else {
+        format!("{hostport}:1080")
+    })
 }
 
 #[cfg(test)]
@@ -94,7 +111,10 @@ mod tests {
             let d = TcpListener::bind("127.0.0.1:0").unwrap();
             d.local_addr().unwrap().to_string()
         };
-        assert!(reachable(&[dead.as_str(), good.as_str()], Duration::from_secs(2)));
+        assert!(reachable(
+            &[dead.as_str(), good.as_str()],
+            Duration::from_secs(2)
+        ));
         assert!(!reachable(&[dead.as_str()], Duration::from_secs(2)));
     }
 
@@ -106,11 +126,26 @@ mod tests {
 
     #[test]
     fn reads_proxies_like_curl() {
-        assert_eq!(proxy_host_port("http://proxy.lan:3128").as_deref(), Some("proxy.lan:3128"));
-        assert_eq!(proxy_host_port("http://me:secret@proxy.lan:3128/").as_deref(), Some("proxy.lan:3128"));
-        assert_eq!(proxy_host_port("socks5h://10.0.0.1").as_deref(), Some("10.0.0.1:1080"));
-        assert_eq!(proxy_host_port("proxy.lan:8080").as_deref(), Some("proxy.lan:8080"));
-        assert_eq!(proxy_host_port("http://[::1]:9000").as_deref(), Some("[::1]:9000"));
+        assert_eq!(
+            proxy_host_port("http://proxy.lan:3128").as_deref(),
+            Some("proxy.lan:3128")
+        );
+        assert_eq!(
+            proxy_host_port("http://me:secret@proxy.lan:3128/").as_deref(),
+            Some("proxy.lan:3128")
+        );
+        assert_eq!(
+            proxy_host_port("socks5h://10.0.0.1").as_deref(),
+            Some("10.0.0.1:1080")
+        );
+        assert_eq!(
+            proxy_host_port("proxy.lan:8080").as_deref(),
+            Some("proxy.lan:8080")
+        );
+        assert_eq!(
+            proxy_host_port("http://[::1]:9000").as_deref(),
+            Some("[::1]:9000")
+        );
         assert_eq!(proxy_host_port("http://"), None);
 
         let env = |k: &str| match k {
@@ -118,7 +153,11 @@ mod tests {
             "https_proxy" => Some("  ".to_string()),
             _ => None,
         };
-        assert_eq!(proxy_from_env(env).as_deref(), Some("p:1"), "blank values are skipped");
+        assert_eq!(
+            proxy_from_env(env).as_deref(),
+            Some("p:1"),
+            "blank values are skipped"
+        );
         assert_eq!(proxy_from_env(|_| None), None);
     }
 }

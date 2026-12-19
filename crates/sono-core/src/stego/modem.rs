@@ -32,7 +32,9 @@ pub struct Band {
 
 impl Band {
     pub fn from_low_hz(hz: f64) -> Band {
-        Band { first_bin: (hz * SYMBOL_SECONDS).round() as usize }
+        Band {
+            first_bin: (hz * SYMBOL_SECONDS).round() as usize,
+        }
     }
     pub fn carrier_hz(&self, k: usize) -> f64 {
         (self.first_bin + SPACING_BINS * k) as f64 / SYMBOL_SECONDS
@@ -74,10 +76,19 @@ pub fn preamble() -> Vec<[bool; PAIRS]> {
 }
 
 /// Add the tones for `symbols` to `out` (a mono track), frame starting at `origin`.
-pub fn synthesize(out: &mut [f32], sample_rate: u32, band: Band, origin: usize, symbols: &[[bool; PAIRS]], amp: f32) {
+pub fn synthesize(
+    out: &mut [f32],
+    sample_rate: u32,
+    band: Band,
+    origin: usize,
+    symbols: &[[bool; PAIRS]],
+    amp: f32,
+) {
     let sr = sample_rate as f64;
     // Fixed random-looking phases keep the summed tones from lining up into loud peaks.
-    let phases: Vec<f64> = (0..CARRIERS).map(|k| ((k * 7919 + 13) % 97) as f64 / 97.0 * TAU).collect();
+    let phases: Vec<f64> = (0..CARRIERS)
+        .map(|k| ((k * 7919 + 13) % 97) as f64 / 97.0 * TAU)
+        .collect();
     for (i, sym) in symbols.iter().enumerate() {
         let s0 = symbol_start(origin, i, sample_rate);
         let s1 = symbol_start(origin, i + 1, sample_rate).min(out.len());
@@ -118,9 +129,18 @@ impl Demod {
     pub fn new(sample_rate: u32, band: Band) -> Demod {
         let n = symbol_len(sample_rate);
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(n);
-        let bins = (0..CARRIERS).map(|k| (band.carrier_hz(k) * n as f64 / sample_rate as f64).round() as usize).collect();
+        let bins = (0..CARRIERS)
+            .map(|k| (band.carrier_hz(k) * n as f64 / sample_rate as f64).round() as usize)
+            .collect();
         let spec = fft.make_output_vec();
-        Demod { n, fft, window: crate::dsp::hann(n), bins, buf: vec![0.0; n], spec }
+        Demod {
+            n,
+            fft,
+            window: crate::dsp::hann(n),
+            bins,
+            buf: vec![0.0; n],
+            spec,
+        }
     }
 
     /// Soft value per pair in -1..1 (positive = 1) for the window starting at `start`.
@@ -143,11 +163,21 @@ impl Demod {
     }
 
     /// How well the preamble matches at `origin`: about 1.0 for a clean frame, ~0 for music.
-    pub fn preamble_score(&mut self, x: &[f32], origin: usize, sample_rate: u32, pre: &[[bool; PAIRS]]) -> f32 {
+    pub fn preamble_score(
+        &mut self,
+        x: &[f32],
+        origin: usize,
+        sample_rate: u32,
+        pre: &[[bool; PAIRS]],
+    ) -> f32 {
         let mut total = 0.0;
         for (s, expect) in pre.iter().enumerate() {
             let soft = self.soft(x, symbol_start(origin, s, sample_rate));
-            total += soft.iter().zip(expect).map(|(v, &e)| if e { *v } else { -*v }).sum::<f32>();
+            total += soft
+                .iter()
+                .zip(expect)
+                .map(|(v, &e)| if e { *v } else { -*v })
+                .sum::<f32>();
         }
         total / (pre.len() * PAIRS) as f32
     }
@@ -171,8 +201,14 @@ pub fn find_frames(x: &[f32], sample_rate: u32, band: Band) -> Vec<(usize, f32)>
     let score = |j: usize| -> f32 {
         let mut t = 0.0;
         for (s, expect) in pre.iter().enumerate() {
-            let Some(v) = soft.get(j + s * per_symbol) else { return 0.0 };
-            t += v.iter().zip(expect).map(|(v, &e)| if e { *v } else { -*v }).sum::<f32>();
+            let Some(v) = soft.get(j + s * per_symbol) else {
+                return 0.0;
+            };
+            t += v
+                .iter()
+                .zip(expect)
+                .map(|(v, &e)| if e { *v } else { -*v })
+                .sum::<f32>();
         }
         t / (PREAMBLE_SYMBOLS * PAIRS) as f32
     };
@@ -184,7 +220,9 @@ pub fn find_frames(x: &[f32], sample_rate: u32, band: Band) -> Vec<(usize, f32)>
         if scores[j] > DETECT_THRESHOLD {
             // best coarse position nearby
             let end = (j + per_symbol * 2).min(n_frames);
-            let best = (j..end).max_by(|&a, &b| scores[a].total_cmp(&scores[b])).unwrap();
+            let best = (j..end)
+                .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+                .unwrap();
             // refine to a few samples with exact windows
             let coarse = best * hop;
             let step = (hop / 8).max(1);
@@ -218,9 +256,15 @@ mod tests {
 
     #[test]
     fn preamble_is_balanced() {
-        let ones: usize = preamble().iter().map(|s| s.iter().filter(|&&b| b).count()).sum();
+        let ones: usize = preamble()
+            .iter()
+            .map(|s| s.iter().filter(|&&b| b).count())
+            .sum();
         let total = PREAMBLE_SYMBOLS * PAIRS;
-        assert!(ones > total * 2 / 5 && ones < total * 3 / 5, "{ones}/{total}");
+        assert!(
+            ones > total * 2 / 5 && ones < total * 3 / 5,
+            "{ones}/{total}"
+        );
     }
 
     #[test]
@@ -229,14 +273,18 @@ mod tests {
             let band = Band::from_low_hz(15000.0);
             let mut x = vec![0.0f32; sr as usize * 3];
             let mut syms = preamble();
-            let data: Vec<[bool; PAIRS]> =
-                (0..20).map(|i| std::array::from_fn(|p| (i * 31 + p * 7) % 3 == 0)).collect();
+            let data: Vec<[bool; PAIRS]> = (0..20)
+                .map(|i| std::array::from_fn(|p| (i * 31 + p * 7) % 3 == 0))
+                .collect();
             syms.extend(&data);
             let origin = 12345;
             synthesize(&mut x, sr, band, origin, &syms, 0.01);
             let found = find_frames(&x, sr, band);
             assert_eq!(found.len(), 1, "sr {sr}: {found:?}");
-            assert!((found[0].0 as i64 - origin as i64).abs() < 40, "sr {sr}: {found:?}");
+            assert!(
+                (found[0].0 as i64 - origin as i64).abs() < 40,
+                "sr {sr}: {found:?}"
+            );
             assert!(found[0].1 > 0.9);
             let mut d = Demod::new(sr, band);
             for (i, want) in data.iter().enumerate() {

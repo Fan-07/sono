@@ -27,7 +27,9 @@ fn ramp(stops: &[(f32, [u8; 3])], t: f32) -> [u8; 3] {
         let (b, cb) = w[1];
         if t <= b {
             let f = (t - a) / (b - a);
-            return std::array::from_fn(|i| (ca[i] as f32 + (cb[i] as f32 - ca[i] as f32) * f).round() as u8);
+            return std::array::from_fn(|i| {
+                (ca[i] as f32 + (cb[i] as f32 - ca[i] as f32) * f).round() as u8
+            });
         }
     }
     stops.last().unwrap().1

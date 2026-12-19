@@ -112,7 +112,11 @@ impl Pcm {
     /// Its length in frames: what's arrived once it's all in, the expected length before.
     fn length(&self) -> usize {
         let have = self.frames();
-        if self.is_done() { have } else { have.max(self.expected.load(Ordering::Relaxed)) }
+        if self.is_done() {
+            have
+        } else {
+            have.max(self.expected.load(Ordering::Relaxed))
+        }
     }
 }
 
@@ -171,10 +175,15 @@ impl Feed {
         match channels {
             1 => self.stereo.extend(samples.iter().flat_map(|&s| [s, s])),
             2 => self.stereo.extend_from_slice(samples),
-            n => self.stereo.extend(samples.chunks(n).flat_map(|f| [f[0], f[1]])),
+            n => self
+                .stereo
+                .extend(samples.chunks(n).flat_map(|f| [f[0], f[1]])),
         }
         let pcm = &self.pcm;
-        self.resampler.as_mut().unwrap().push(&self.stereo, &mut |p| pcm.push(p))
+        self.resampler
+            .as_mut()
+            .unwrap()
+            .push(&self.stereo, &mut |p| pcm.push(p))
     }
 
     /// The download and decode finished.
@@ -204,12 +213,21 @@ impl Feed {
 /// Output devices worth showing a person: hardware and sound servers, not ALSA's internal
 /// plugins, each name once.
 pub fn output_devices() -> Vec<String> {
-    const HIDE: [&str; 5] = ["Discard all samples", "Plugin", "Open Sound System", "upmix", "downmix"];
+    const HIDE: [&str; 5] = [
+        "Discard all samples",
+        "Plugin",
+        "Open Sound System",
+        "upmix",
+        "downmix",
+    ];
     let host = cpal::default_host();
     let mut out: Vec<String> = Vec::new();
     for name in host
         .output_devices()
-        .map(|ds| ds.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect::<Vec<_>>())
+        .map(|ds| {
+            ds.filter_map(|d| d.description().ok().map(|x| x.name().to_string()))
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default()
     {
         if !HIDE.iter().any(|h| name.contains(h)) && !out.contains(&name) {
@@ -223,8 +241,19 @@ impl Engine {
     /// Open the default output, or the first device whose name contains `device`.
     pub fn new(device: Option<&str>) -> Result<Engine, Error> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { track: None, pos: 0.0, playing: false, finished: false, volume: 0.8, speed: 1.0, buffering: false }),
-            tap: Mutex::new(Tap { ring: vec![0.0; TAP_LEN], written: 0 }),
+            state: Mutex::new(State {
+                track: None,
+                pos: 0.0,
+                playing: false,
+                finished: false,
+                volume: 0.8,
+                speed: 1.0,
+                buffering: false,
+            }),
+            tap: Mutex::new(Tap {
+                ring: vec![0.0; TAP_LEN],
+                written: 0,
+            }),
             latency: AtomicUsize::new(0),
             error: Mutex::new(None),
         });
@@ -238,14 +267,23 @@ impl Engine {
                 let started = (|| -> Result<(cpal::Stream, u32, usize, String), String> {
                     let host = cpal::default_host();
                     let dev = match &want {
-                        None => host.default_output_device().ok_or("no audio output device found")?,
+                        None => host
+                            .default_output_device()
+                            .ok_or("no audio output device found")?,
                         Some(w) => host
                             .output_devices()
                             .map_err(|e| e.to_string())?
-                            .find(|d| d.description().map(|x| x.name().to_lowercase().contains(w.as_str())).unwrap_or(false))
+                            .find(|d| {
+                                d.description()
+                                    .map(|x| x.name().to_lowercase().contains(w.as_str()))
+                                    .unwrap_or(false)
+                            })
                             .ok_or_else(|| format!("no output device matching '{w}'"))?,
                     };
-                    let name = dev.description().map(|x| x.name().to_string()).unwrap_or_else(|_| "output".into());
+                    let name = dev
+                        .description()
+                        .map(|x| x.name().to_string())
+                        .unwrap_or_else(|_| "output".into());
                     let supported = dev.default_output_config().map_err(|e| e.to_string())?;
                     let config = supported.config();
                     let (rate, ch) = (config.sample_rate, config.channels as usize);
@@ -275,7 +313,13 @@ impl Engine {
             .recv()
             .map_err(|_| Error::Device("audio thread stopped".into()))?
             .map_err(Error::Device)?;
-        Ok(Engine { shared, sample_rate, channels, device_name, _alive: alive_tx })
+        Ok(Engine {
+            shared,
+            sample_rate,
+            channels,
+            device_name,
+            _alive: alive_tx,
+        })
     }
 
     /// Decode and convert a file for this engine (slow; no locks held).
@@ -286,7 +330,10 @@ impl Engine {
 
     pub fn prepare_audio(&self, a: &Audio) -> Result<Prepared, Error> {
         let a = audio::resample(&a.to_stereo(), self.sample_rate)?;
-        Ok(Prepared(Arc::new(Pcm::complete(&a.samples)), self.sample_rate))
+        Ok(Prepared(
+            Arc::new(Pcm::complete(&a.samples)),
+            self.sample_rate,
+        ))
     }
 
     /// A track that will arrive bit by bit (a song as it downloads): feed the `Feed`
@@ -295,7 +342,15 @@ impl Engine {
     pub fn stream(&self, expected_secs: f64) -> (Prepared, Feed) {
         let expected = (expected_secs.max(0.0) * self.sample_rate as f64) as usize;
         let pcm = Arc::new(Pcm::new(expected));
-        (Prepared(pcm.clone(), self.sample_rate), Feed { pcm, resampler: None, stereo: Vec::new(), rate: self.sample_rate })
+        (
+            Prepared(pcm.clone(), self.sample_rate),
+            Feed {
+                pcm,
+                resampler: None,
+                stereo: Vec::new(),
+                rate: self.sample_rate,
+            },
+        )
     }
 
     /// Swap in a prepared track and start playing it from the beginning.
@@ -331,7 +386,11 @@ impl Engine {
         self.shared.state.lock().unwrap().playing = false;
     }
     pub fn toggle(&self) {
-        if self.is_playing() { self.pause() } else { self.play() }
+        if self.is_playing() {
+            self.pause()
+        } else {
+            self.play()
+        }
     }
     pub fn is_playing(&self) -> bool {
         self.shared.state.lock().unwrap().playing
@@ -348,7 +407,9 @@ impl Engine {
     }
     pub fn duration(&self) -> f64 {
         let s = self.shared.state.lock().unwrap();
-        s.track.as_ref().map_or(0.0, |t| t.length() as f64 / self.sample_rate as f64)
+        s.track
+            .as_ref()
+            .map_or(0.0, |t| t.length() as f64 / self.sample_rate as f64)
     }
     /// Waiting for a downloading song to catch up.
     pub fn is_buffering(&self) -> bool {
@@ -356,7 +417,13 @@ impl Engine {
     }
     /// Why the playing song stopped arriving partway, if it did.
     pub fn stream_error(&self) -> Option<String> {
-        self.shared.state.lock().unwrap().track.as_ref().and_then(|t| t.failed())
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .track
+            .as_ref()
+            .and_then(|t| t.failed())
     }
     pub fn seek_to(&self, secs: f64) {
         let mut s = self.shared.state.lock().unwrap();
@@ -381,7 +448,11 @@ impl Engine {
     }
     /// Play faster or slower, from `MIN_SPEED` to `MAX_SPEED` (1.0 is normal).
     pub fn set_speed(&self, speed: f64) {
-        let speed = if speed.is_finite() { speed.clamp(MIN_SPEED, MAX_SPEED) } else { 1.0 };
+        let speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            1.0
+        };
         self.shared.state.lock().unwrap().speed = speed;
     }
     /// A device error (e.g. headphones unplugged), if one happened.
@@ -424,7 +495,11 @@ fn sample_at(pieces: &[Vec<f32>], n: usize, pos: f64) -> (f32, f32) {
     (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
 }
 
-fn build<T>(dev: &cpal::Device, config: cpal::StreamConfig, sh: Arc<Shared>) -> Result<cpal::Stream, cpal::Error>
+fn build<T>(
+    dev: &cpal::Device,
+    config: cpal::StreamConfig,
+    sh: Arc<Shared>,
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -436,7 +511,10 @@ where
         config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             let ts = info.timestamp();
-            let lat = ts.playback.saturating_duration_since(ts.callback).as_secs_f64();
+            let lat = ts
+                .playback
+                .saturating_duration_since(ts.callback)
+                .as_secs_f64();
             sh.latency.store((lat * rate) as usize, Ordering::Relaxed);
             let frames = data.len() / ch;
             mono.clear();
@@ -515,7 +593,11 @@ mod tests {
         assert_eq!(sample_at(&t, 3, 0.0), (0.0, 1.0));
         assert_eq!(sample_at(&t, 3, 0.5), (0.5, 0.5));
         assert_eq!(sample_at(&t, 3, 1.25), (0.875, 0.125));
-        assert_eq!(sample_at(&t, 3, 2.0), (0.5, 0.5), "the last frame plays as is");
+        assert_eq!(
+            sample_at(&t, 3, 2.0),
+            (0.5, 0.5),
+            "the last frame plays as is"
+        );
         assert_eq!(sample_at(&t, 3, 3.0), (0.0, 0.0), "past the end is silence");
         assert_eq!(sample_at(&t, 3, -1.0), (0.0, 0.0));
     }
@@ -541,7 +623,11 @@ mod tests {
         let t = p.pieces.read().unwrap();
         assert_eq!(t.len(), 2);
         for f in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, total - 1] {
-            assert_eq!(sample_at(&t, total, f as f64), (f as f32, -(f as f32)), "frame {f}");
+            assert_eq!(
+                sample_at(&t, total, f as f64),
+                (f as f32, -(f as f32)),
+                "frame {f}"
+            );
         }
     }
 }
