@@ -137,6 +137,12 @@ pub fn run() {
             web::playlist_play,
             web::playlist_import,
             web::playlist_rematch,
+            web::playlist_download,
+            web::playlist_undownload,
+            web::playlists_offline,
+            web::web_keep,
+            web::web_unkeep,
+            web::web_kept,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Sono")

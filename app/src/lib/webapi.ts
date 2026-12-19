@@ -14,7 +14,11 @@ export type PItem = { title: string; artist: string; album: string; duration: nu
 export type Playlist = {
   id: string; name: string; icon: string; picture: string | null; description: string;
   items: PItem[]; source: string | null; created: number;
+  /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
+  offline?: boolean;
 };
+/** How far a playlist's download has got (see web.rs OfflineProgress). */
+export type OfflineProgress = { id: string; done: number; total: number; failed: number; running: boolean };
 export type ImportProgress = { done: number; total: number; found: number };
 
 /** An artist a search found: `id` ("audius:…") when they have a page on a library. */
@@ -66,6 +70,14 @@ export const webapi = {
   playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
   rematch: (id: string) => invoke<Playlist[]>("playlist_rematch", { id }),
+  /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
+  downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
+  undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
+  offlineProgress: () => invoke<OfflineProgress[]>("playlists_offline"),
+  /** "Save for offline" on a streaming-only song (kept inside the app). */
+  keep: (track: WebTrack) => invoke<void>("web_keep", { track }),
+  unkeep: (id: string) => invoke<void>("web_unkeep", { id }),
+  kept: () => invoke<string[]>("web_kept"),
 };
 
 /** A playlist entry's state: plays from a file, plays from the web, or wasn't found. */

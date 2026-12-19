@@ -228,15 +228,15 @@ fn send(app: &AppHandle, now: &NowPlaying) {
 
 /// The cover as a small JPEG in the cache, for the notification and the lock screen.
 fn write_cover(app: &AppHandle, dir: &Path, id: &str, album_id: &str, track: &Path) -> Option<PathBuf> {
-    let jpeg = if album_id.starts_with("web:") {
+    let fetched = || {
         // online songs: the cover the app already fetched
         let url = crate::web::cover(app, album_id).flatten()?;
         let b64 = url.split_once("base64,")?.1;
         use base64::Engine as _;
-        base64::engine::general_purpose::STANDARD.decode(b64).ok()?
-    } else {
-        sono_core::library::cover_thumb(track, 512)?
+        base64::engine::general_purpose::STANDARD.decode(b64).ok()
     };
+    // (a downloaded song has its cover inside it: that shows on the lock screen offline too)
+    let jpeg = if album_id.starts_with("web:") { fetched().or_else(|| sono_core::library::cover_thumb(track, 512))? } else { sono_core::library::cover_thumb(track, 512)? };
     std::fs::create_dir_all(dir).ok()?;
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
     let path = dir.join(format!("{safe}.jpg"));
