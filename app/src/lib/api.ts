@@ -8,7 +8,9 @@ export type Track = {
 export type Album = { id: string; title: string; artist: string; year: number | null; tracks: string[]; duration: number };
 export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] };
 export type Storage = { songs: number; song_count: number; cache: number };
-export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number };
+export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string; art?: string };
+/** A song's words: plain, and timed lines (seconds) when known. */
+export type Lyrics = { plain: string; synced: { at: number; text: string }[]; instrumental: boolean; source: string };
 export type Repeat = "off" | "all" | "one";
 /** The sleep timer: when it stops (ms since 1970), or at the end of the song, or neither (off). */
 export type SleepView = { ends_at: number | null; end_of_song: boolean };
@@ -70,6 +72,7 @@ export const api = {
   /** 2 = the visualizer is on screen, 1 = only a progress bar, 0 = window hidden. */
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
+  lyricsGet: (track: QItem) => invoke<Lyrics | null>("lyrics_get", { track }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setSpeed: (speed: number) => invoke<Status>("set_speed", { speed }),
   /** Stop after `minutes`, or when this song ends, or (neither) turn the timer off. */

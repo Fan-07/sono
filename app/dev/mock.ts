@@ -140,6 +140,11 @@ mockIPC(
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
+      case "lyrics_get": return {
+        plain: "", instrumental: false, source: "LRCLIB",
+        synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
+          .map((text, i) => ({ at: 58 + i * 4, text })),
+      };
       case "set_speed": status.speed = a.speed; return status;
       case "sleep_get": return sleep;
       case "sleep_set":

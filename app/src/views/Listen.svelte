@@ -6,6 +6,7 @@
   import Cover from "../lib/Cover.svelte";
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
+  import Lyrics from "../lib/Lyrics.svelte";
   import VolumeControl from "../lib/VolumeControl.svelte";
   import SpeedControl from "../lib/SpeedControl.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
@@ -17,6 +18,9 @@
   import { zoomTo } from "../lib/zoom";
 
   let queueOpen = $state(false);
+  /** Lyrics in place of the visualizer (remembered). */
+  let showLyrics = $state(localStorage.getItem("sono.lyrics") === "on");
+  $effect(() => localStorage.setItem("sono.lyrics", showLyrics ? "on" : "off"));
   let fullBtn = $state<HTMLButtonElement>();
   const openFull = () => zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
   /** Phones: how far the song's name is being swiped (to skip). */
@@ -61,6 +65,11 @@
 <section class="listen" class:empty={!t} data-zoom="player">
   <div class="top">
     {#if t}<SleepControl drop="down" />{/if}
+    {#if t}
+      <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
+        <Icon name="lyrics" />
+      </button>
+    {/if}
     <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
       <Icon name="expand" />
     </button>
@@ -75,7 +84,7 @@
 
   <div class="stage">
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && showLyrics}<Lyrics track={t} {position} />{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
