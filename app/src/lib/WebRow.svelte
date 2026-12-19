@@ -10,7 +10,7 @@
   import * as fmt from "./format";
 
   let { t, onplay }: { t: WebTrack; onplay: () => void } = $props();
-  const current = $derived(app.status.track?.id === t.id);
+  const current = $derived(app.status.track?.id === t.id || (!!t.mine && app.status.track?.id === t.mine));
   const saved = $derived(web.saved.has(t.id));
   const saving = $derived(web.saving.has(t.id));
 </script>
@@ -25,7 +25,9 @@
       <span class="title">{t.title}</span>
       <span class="artist">{t.artist || "Unknown artist"}</span>
     </span>
-    {#if t.preview}
+    {#if t.mine}
+      <span class="src" title="You have this song: it plays your own file, in full">Your library</span>
+    {:else if t.preview}
       <span class="src" title={t.stream ? "No free library has the full song: this plays its first 30 seconds" : "No free library has this song, and it has no preview"}><span class="pv">{t.stream ? "Preview" : "Unavailable"}</span></span>
     {:else}
       <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}</span>
@@ -37,6 +39,8 @@
       <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Saved for offline" : "Download"} title={saved ? "Saved for offline" : saving ? "Downloading…" : "Download (free)"}>
         {#if saving}<span class="spin"></span>{:else}<Icon name={saved ? "check" : "save"} size={20} />{/if}
       </button>
+    {:else if t.mine}
+      <span class="icon-btn off done" title="Already in your library"><Icon name="check" size={20} /></span>
     {:else if t.preview}
       <span class="icon-btn off" title="Only a preview: nothing to download"><Icon name="stream" size={20} /></span>
     {:else}

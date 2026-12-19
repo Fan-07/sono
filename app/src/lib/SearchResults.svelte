@@ -124,7 +124,7 @@
             <button class="topcard" onclick={() => playTopSong(t)}>
               <Cover id={"web:" + t.id} size="96px" />
               <span class="tname">{t.title}</span>
-              <span class="tmeta"><span class="badge">Song</span>{t.artist}</span>
+              <span class="tmeta"><span class="badge">{t.mine ? "Your song" : "Song"}</span>{t.artist}</span>
               <span class="fab"><Icon name="play" size={22} /></span>
             </button>
           {:else if topLocal}

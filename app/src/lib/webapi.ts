@@ -12,6 +12,8 @@ export type WebTrack = {
   preview?: boolean;
   /** The released song itself (from the catalog, or a free copy matched to it). */
   canonical?: boolean;
+  /** Your own copy of the song (a library song id): it plays that file in full, not the preview. */
+  mine?: string | null;
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
 export type Sources = { audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
