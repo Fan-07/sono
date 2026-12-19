@@ -1032,8 +1032,19 @@ pub fn spotify_id(link: &str) -> Option<(String, String)> {
 
 fn spotify(link: &str) -> Result<Imported, String> {
     let (kind, id) = spotify_id(link).ok_or("that doesn't look like a Spotify playlist or album link")?;
-    let page = get(&format!("https://open.spotify.com/embed/{kind}/{}", enc(&id)), &["Accept-Language: en"]);
-    let embed = page.ok().and_then(|p| parse_spotify_embed(&String::from_utf8_lossy(&p)));
+    let page = get(&format!("https://open.spotify.com/embed/{kind}/{}", enc(&id)), &["Accept-Language: en"]).ok().map(|p| String::from_utf8_lossy(&p).into_owned());
+    let mut embed = page.as_deref().and_then(parse_spotify_embed);
+    // the embed page stops at 100 songs: read the rest the way Spotify's own player does
+    if kind == "playlist"
+        && let Some(e) = embed.as_mut()
+        && e.songs.len() >= SPOTIFY_EMBED_MAX
+        && let Some(token) = page.as_deref().and_then(spotify_embed_token)
+        && let Ok(all) = spotify_full_playlist(&id, &token)
+        && all.len() > e.songs.len()
+    {
+        e.songs = all;
+        return Ok(embed.unwrap());
+    }
     // the embed page stops at 100 songs: ask the shared index for the whole list
     if embed.as_ref().is_none_or(|e| e.songs.len() >= SPOTIFY_EMBED_MAX)
         && let Some((name, picture, songs)) = crate::catalog::spotify_list(&kind, &id)
@@ -1048,12 +1059,90 @@ fn spotify(link: &str) -> Result<Imported, String> {
     Ok(imported)
 }
 
+// Reading a whole Spotify playlist. Spotify's embed page lists only 100 songs, but it
+// carries the short-lived anonymous pass its own player uses; with it, the player's
+// "fetchPlaylist" query lists every song, 100 at a time. This is what Riff and other
+// free players do. It reads names only, never audio. It isn't a public API: if Spotify
+// changes it, this fails quietly and the import keeps the first 100 songs.
+const SPOTIFY_PATHFINDER: &str = "https://api-partner.spotify.com/pathfinder/v1/query";
+/// Which saved query to run (Spotify's own player sends this same id).
+const SPOTIFY_FETCH_PLAYLIST: &str = "8964e8eafb21aa992a7d951d256d83285c04be2105d209262901de70cb97584a";
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/// The anonymous pass in an embed page.
+pub fn spotify_embed_token(html: &str) -> Option<String> {
+    let start = html.find("id=\"__NEXT_DATA__\"")?;
+    let json_start = start + html[start..].find('>')? + 1;
+    let json_end = json_start + html[json_start..].find("</script>")?;
+    let v: Value = serde_json::from_str(&html[json_start..json_end]).ok()?;
+    let t = s(&v["props"]["pageProps"]["state"]["settings"]["session"]["accessToken"]);
+    let t = if t.is_empty() { find_key(&v, "accessToken").map(s).unwrap_or_default() } else { t };
+    (!t.is_empty()).then_some(t)
+}
+
+/// One page of the player's playlist query: its songs, and how many the playlist has.
+pub fn parse_pathfinder_page(v: &Value) -> Option<(Vec<Wanted>, usize)> {
+    let content = &v["data"]["playlistV2"]["content"];
+    let items = content["items"].as_array()?;
+    let total = content["totalCount"].as_u64().map_or(items.len(), |t| t as usize);
+    let songs = items
+        .iter()
+        .filter_map(|it| {
+            let t = if it["itemV2"]["data"].is_object() { &it["itemV2"]["data"] } else { &it["item"]["data"] };
+            let title = s(&t["name"]);
+            if title.is_empty() {
+                return None;
+            }
+            // the song's own artists; the album's when the song doesn't say
+            let names = |list: &Value| -> Vec<String> { list.as_array().map(|a| a.iter().map(|x| s(&x["profile"]["name"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default() };
+            let mut artists = names(&t["artists"]["items"]);
+            if artists.is_empty() {
+                artists = names(&t["albumOfTrack"]["artists"]["items"]);
+            }
+            let ms = [&t["trackDuration"]["totalMilliseconds"], &t["duration"]["totalMilliseconds"]].iter().map(|x| f(x)).find(|x| *x > 0.0).unwrap_or(0.0);
+            Some(Wanted { title, artist: artists.join(", "), album: s(&t["albumOfTrack"]["name"]), duration: ms / 1000.0, isrc: None })
+        })
+        .collect();
+    Some((songs, total))
+}
+
+fn spotify_full_playlist(id: &str, token: &str) -> Result<Vec<Wanted>, String> {
+    let auth = format!("Authorization: Bearer {token}");
+    let page = |offset: usize| -> Result<(Vec<Wanted>, usize), String> {
+        let body = serde_json::json!({
+            "variables": { "uri": format!("spotify:playlist:{id}"), "offset": offset, "limit": 100, "enableWatchFeedEntrypoint": true },
+            "operationName": "fetchPlaylist",
+            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": SPOTIFY_FETCH_PLAYLIST } }
+        });
+        let answer = crate::net::post_json_with(
+            SPOTIFY_PATHFINDER,
+            body.to_string().as_bytes(),
+            &[&auth, "Referer: https://open.spotify.com/", "Accept-Language: en"],
+            BROWSER_UA,
+            std::time::Duration::from_secs(15),
+        )?;
+        let v: Value = serde_json::from_slice(&answer).map_err(|_| "Spotify answered with something unexpected".to_string())?;
+        parse_pathfinder_page(&v).ok_or_else(|| "Spotify didn't list the songs".to_string())
+    };
+    let (mut songs, total) = page(0)?;
+    let mut guard = 0;
+    while songs.len() < total && guard < 100 {
+        guard += 1;
+        let (more, _) = page(songs.len())?;
+        if more.is_empty() {
+            break;
+        }
+        songs.extend(more);
+    }
+    Ok(songs)
+}
+
 /// The most songs Spotify's embed page lists.
 pub const SPOTIFY_EMBED_MAX: usize = 100;
 
 /// What to say when only the first 100 songs of a Spotify link could be read.
 pub fn spotify_cut_note() -> String {
-    "Spotify only shares the first 100 songs of a playlist link. To bring in all of them, export the playlist as a CSV at exportify.net and paste the file's contents here.".into()
+    "Spotify only let Sono read the first 100 songs this time. To bring in all of them, export the playlist as a CSV at exportify.net and paste the file's contents here.".into()
 }
 
 /// Spotify's embed player page carries the track list as JSON.
@@ -1186,7 +1275,9 @@ pub fn file_name_for(t: &WebTrack) -> String {
     let clean: String = base.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
-    format!("{}.mp3", if clean.is_empty() { "song" } else { &clean })
+    // Apple's previews are AAC in an MP4 box; everything else here is MP3
+    let ext = if t.source == "itunes" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a")) { "m4a" } else { "mp3" };
+    format!("{}.{ext}", if clean.is_empty() { "song" } else { &clean })
 }
 
 /// Write title, artist, album (and the cover, when given) into a downloaded file, so it
@@ -1455,6 +1546,25 @@ mod tests {
         assert_eq!(youtube_list_id("https://music.youtube.com/playlist?list=PLabc-_1&si=x").as_deref(), Some("PLabc-_1"));
         assert_eq!(youtube_list_id("https://music.youtube.com/browse/VLPLxyz?list=VLPLxyz").as_deref(), Some("PLxyz"));
         assert_eq!(youtube_list_id("https://www.youtube.com/watch?v=abc"), None);
+    }
+
+    #[test]
+    fn reads_whole_spotify_playlists() {
+        let html = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"settings":{"session":{"accessToken":"BQabc"}}}}}}</script>"#;
+        assert_eq!(spotify_embed_token(html).as_deref(), Some("BQabc"));
+        assert!(spotify_embed_token("<html></html>").is_none());
+        let page = serde_json::json!({"data": {"playlistV2": {"content": {"totalCount": 542, "items": [
+            {"itemV2": {"data": {"name": "911 / Mr. Lonely", "artists": {"items": [{"profile": {"name": "Tyler, The Creator"}}, {"profile": {"name": "Frank Ocean"}}]},
+                "albumOfTrack": {"name": "Flower Boy", "artists": {"items": [{"profile": {"name": "Tyler, The Creator"}}]}}, "trackDuration": {"totalMilliseconds": 255000}}}},
+            {"itemV2": {"data": {"name": "Alright", "albumOfTrack": {"name": "To Pimp A Butterfly", "artists": {"items": [{"profile": {"name": "Kendrick Lamar"}}]}}, "trackDuration": {"totalMilliseconds": 219000}}}},
+            {"itemV2": {"data": {}}}
+        ]}}}});
+        let (songs, total) = parse_pathfinder_page(&page).unwrap();
+        assert_eq!(total, 542);
+        assert_eq!(songs.len(), 2);
+        assert_eq!(songs[0], Wanted { title: "911 / Mr. Lonely".into(), artist: "Tyler, The Creator, Frank Ocean".into(), album: "Flower Boy".into(), duration: 255.0, isrc: None });
+        assert_eq!(songs[1].artist, "Kendrick Lamar", "the album's artist when the song names none");
+        assert!(parse_pathfinder_page(&serde_json::json!({"errors": []})).is_none());
     }
 
     #[test]

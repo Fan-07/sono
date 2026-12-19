@@ -86,11 +86,18 @@ pub fn open(url: &str, user_agent: &str) -> Result<(Box<dyn Read + Send>, Option
 
 /// POST a JSON body and read the answer.
 pub fn post_json(url: &str, body: &[u8], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut res = agent()
-        .post(url)
-        .header("User-Agent", user_agent)
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
+    post_json_with(url, body, &[], user_agent, timeout)
+}
+
+/// `post_json` with extra "Name: value" headers.
+pub fn post_json_with(url: &str, body: &[u8], headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut req = agent().post(url).header("User-Agent", user_agent).header("Content-Type", "application/json").header("Accept", "application/json");
+    for h in headers {
+        if let Some((k, v)) = h.split_once(':') {
+            req = req.header(k.trim(), v.trim());
+        }
+    }
+    let mut res = req
         .config()
         .timeout_global(Some(timeout))
         .build()

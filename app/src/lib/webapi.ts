@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer";
+export type Source = "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
@@ -49,7 +49,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview" };
+export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview", itunes: "Preview" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
