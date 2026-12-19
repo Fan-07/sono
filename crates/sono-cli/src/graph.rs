@@ -23,12 +23,20 @@ const LOG_MIN_HZ: f64 = 30.0;
 /// Frequency at vertical position `y` (0 = top) of `h` rows.
 fn freq_at(y: f64, h: f64, max_hz: f64, log: bool) -> f64 {
     let t = 1.0 - y / h;
-    if log { LOG_MIN_HZ * (max_hz / LOG_MIN_HZ).powf(t) } else { max_hz * t }
+    if log {
+        LOG_MIN_HZ * (max_hz / LOG_MIN_HZ).powf(t)
+    } else {
+        max_hz * t
+    }
 }
 
 /// Row (0 = top, fractional) where `hz` sits.
 fn row_of(hz: f64, h: f64, max_hz: f64, log: bool) -> f64 {
-    let t = if log { (hz.max(LOG_MIN_HZ) / LOG_MIN_HZ).ln() / (max_hz / LOG_MIN_HZ).ln() } else { hz / max_hz };
+    let t = if log {
+        (hz.max(LOG_MIN_HZ) / LOG_MIN_HZ).ln() / (max_hz / LOG_MIN_HZ).ln()
+    } else {
+        hz / max_hz
+    };
     (1.0 - t) * h
 }
 
@@ -59,18 +67,34 @@ fn grid(sg: &Spectrogram, w: usize, h: usize, log: bool) -> Vec<f32> {
 
 fn nice_time_step(span: f64, max_ticks: usize) -> f64 {
     let raw = span / max_ticks.max(1) as f64;
-    [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
-        .into_iter()
-        .find(|&s| s >= raw)
-        .unwrap_or(1200.0)
+    [
+        0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0,
+    ]
+    .into_iter()
+    .find(|&s| s >= raw)
+    .unwrap_or(1200.0)
 }
 
 fn freq_ticks(max_hz: f64, log: bool) -> Vec<f64> {
     if log {
-        [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0].into_iter().filter(|&f| f < max_hz * 0.97).collect()
+        [
+            50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0,
+        ]
+        .into_iter()
+        .filter(|&f| f < max_hz * 0.97)
+        .collect()
     } else {
-        let step = if max_hz > 15000.0 { 4000.0 } else if max_hz > 6000.0 { 2000.0 } else { 1000.0 };
-        (1..).map(|i| i as f64 * step).take_while(|&f| f < max_hz * 0.97).collect()
+        let step = if max_hz > 15000.0 {
+            4000.0
+        } else if max_hz > 6000.0 {
+            2000.0
+        } else {
+            1000.0
+        };
+        (1..)
+            .map(|i| i as f64 * step)
+            .take_while(|&f| f < max_hz * 0.97)
+            .collect()
     }
 }
 
@@ -81,7 +105,11 @@ fn status_line(found: &[Found]) -> String {
             "hidden message · {} · {}{}",
             fmt_bytes(f.bytes),
             if f.encrypted { "locked" } else { "open" },
-            if found.len() > 1 { format!(" · {} copies", found.len()) } else { String::new() }
+            if found.len() > 1 {
+                format!(" · {} copies", found.len())
+            } else {
+                String::new()
+            }
         ),
     }
 }
@@ -90,7 +118,12 @@ pub fn run(a: GraphArgs) -> Result<()> {
     let audio = audio::decode(&a.file)?;
     let mono = audio.mono();
     let found = stego::scan_mono(&mono, audio.sample_rate);
-    let name = a.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = a
+        .file
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     match &a.out {
         Some(out) => {
             let (w, h) = a
@@ -99,8 +132,20 @@ pub fn run(a: GraphArgs) -> Result<()> {
                 .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
                 .filter(|&(w, h)| (400..=8000).contains(&w) && (300..=8000).contains(&h))
                 .context("--size must look like 1600x900 (400–8000 wide, 300–8000 tall)")?;
-            let img = render_png(&mono, audio.sample_rate, &found, &name, Png { w, h, log: a.log, light: a.light });
-            img.save(out).with_context(|| format!("saving {}", out.display()))?;
+            let img = render_png(
+                &mono,
+                audio.sample_rate,
+                &found,
+                &name,
+                Png {
+                    w,
+                    h,
+                    log: a.log,
+                    light: a.light,
+                },
+            );
+            img.save(out)
+                .with_context(|| format!("saving {}", out.display()))?;
             eprintln!("  saved {}", out.display());
             Ok(())
         }
@@ -129,7 +174,19 @@ type ViewKey = (f64, f64, u16, u16, bool);
 
 fn viewer(mono: &[f32], sr: u32, found: Vec<Found>, name: &str, log: bool) -> Result<()> {
     let duration = mono.len() as f64 / sr as f64;
-    let mut v = Viewer { mono, sr, found, name: name.into(), t0: 0.0, t1: duration, log, duration, asking: None, message: None, cache: None };
+    let mut v = Viewer {
+        mono,
+        sr,
+        found,
+        name: name.into(),
+        t0: 0.0,
+        t1: duration,
+        log,
+        duration,
+        asking: None,
+        message: None,
+        cache: None,
+    };
     let mut term = ratatui::init();
     let r = (|| -> Result<()> {
         loop {
@@ -140,7 +197,9 @@ fn viewer(mono: &[f32], sr: u32, found: Vec<Found>, name: &str, log: bool) -> Re
             if !event::poll(Duration::from_millis(250))? {
                 continue;
             }
-            let Event::Key(k) = event::read()? else { continue };
+            let Event::Key(k) = event::read()? else {
+                continue;
+            };
             if k.kind == KeyEventKind::Release {
                 continue;
             }
@@ -208,7 +267,10 @@ impl Viewer<'_> {
         self.message = Some(match stego::reveal_mono(self.mono, self.sr, pass) {
             Ok(r) => match r.payload {
                 Payload::Text(t) => t,
-                Payload::File { name, data } => format!("A hidden file: {name} ({}).\nSave it with: sono reveal <this file>", fmt_bytes(data.len())),
+                Payload::File { name, data } => format!(
+                    "A hidden file: {name} ({}).\nSave it with: sono reveal <this file>",
+                    fmt_bytes(data.len())
+                ),
             },
             Err(Error::WrongPassphrase) => "Wrong passphrase.".into(),
             Err(e) => format!("{e}."),
@@ -222,20 +284,45 @@ impl Viewer<'_> {
         }
         let left = 7u16;
         let right = 9u16;
-        let plot = Rect { x: area.x + left, y: area.y + 2, width: area.width - left - right, height: area.height - 5 };
+        let plot = Rect {
+            x: area.x + left,
+            y: area.y + 2,
+            width: area.width - left - right,
+            height: area.height - 5,
+        };
         let max_hz = self.sr as f64 / 2.0;
 
         // header
         buf.set_string(area.x + 1, area.y, "●", Style::default().fg(red()));
-        buf.set_string(area.x + 3, area.y, &self.name, Style::default().add_modifier(Modifier::BOLD));
+        buf.set_string(
+            area.x + 3,
+            area.y,
+            &self.name,
+            Style::default().add_modifier(Modifier::BOLD),
+        );
         let st = status_line(&self.found);
-        buf.set_string(area.x + area.width - st.chars().count() as u16 - 1, area.y, &st, Style::default().fg(if self.found.is_empty() { dim() } else { red() }));
+        buf.set_string(
+            area.x + area.width - st.chars().count() as u16 - 1,
+            area.y,
+            &st,
+            Style::default().fg(if self.found.is_empty() { dim() } else { red() }),
+        );
 
         // the spectrogram, two rows per cell
         let key = (self.t0, self.t1, plot.width, plot.height, self.log);
         if self.cache.as_ref().map(|c| c.0) != Some(key) {
-            let sg = spectrogram(self.mono, self.sr, self.t0, self.t1, 2048, plot.width as usize);
-            self.cache = Some((key, grid(&sg, plot.width as usize, plot.height as usize * 2, self.log)));
+            let sg = spectrogram(
+                self.mono,
+                self.sr,
+                self.t0,
+                self.t1,
+                2048,
+                plot.width as usize,
+            );
+            self.cache = Some((
+                key,
+                grid(&sg, plot.width as usize, plot.height as usize * 2, self.log),
+            ));
         }
         let g = &self.cache.as_ref().unwrap().1;
         let w = plot.width as usize;
@@ -244,7 +331,9 @@ impl Viewer<'_> {
                 let top = g[(2 * y) * w + x];
                 let bot = g[(2 * y + 1) * w + x];
                 if let Some(c) = buf.cell_mut((plot.x + x as u16, plot.y + y as u16)) {
-                    c.set_char('▀').set_fg(rgb(colormap::dark(top))).set_bg(rgb(colormap::dark(bot)));
+                    c.set_char('▀')
+                        .set_fg(rgb(colormap::dark(top)))
+                        .set_bg(rgb(colormap::dark(bot)));
                 }
             }
         }
@@ -257,8 +346,11 @@ impl Viewer<'_> {
             if xb < 0.0 || xa >= w as f64 {
                 continue;
             }
-            let ya = (row_of(f.high_hz + 80.0, plot.height as f64 * 2.0, max_hz, self.log) / 2.0).floor() as i32 - 1;
-            let yb = (row_of(f.low_hz - 80.0, plot.height as f64 * 2.0, max_hz, self.log) / 2.0).ceil() as i32;
+            let ya = (row_of(f.high_hz + 80.0, plot.height as f64 * 2.0, max_hz, self.log) / 2.0)
+                .floor() as i32
+                - 1;
+            let yb = (row_of(f.low_hz - 80.0, plot.height as f64 * 2.0, max_hz, self.log) / 2.0)
+                .ceil() as i32;
             for x in (xa.max(0.0) as usize)..(xb.min(w as f64) as usize) {
                 for yy in [ya, yb] {
                     if yy >= 0
@@ -266,7 +358,9 @@ impl Viewer<'_> {
                         && x % 2 == 0
                         && let Some(c) = buf.cell_mut((plot.x + x as u16, plot.y + yy as u16))
                     {
-                        c.set_char('┄').set_fg(red()).set_bg(ratatui::style::Color::Reset);
+                        c.set_char('┄')
+                            .set_fg(red())
+                            .set_bg(ratatui::style::Color::Reset);
                     }
                 }
             }
@@ -278,10 +372,20 @@ impl Viewer<'_> {
             let y = (row_of(f, ph * 2.0, max_hz, self.log) / 2.0) as u16;
             if y < plot.height {
                 let l = fmt_hz(f);
-                buf.set_string(plot.x - 1 - l.len() as u16, plot.y + y, &l, Style::default().fg(dim()));
+                buf.set_string(
+                    plot.x - 1 - l.len() as u16,
+                    plot.y + y,
+                    &l,
+                    Style::default().fg(dim()),
+                );
             }
         }
-        buf.set_string(area.x + 1, plot.y + plot.height - 1, "Hz", Style::default().fg(faint()));
+        buf.set_string(
+            area.x + 1,
+            plot.y + plot.height - 1,
+            "Hz",
+            Style::default().fg(faint()),
+        );
 
         // time axis
         let step = nice_time_step(span, (plot.width / 10) as usize);
@@ -289,7 +393,13 @@ impl Viewer<'_> {
         let ty = plot.y + plot.height;
         while t <= self.t1 {
             let x = plot.x + ((t - self.t0) / span * w as f64) as u16;
-            let l = fmt_time(t) + if step < 1.0 { format!(".{}", ((t.fract() * 10.0).round() as u32) % 10) } else { String::new() }.as_str();
+            let l = fmt_time(t)
+                + if step < 1.0 {
+                    format!(".{}", ((t.fract() * 10.0).round() as u32) % 10)
+                } else {
+                    String::new()
+                }
+                .as_str();
             if x + (l.len() as u16) < plot.x + plot.width + 3 {
                 buf.set_string(x, ty, "╵", Style::default().fg(faint()));
                 buf.set_string(x, ty + 1, &l, Style::default().fg(dim()));
@@ -301,29 +411,67 @@ impl Viewer<'_> {
         let bx = plot.x + plot.width + 2;
         for y in 0..plot.height {
             let lv = 1.0 - y as f32 / (plot.height - 1) as f32;
-            buf.set_string(bx, plot.y + y, "██", Style::default().fg(rgb(colormap::dark(lv))));
+            buf.set_string(
+                bx,
+                plot.y + y,
+                "██",
+                Style::default().fg(rgb(colormap::dark(lv))),
+            );
         }
         buf.set_string(bx + 3, plot.y, "0", Style::default().fg(dim()));
-        buf.set_string(bx + 3, plot.y + plot.height - 1, "-100", Style::default().fg(dim()));
-        buf.set_string(bx + 3, plot.y + plot.height / 2, "dB", Style::default().fg(faint()));
+        buf.set_string(
+            bx + 3,
+            plot.y + plot.height - 1,
+            "-100",
+            Style::default().fg(dim()),
+        );
+        buf.set_string(
+            bx + 3,
+            plot.y + plot.height / 2,
+            "dB",
+            Style::default().fg(faint()),
+        );
 
         // footer
-        let keys = if self.found.is_empty() { "← → move   ↑ ↓ zoom   l log scale   q quit" } else { "r read   ← → move   ↑ ↓ zoom   l log scale   q quit" };
-        buf.set_string(area.x + 1, area.y + area.height - 1, keys, Style::default().fg(faint()));
+        let keys = if self.found.is_empty() {
+            "← → move   ↑ ↓ zoom   l log scale   q quit"
+        } else {
+            "r read   ← → move   ↑ ↓ zoom   l log scale   q quit"
+        };
+        buf.set_string(
+            area.x + 1,
+            area.y + area.height - 1,
+            keys,
+            Style::default().fg(faint()),
+        );
 
         if let Some(input) = &self.asking {
             let r = centered(area, 44, 5);
             Clear.render(r, buf);
-            Paragraph::new(format!("\n  Passphrase  {}", "•".repeat(input.chars().count())))
-                .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(red())))
-                .render(r, buf);
+            Paragraph::new(format!(
+                "\n  Passphrase  {}",
+                "•".repeat(input.chars().count())
+            ))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(red())),
+            )
+            .render(r, buf);
         } else if let Some(m) = &self.message {
             let lines = m.lines().count() as u16 + m.len() as u16 / 50;
             let r = centered(area, 60, (lines + 4).min(area.height - 2));
             Clear.render(r, buf);
             Paragraph::new(format!("\n{m}"))
                 .wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(faint())).padding(ratatui::widgets::Padding::horizontal(2)))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(Style::default().fg(faint()))
+                        .padding(ratatui::widgets::Padding::horizontal(2)),
+                )
                 .render(r, buf);
         }
     }
@@ -332,7 +480,12 @@ impl Viewer<'_> {
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
-    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
+    Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    }
 }
 
 // ---------------------------------------------------------------- PNG
@@ -352,7 +505,11 @@ fn dot_text(img: &mut RgbImage, text: &str, x: i32, y: i32, scale: i32, color: [
                 for dx in -scale..=scale {
                     if (dx * dx + dy * dy) as f32 <= r2 {
                         let (px, py) = (cx + dx, cy + dy);
-                        if px >= 0 && py >= 0 && (px as u32) < img.width() && (py as u32) < img.height() {
+                        if px >= 0
+                            && py >= 0
+                            && (px as u32) < img.width()
+                            && (py as u32) < img.height()
+                        {
                             img.put_pixel(px as u32, py as u32, Rgb(color));
                         }
                     }
@@ -378,11 +535,20 @@ pub struct Png {
 pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) -> RgbImage {
     let Png { w, h, log, light } = png;
     let (bg, fg, muted, line) = if light {
-        ([250, 250, 250], [20, 20, 22], [130, 130, 136], [210, 210, 214])
+        (
+            [250, 250, 250],
+            [20, 20, 22],
+            [130, 130, 136],
+            [210, 210, 214],
+        )
     } else {
         ([8, 8, 9], [236, 236, 236], [120, 120, 126], [44, 44, 48])
     };
-    let cmap = if light { colormap::light } else { colormap::dark };
+    let cmap = if light {
+        colormap::light
+    } else {
+        colormap::dark
+    };
     let accent = if light { [215, 25, 33] } else { [255, 59, 48] };
     let mut img = RgbImage::from_pixel(w, h, Rgb(bg));
     let s = (w as i32 / 800).max(2); // dot size for labels
@@ -396,7 +562,11 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
     let g = grid(&sg, pw as usize, ph as usize, log);
     for y in 0..ph {
         for x in 0..pw {
-            img.put_pixel((ml + x) as u32, (mt + y) as u32, Rgb(cmap(g[(y * pw + x) as usize])));
+            img.put_pixel(
+                (ml + x) as u32,
+                (mt + y) as u32,
+                Rgb(cmap(g[(y * pw + x) as usize])),
+            );
         }
     }
 
@@ -404,7 +574,14 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
     dot_text(&mut img, &name.to_uppercase(), ml, mt - 12 * s, s + 1, fg);
     let st = status_line(found).to_uppercase();
     let sw = text_width(&st, s);
-    dot_text(&mut img, &st, ml + pw - sw, mt - 10 * s, s, if found.is_empty() { muted } else { accent });
+    dot_text(
+        &mut img,
+        &st,
+        ml + pw - sw,
+        mt - 10 * s,
+        s,
+        if found.is_empty() { muted } else { accent },
+    );
 
     // axes
     for x in ml..ml + pw {
@@ -416,7 +593,14 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
     for f in freq_ticks(max_hz, log) {
         let y = mt + row_of(f, ph as f64, max_hz, log) as i32;
         let l = fmt_hz(f).to_uppercase();
-        dot_text(&mut img, &l, ml - 8 - text_width(&l, s), y - 7 * s / 2, s, muted);
+        dot_text(
+            &mut img,
+            &l,
+            ml - 8 - text_width(&l, s),
+            y - 7 * s / 2,
+            s,
+            muted,
+        );
         for x in ml - 5..ml - 1 {
             img.put_pixel(x as u32, y as u32, Rgb(line));
         }
@@ -431,7 +615,14 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
         }
         let l = fmt_time(t);
         let lw = text_width(&l, s);
-        dot_text(&mut img, &l, (x - lw / 2).clamp(ml, ml + pw - lw), mt + ph + 10, s, muted);
+        dot_text(
+            &mut img,
+            &l,
+            (x - lw / 2).clamp(ml, ml + pw - lw),
+            mt + ph + 10,
+            s,
+            muted,
+        );
         t += step;
     }
 
@@ -445,7 +636,14 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
     }
     dot_text(&mut img, "0", bx + 3 * s + 6, mt, s, muted);
     dot_text(&mut img, "-100", bx + 3 * s + 6, mt + ph - 7 * s, s, muted);
-    dot_text(&mut img, "DB", bx + 3 * s + 6, mt + ph / 2 - 3 * s, s, muted);
+    dot_text(
+        &mut img,
+        "DB",
+        bx + 3 * s + 6,
+        mt + ph / 2 - 3 * s,
+        s,
+        muted,
+    );
 
     // hidden frames: dotted red outline
     for f in found {
@@ -474,4 +672,3 @@ pub fn render_png(mono: &[f32], sr: u32, found: &[Found], name: &str, png: Png) 
     }
     img
 }
-

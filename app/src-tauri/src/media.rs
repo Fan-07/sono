@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+use souvlaki::{
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+    SeekDirection,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::{go_next, go_prev};
@@ -16,31 +19,36 @@ use crate::state::{self, AppState};
 pub fn spawn(app: AppHandle) {
     // the window handle is only needed on Windows; carried as a number so it can cross threads
     #[cfg(windows)]
-    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
+    let hwnd = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as usize);
     #[cfg(not(windows))]
     let hwnd: Option<usize> = None;
 
-    let _ = std::thread::Builder::new().name("sono-media".into()).spawn(move || {
-        let mut controls = match MediaControls::new(config(hwnd)) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("sono: media controls unavailable: {e:?}");
+    let _ = std::thread::Builder::new()
+        .name("sono-media".into())
+        .spawn(move || {
+            let mut controls = match MediaControls::new(config(hwnd)) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("sono: media controls unavailable: {e:?}");
+                    return;
+                }
+            };
+            let handler_app = app.clone();
+            let attached = on_controls(&app, &mut controls, move |c| {
+                if let Err(e) = c.attach(move |event| handle(&handler_app, event)) {
+                    eprintln!("sono: media controls unavailable: {e:?}");
+                    return false;
+                }
+                true
+            });
+            if attached == Some(false) {
                 return;
             }
-        };
-        let handler_app = app.clone();
-        let attached = on_controls(&app, &mut controls, move |c| {
-            if let Err(e) = c.attach(move |event| handle(&handler_app, event)) {
-                eprintln!("sono: media controls unavailable: {e:?}");
-                return false;
-            }
-            true
+            run(&app, &mut controls);
         });
-        if attached == Some(false) {
-            return;
-        }
-        run(&app, &mut controls);
-    });
 }
 
 fn config(hwnd: Option<usize>) -> PlatformConfig<'static> {
@@ -58,7 +66,11 @@ fn config(hwnd: Option<usize>) -> PlatformConfig<'static> {
 /// would quietly pile up a little memory every second). So there `f` is handed over to the
 /// main thread and this returns None straight away; elsewhere it runs right here.
 #[cfg(target_os = "macos")]
-fn on_controls<R: Send + 'static>(app: &AppHandle, _: &mut MediaControls, f: impl FnOnce(&mut MediaControls) -> R + Send + 'static) -> Option<R> {
+fn on_controls<R: Send + 'static>(
+    app: &AppHandle,
+    _: &mut MediaControls,
+    f: impl FnOnce(&mut MediaControls) -> R + Send + 'static,
+) -> Option<R> {
     let _ = app.run_on_main_thread(move || {
         // a Mac's controls hold nothing of their own (the system keeps it all), so a fresh
         // handle on the main thread talks to the very same Now Playing entry
@@ -70,7 +82,11 @@ fn on_controls<R: Send + 'static>(app: &AppHandle, _: &mut MediaControls, f: imp
 }
 
 #[cfg(not(target_os = "macos"))]
-fn on_controls<R: Send + 'static>(_: &AppHandle, controls: &mut MediaControls, f: impl FnOnce(&mut MediaControls) -> R + Send + 'static) -> Option<R> {
+fn on_controls<R: Send + 'static>(
+    _: &AppHandle,
+    controls: &mut MediaControls,
+    f: impl FnOnce(&mut MediaControls) -> R + Send + 'static,
+) -> Option<R> {
     Some(f(controls))
 }
 
@@ -102,7 +118,9 @@ fn handle(app: &AppHandle, event: MediaControlEvent) {
             return;
         }
         MediaControlEvent::Seek(dir) => engine.seek_to(nudge(engine.position(), dir, 10.0)),
-        MediaControlEvent::SeekBy(dir, by) => engine.seek_to(nudge(engine.position(), dir, by.as_secs_f64())),
+        MediaControlEvent::SeekBy(dir, by) => {
+            engine.seek_to(nudge(engine.position(), dir, by.as_secs_f64()))
+        }
         MediaControlEvent::SetPosition(MediaPosition(at)) => engine.seek_to(at.as_secs_f64()),
         MediaControlEvent::Raise => {
             if let Some(w) = app.get_webview_window("main") {
@@ -128,7 +146,11 @@ fn nudge(position: f64, dir: SeekDirection, by: f64) -> f64 {
 /// paused/resumed or the position jumps, and the position once a second while playing (Linux
 /// widgets ask for it rather than counting along).
 fn run(app: &AppHandle, controls: &mut MediaControls) {
-    let covers = app.path().app_cache_dir().ok().map(|d| d.join("now-playing"));
+    let covers = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|d| d.join("now-playing"));
     let mut shown_track: Option<String> = None;
     let mut shown_cover: Option<PathBuf> = None;
     let mut shown_playing: Option<bool> = None;
@@ -150,7 +172,9 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
                 let _ = std::fs::remove_file(old);
             }
             let meta = s.track.as_ref().map(|t| {
-                shown_cover = covers.as_ref().and_then(|dir| write_cover(dir, &t.id, &t.path));
+                shown_cover = covers
+                    .as_ref()
+                    .and_then(|dir| write_cover(dir, &t.id, &t.path));
                 Meta {
                     title: t.title.clone(),
                     artist: t.artist.clone(),
@@ -189,7 +213,12 @@ fn run(app: &AppHandle, controls: &mut MediaControls) {
                 let _ = c.set_playback(playback);
             });
         }
-        expected = s.position + if s.playing { tick.as_secs_f64() * s.speed } else { 0.0 };
+        expected = s.position
+            + if s.playing {
+                tick.as_secs_f64() * s.speed
+            } else {
+                0.0
+            };
     }
 }
 
@@ -206,7 +235,11 @@ struct Meta {
 fn write_cover(dir: &std::path::Path, id: &str, track: &std::path::Path) -> Option<PathBuf> {
     let jpeg = sono_core::library::cover_thumb(track, 512)?;
     std::fs::create_dir_all(dir).ok()?;
-    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(32)
+        .collect();
     let path = dir.join(format!("{safe}.jpg"));
     std::fs::write(&path, jpeg).ok()?;
     Some(path)
@@ -214,12 +247,18 @@ fn write_cover(dir: &std::path::Path, id: &str, track: &std::path::Path) -> Opti
 
 fn file_url(p: &std::path::Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
-    let s = if s.starts_with('/') { s } else { format!("/{s}") };
+    let s = if s.starts_with('/') {
+        s
+    } else {
+        format!("/{s}")
+    };
     // spaces and other odd characters must be escaped in a URL
     let mut out = String::from("file://");
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' | b':' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' | b':' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -232,8 +271,14 @@ mod tests {
 
     #[test]
     fn file_urls_are_escaped() {
-        assert_eq!(file_url(std::path::Path::new("/home/a b/c.jpg")), "file:///home/a%20b/c.jpg");
-        assert_eq!(file_url(std::path::Path::new("C:\\Users\\x\\c.jpg")), "file:///C:/Users/x/c.jpg");
+        assert_eq!(
+            file_url(std::path::Path::new("/home/a b/c.jpg")),
+            "file:///home/a%20b/c.jpg"
+        );
+        assert_eq!(
+            file_url(std::path::Path::new("C:\\Users\\x\\c.jpg")),
+            "file:///C:/Users/x/c.jpg"
+        );
     }
 
     #[test]

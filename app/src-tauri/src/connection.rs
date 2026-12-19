@@ -6,13 +6,13 @@
 //! one, and keeps a quiet eye on the connection in the background until it's back
 //! (`sono://online` = true), so screens like Discover can pick up where they left off.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
-use crate::commands::{blocking, Fail};
+use crate::commands::{Fail, blocking};
 
 static ONLINE: AtomicBool = AtomicBool::new(true);
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -70,24 +70,26 @@ fn watch(app: &AppHandle) {
         return;
     }
     let app = app.clone();
-    let spawned = std::thread::Builder::new().name("sono-online-watch".into()).spawn(move || {
-        loop {
-            std::thread::sleep(WATCH_EVERY);
-            if is_online() {
-                break; // something else already saw it come back
+    let spawned = std::thread::Builder::new()
+        .name("sono-online-watch".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(WATCH_EVERY);
+                if is_online() {
+                    break; // something else already saw it come back
+                }
+                if sono_core::reach::online(CHECK_TIMEOUT) {
+                    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), true));
+                    set(&app, true);
+                    break;
+                }
             }
-            if sono_core::reach::online(CHECK_TIMEOUT) {
-                *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), true));
-                set(&app, true);
-                break;
+            WATCHING.store(false, Ordering::SeqCst);
+            // it may have dropped again in the moment between the last look and now
+            if !is_online() {
+                watch(&app);
             }
-        }
-        WATCHING.store(false, Ordering::SeqCst);
-        // it may have dropped again in the moment between the last look and now
-        if !is_online() {
-            watch(&app);
-        }
-    });
+        });
     if spawned.is_err() {
         WATCHING.store(false, Ordering::SeqCst);
     }

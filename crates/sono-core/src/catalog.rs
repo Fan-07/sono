@@ -313,6 +313,22 @@ pub fn resolve_stream(url: &str) -> Result<String, String> {
     }
 }
 
+/// A whole Spotify playlist or album, read by the shared index (Spotify's embed page,
+/// which Sono reads otherwise, only lists the first 100 songs). `None` when the index
+/// can't read it.
+pub fn spotify_list(kind: &str, id: &str) -> Option<(String, Option<String>, Vec<Want>)> {
+    let v = shared(&format!("/spotify?kind={}&id={}", enc(kind), enc(id)))?;
+    let songs: Vec<Want> = serde_json::from_value(v["songs"].clone()).ok()?;
+    if songs.is_empty() {
+        return None;
+    }
+    Some((
+        s(&v["name"]),
+        Some(s(&v["picture"])).filter(|p| p.starts_with("http")),
+        songs,
+    ))
+}
+
 /// A song asked for by name (from a playlist, say).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

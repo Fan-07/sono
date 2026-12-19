@@ -17,7 +17,7 @@ use sono_core::online::WebTrack;
 use sono_core::search::{self, ArtistHit, Taste};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::commands::{fail, Fail};
+use crate::commands::{Fail, fail};
 use crate::state::QItem;
 
 type Res<T> = Result<T, Fail>;
@@ -44,7 +44,10 @@ impl SearchEntry {
     fn key(&self) -> String {
         match (self.kind.as_str(), &self.track, &self.artist, &self.local) {
             ("song", Some(t), _, _) => format!("song:{}", t.id),
-            ("artist", _, Some(a), _) => format!("artist:{}", a.id.clone().unwrap_or_else(|| search::squash(&a.name))),
+            ("artist", _, Some(a), _) => format!(
+                "artist:{}",
+                a.id.clone().unwrap_or_else(|| search::squash(&a.name))
+            ),
             ("local", _, _, Some(id)) => format!("local:{id}"),
             _ => format!("query:{}", search::fold(&self.text)),
         }
@@ -73,14 +76,22 @@ pub struct History {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl History {
     pub fn new(data_dir: &Path) -> History {
         let path = data_dir.join("history.json");
-        let data = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        History { data: Mutex::new(data), path }
+        let data = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        History {
+            data: Mutex::new(data),
+            path,
+        }
     }
 
     fn save(&self, d: &Data) {
@@ -125,7 +136,14 @@ impl History {
             Some(i) => d.played.remove(i).plays,
             None => 0,
         };
-        d.played.insert(0, Played { item: item.clone(), plays: plays.saturating_add(1), last: now() });
+        d.played.insert(
+            0,
+            Played {
+                item: item.clone(),
+                plays: plays.saturating_add(1),
+                last: now(),
+            },
+        );
         self.save(&d);
     }
 
@@ -166,12 +184,22 @@ impl History {
     /// cache (they're the ones that can play).
     pub fn played_web(&self, offline: bool) -> Vec<WebTrack> {
         let d = self.data.lock().unwrap();
-        d.played.iter().filter(|p| p.item.url.is_some() && (!offline || p.item.path.exists())).map(|p| as_web(&p.item)).collect()
+        d.played
+            .iter()
+            .filter(|p| p.item.url.is_some() && (!offline || p.item.path.exists()))
+            .map(|p| as_web(&p.item))
+            .collect()
     }
 
     /// Cover art of an online song you've played.
     pub fn art_of(&self, id: &str) -> Option<String> {
-        self.data.lock().unwrap().played.iter().find(|p| p.item.id == id).and_then(|p| p.item.art.clone())
+        self.data
+            .lock()
+            .unwrap()
+            .played
+            .iter()
+            .find(|p| p.item.id == id)
+            .and_then(|p| p.item.art.clone())
     }
 }
 
@@ -238,11 +266,21 @@ pub fn recent_forget(h: State<'_, History>, id: Option<String>) -> Vec<Played> {
 /// Play from the recently played list. Songs whose files are gone, and online songs that
 /// aren't cached while there's no internet, are skipped when their turn comes.
 #[tauri::command]
-pub async fn recent_play(app: AppHandle, ids: Vec<String>, start: usize) -> Res<crate::state::Status> {
+pub async fn recent_play(
+    app: AppHandle,
+    ids: Vec<String>,
+    start: usize,
+) -> Res<crate::state::Status> {
     let items: Vec<QItem> = {
         let h = app.state::<History>();
         let all = h.recent();
-        ids.iter().filter_map(|id| all.iter().find(|p| &p.item.id == id).map(|p| p.item.clone())).collect()
+        ids.iter()
+            .filter_map(|id| {
+                all.iter()
+                    .find(|p| &p.item.id == id)
+                    .map(|p| p.item.clone())
+            })
+            .collect()
     };
     if items.is_empty() {
         return Err(fail("nothing to play"));
@@ -279,16 +317,36 @@ mod tests {
     fn searches_are_kept_newest_first_once_each() {
         let d = tmp("s");
         let h = History::new(&d);
-        h.add_search(SearchEntry { kind: "query".into(), text: "Radiohead".into(), ..Default::default() });
-        h.add_search(SearchEntry { kind: "query".into(), text: "kito".into(), ..Default::default() });
-        h.add_search(SearchEntry { kind: "query".into(), text: "radiohead ".into(), ..Default::default() });
-        h.add_search(SearchEntry { kind: "query".into(), text: "r".into(), ..Default::default() });
+        h.add_search(SearchEntry {
+            kind: "query".into(),
+            text: "Radiohead".into(),
+            ..Default::default()
+        });
+        h.add_search(SearchEntry {
+            kind: "query".into(),
+            text: "kito".into(),
+            ..Default::default()
+        });
+        h.add_search(SearchEntry {
+            kind: "query".into(),
+            text: "radiohead ".into(),
+            ..Default::default()
+        });
+        h.add_search(SearchEntry {
+            kind: "query".into(),
+            text: "r".into(),
+            ..Default::default()
+        });
         let texts: Vec<String> = h.searches().into_iter().map(|e| e.text).collect();
         assert_eq!(texts, ["radiohead ", "kito"]);
         // and they survive a restart
         let h2 = History::new(&d);
         assert_eq!(h2.searches().len(), 2);
-        h2.remove_search(&SearchEntry { kind: "query".into(), text: "KITO".into(), ..Default::default() });
+        h2.remove_search(&SearchEntry {
+            kind: "query".into(),
+            text: "KITO".into(),
+            ..Default::default()
+        });
         assert_eq!(h2.searches().len(), 1);
         h2.clear_searches();
         assert!(History::new(&d).searches().is_empty());
@@ -303,7 +361,12 @@ mod tests {
         h.played(&q("audius:2", "Other"));
         h.played(&q("audius:1", "Kito"));
         let r = h.recent();
-        assert_eq!(r.iter().map(|p| (p.item.id.as_str(), p.plays)).collect::<Vec<_>>(), [("audius:1", 2), ("audius:2", 1)]);
+        assert_eq!(
+            r.iter()
+                .map(|p| (p.item.id.as_str(), p.plays))
+                .collect::<Vec<_>>(),
+            [("audius:1", 2), ("audius:2", 1)]
+        );
         let t = h.taste();
         assert_eq!(t.artists.get("kito"), Some(&2));
         assert_eq!(h.played_web(false).len(), 2);

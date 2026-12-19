@@ -37,12 +37,21 @@ pub fn run() {
             .build(),
     );
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(mac::menu).on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
+    let builder = builder
+        .menu(mac::menu)
+        .on_menu_event(|app, e| mac::on_menu(app, e.id().as_ref()));
     builder
         .setup(|app| {
-            let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
+            let data = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("sono"));
             #[cfg(desktop)]
-            let music = app.path().audio_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Music"))).unwrap_or_else(|_| data.join("music"));
+            let music = app
+                .path()
+                .audio_dir()
+                .or_else(|_| app.path().home_dir().map(|h| h.join("Music")))
+                .unwrap_or_else(|_| data.join("music"));
             #[cfg(mobile)]
             let music = phone::music_dir(app.handle());
             app.manage(web::WebState::new(&data, music.join("Sono")));

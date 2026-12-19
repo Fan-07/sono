@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use sono_core::online::{self, Found, Keys, Sources, WebTrack};
 use sono_core::search::{self, ArtistHit, Query, Taste};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::commands::{blocking, fail, Fail};
+use crate::commands::{Fail, blocking, fail};
 use crate::state::{AppState, QItem, Status};
 
 type Res<T> = Result<T, Fail>;
@@ -33,8 +33,11 @@ pub struct PItem {
     pub duration: f64,
     /// A file on this computer.
     pub local: Option<PathBuf>,
-    /// An online song.
+    /// An online song: a free full copy, or the catalog's 30-second preview.
     pub web: Option<WebTrack>,
+    /// For imported songs: how sure Sono is that `web` (or `local`) is the song the
+    /// playlist named, 0 to 1.
+    pub sure: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -50,6 +53,8 @@ pub struct Playlist {
     pub items: Vec<PItem>,
     /// Where it was imported from, if it was.
     pub source: Option<String>,
+    /// Something to know about the import (like only the first 100 songs being shared).
+    pub note: Option<String>,
     pub created: u64,
 }
 
@@ -83,9 +88,17 @@ impl WebState {
         let playlists_path = data_dir.join("playlists.json");
         let read = |p: &Path| std::fs::read(p).ok();
         let st = WebState {
-            keys: Mutex::new(read(&keys_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            keys: Mutex::new(
+                read(&keys_path)
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default(),
+            ),
             keys_path,
-            playlists: Mutex::new(read(&playlists_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            playlists: Mutex::new(
+                read(&playlists_path)
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default(),
+            ),
             playlists_path,
             cache_dir: data_dir.join("stream-cache"),
             music_dir,
@@ -100,8 +113,10 @@ impl WebState {
     }
 
     fn save_playlists(&self) -> Res<()> {
-        let json = serde_json::to_vec(&*self.playlists.lock().unwrap()).map_err(|e| fail(e.to_string()))?;
-        write_atomic(&self.playlists_path, &json).map_err(|e| fail(format!("couldn't save playlists: {e}")))
+        let json = serde_json::to_vec(&*self.playlists.lock().unwrap())
+            .map_err(|e| fail(e.to_string()))?;
+        write_atomic(&self.playlists_path, &json)
+            .map_err(|e| fail(format!("couldn't save playlists: {e}")))
     }
 }
 
@@ -154,7 +169,9 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
 /// Where an online song lives in the cache: a folder per song, the file named after it so
 /// any message that names the file reads well.
 fn cache_path(st: &WebState, t: &WebTrack) -> PathBuf {
-    st.cache_dir.join(library::id_of(&t.id)).join(online::file_name_for(t))
+    st.cache_dir
+        .join(library::id_of(&t.id))
+        .join(online::file_name_for(t))
 }
 
 /// Where a downloaded copy of an online song is kept (Music/Sono).
@@ -166,15 +183,28 @@ fn saved_path(st: &WebState, t: &WebTrack) -> PathBuf {
 /// plays offline from playlists and Discover too, not just from the library.
 pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
     let saved = saved_path(st, t);
-    let (path, url) = if saved.is_file() { (saved, None) } else { (cache_path(st, t), Some(t.stream.clone())) };
+    let (path, url) = if saved.is_file() {
+        (saved, None)
+    } else {
+        (cache_path(st, t), Some(t.stream.clone()))
+    };
     QItem {
         id: t.id.clone(),
         path,
         title: t.title.clone(),
         artist: t.artist.clone(),
-        album: if t.album.is_empty() { source_name(&t.source).to_string() } else { t.album.clone() },
+        album: if t.album.is_empty() {
+            source_name(&t.source).to_string()
+        } else {
+            t.album.clone()
+        },
         album_id: format!("web:{}", t.id),
-        duration: t.duration,
+        // a preview is only its first 30 seconds
+        duration: if t.preview {
+            t.duration.min(30.0)
+        } else {
+            t.duration
+        },
         url,
         art: t.art.clone(),
     }
@@ -184,7 +214,11 @@ pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
 /// cache from playing them), by id.
 #[tauri::command]
 pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec<String> {
-    tracks.into_iter().filter(|t| saved_path(&web, t).is_file() || cache_path(&web, t).is_file()).map(|t| t.id).collect()
+    tracks
+        .into_iter()
+        .filter(|t| saved_path(&web, t).is_file() || cache_path(&web, t).is_file())
+        .map(|t| t.id)
+        .collect()
 }
 
 fn source_name(s: &str) -> &str {
@@ -194,6 +228,7 @@ fn source_name(s: &str) -> &str {
         "jamendo" => "Jamendo",
         "openverse" => "Openverse",
         "ccmixter" => "ccMixter",
+        "deezer" => "Preview",
         other => other,
     }
 }
@@ -209,7 +244,11 @@ pub fn fetch_if_needed(path: &Path, url: Option<&str>) -> Result<(), String> {
     fetch_once(path, url, online::download)
 }
 
-fn fetch_once(path: &Path, url: Option<&str>, download: impl Fn(&str, &Path) -> Result<(), String>) -> Result<(), String> {
+fn fetch_once(
+    path: &Path,
+    url: Option<&str>,
+    download: impl Fn(&str, &Path) -> Result<(), String>,
+) -> Result<(), String> {
     match url {
         Some(url) if !path.exists() => {
             let mut busy = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
@@ -222,14 +261,20 @@ fn fetch_once(path: &Path, url: Option<&str>, download: impl Fn(&str, &Path) -> 
             busy.push(path.to_path_buf());
             drop(busy);
             let r = download(url, path);
-            FETCHING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != path);
+            FETCHING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| p != path);
             FETCHED.notify_all();
             r
         }
         _ => {
             // touch it, so the cache keeps songs that get played
             if url.is_some() {
-                let _ = std::fs::File::options().append(true).open(path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                let _ = std::fs::File::options()
+                    .append(true)
+                    .open(path)
+                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
             }
             Ok(())
         }
@@ -241,12 +286,21 @@ fn fetch_once(path: &Path, url: Option<&str>, download: impl Fn(&str, &Path) -> 
 /// is in, the rest arriving while it plays (like any streaming app). The download is
 /// kept in the cache as it goes, so the next play starts from the file. Skipping the
 /// song stops its download.
-pub fn stream(app: &AppHandle, engine: &sono_core::engine::Engine, path: &Path, url: &str, expected: f64) -> Result<sono_core::engine::Prepared, String> {
+pub fn stream(
+    app: &AppHandle,
+    engine: &sono_core::engine::Engine,
+    path: &Path,
+    url: &str,
+    expected: f64,
+) -> Result<sono_core::engine::Prepared, String> {
     let (prepared, mut feed) = engine.stream(expected);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let (app, path, url) = (app.clone(), path.to_path_buf(), url.to_string());
     std::thread::spawn(move || {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mp3".into());
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "song.mp3".into());
         let part = path.with_file_name(format!("stream-{}-{name}.part", std::process::id()));
         let whole = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let result = (|| -> Result<(), String> {
@@ -254,20 +308,33 @@ pub fn stream(app: &AppHandle, engine: &sono_core::engine::Engine, path: &Path, 
             if let Some(dir) = part.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            let file = std::fs::File::create(&part).map_err(|e| format!("couldn't save the song ({e})"))?;
-            let tee = Tee { from: body, to: Some(file), whole: whole.clone() };
-            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+            let file = std::fs::File::create(&part)
+                .map_err(|e| format!("couldn't save the song ({e})"))?;
+            let tee = Tee {
+                from: body,
+                to: Some(file),
+                whole: whole.clone(),
+            };
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_string);
             let mut told = false;
-            sono_core::audio::decode_source(Box::new(sono_core::audio::Forward::new(tee)), ext.as_deref(), &name, |rate, ch, samples| {
-                if feed.push(rate, ch, samples).is_err() {
-                    return false;
-                }
-                if !told && feed.buffered() >= 1.5 {
-                    told = true;
-                    let _ = ready_tx.send(Ok(()));
-                }
-                !feed.abandoned()
-            })
+            sono_core::audio::decode_source(
+                Box::new(sono_core::audio::Forward::new(tee)),
+                ext.as_deref(),
+                &name,
+                |rate, ch, samples| {
+                    if feed.push(rate, ch, samples).is_err() {
+                        return false;
+                    }
+                    if !told && feed.buffered() >= 1.5 {
+                        told = true;
+                        let _ = ready_tx.send(Ok(()));
+                    }
+                    !feed.abandoned()
+                },
+            )
             .map_err(|e| e.to_string())?;
             Ok(())
         })();
@@ -278,7 +345,11 @@ pub fn stream(app: &AppHandle, engine: &sono_core::engine::Engine, path: &Path, 
         let _ = std::fs::remove_file(&part);
         match result {
             Err(e) if feed.buffered() == 0.0 => {
-                let _ = ready_tx.send(Err(if e.contains("reach") || e.contains("long") { e.clone() } else { "couldn't play that song".into() }));
+                let _ = ready_tx.send(Err(if e.contains("reach") || e.contains("long") {
+                    e.clone()
+                } else {
+                    "couldn't play that song".into()
+                }));
                 feed.fail(e);
             }
             // it played some and then the connection dropped: what's there plays out
@@ -289,7 +360,10 @@ pub fn stream(app: &AppHandle, engine: &sono_core::engine::Engine, path: &Path, 
                 if complete {
                     crate::state::spawn_scan(&app, path);
                     // the time bar can show the real length now
-                    let _ = app.emit("sono://status", crate::state::status(&app.state::<AppState>()));
+                    let _ = app.emit(
+                        "sono://status",
+                        crate::state::status(&app.state::<AppState>()),
+                    );
                 }
             }
         }
@@ -338,10 +412,15 @@ pub fn prefetch_next(app: &AppHandle) {
     let st = app.state::<AppState>();
     let next = {
         let q = st.queue.lock().unwrap();
-        q.next_index().and_then(|i| q.order.get(i)).and_then(|&i| q.items.get(i)).cloned()
+        q.next_index()
+            .and_then(|i| q.order.get(i))
+            .and_then(|&i| q.items.get(i))
+            .cloned()
     };
     // (no point trying while offline; it's fetched when it's played, if the internet's back)
-    if let Some(item) = next.filter(|i| i.url.is_some() && !i.path.exists() && crate::connection::is_online()) {
+    if let Some(item) =
+        next.filter(|i| i.url.is_some() && !i.path.exists() && crate::connection::is_online())
+    {
         std::thread::spawn(move || {
             let _ = fetch_if_needed(&item.path, item.url.as_deref());
         });
@@ -356,24 +435,46 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     if let Some(hit) = web.art.lock().unwrap().get(album_id) {
         return Some(hit.clone());
     }
-    let url = web.seen_art.lock().unwrap().get(id).cloned().or_else(|| {
-        let q = app.state::<AppState>();
-        let q = q.queue.lock().unwrap();
-        q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
-    })
-    .or_else(|| app.try_state::<crate::history::History>().and_then(|h| h.art_of(id)))
-    .or_else(|| {
-        let pl = web.playlists.lock().unwrap();
-        pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
-    });
+    let url = web
+        .seen_art
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .or_else(|| {
+            let q = app.state::<AppState>();
+            let q = q.queue.lock().unwrap();
+            q.items
+                .iter()
+                .find(|i| i.id == id)
+                .and_then(|i| i.art.clone())
+        })
+        .or_else(|| {
+            app.try_state::<crate::history::History>()
+                .and_then(|h| h.art_of(id))
+        })
+        .or_else(|| {
+            let pl = web.playlists.lock().unwrap();
+            pl.iter()
+                .flat_map(|p| &p.items)
+                .filter_map(|i| i.web.as_ref())
+                .find(|w| w.id == id)
+                .and_then(|w| w.art.clone())
+        });
     let Some(url) = url else {
         web.art.lock().unwrap().insert(album_id.to_string(), None);
         return Some(None);
     };
     // fetched before, maybe in an earlier session: it's on disk, and shows offline too
     let on_disk = art_path(&web, &url);
-    if let Some(data) = std::fs::read_to_string(&on_disk).ok().filter(|d| d.starts_with("data:image/")) {
-        web.art.lock().unwrap().insert(album_id.to_string(), Some(data.clone()));
+    if let Some(data) = std::fs::read_to_string(&on_disk)
+        .ok()
+        .filter(|d| d.starts_with("data:image/"))
+    {
+        web.art
+            .lock()
+            .unwrap()
+            .insert(album_id.to_string(), Some(data.clone()));
         return Some(Some(data));
     }
     if !crate::connection::is_online() {
@@ -389,7 +490,10 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
         None if !crate::connection::check(app) => return Some(None),
         None => {}
     }
-    web.art.lock().unwrap().insert(album_id.to_string(), data.clone());
+    web.art
+        .lock()
+        .unwrap()
+        .insert(album_id.to_string(), data.clone());
     Some(data)
 }
 
@@ -418,7 +522,10 @@ fn image_data_url(url: &str) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }
 
 // ---------------------------------------------------------------- search
@@ -455,7 +562,13 @@ fn remember_art(app: &AppHandle, found: Found) -> Found {
 pub async fn web_search(app: AppHandle, query: String, sources: Option<Sources>) -> Res<Found> {
     blocking(move || {
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
-        offline_check(&app, remember_art(&app, online::search(&query, &sources.unwrap_or_else(Sources::all), &keys)))
+        offline_check(
+            &app,
+            remember_art(
+                &app,
+                online::search(&query, &sources.unwrap_or_else(Sources::all), &keys),
+            ),
+        )
     })
     .await
 }
@@ -488,7 +601,16 @@ fn local_hits(app: &AppHandle, q: &Query, taste: &Taste) -> Vec<(String, f64)> {
         .tracks
         .iter()
         .filter_map(|t| {
-            let c = search::Candidate { id: &t.id, title: &t.title, artist: &t.artist, album: &t.album, genre: "", duration: t.duration, plays: None, local: true };
+            let c = search::Candidate {
+                id: &t.id,
+                title: &t.title,
+                artist: &t.artist,
+                album: &t.album,
+                genre: "",
+                duration: t.duration,
+                plays: None,
+                local: true,
+            };
             let s = search::score(q, &c, 0.3, taste);
             (s.relevance.coverage >= search::MIN_COVERAGE).then(|| (t.id.clone(), s.score))
         })
@@ -503,20 +625,47 @@ fn local_hits(app: &AppHandle, q: &Query, taste: &Taste) -> Vec<(String, f64)> {
 /// time a library answers, the last with `done` set. A newer search stops older ones.
 /// `typing`: the last word may be half-typed.
 #[tauri::command]
-pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: Option<Sources>, typing: Option<bool>) -> Res<()> {
+pub async fn web_search_live(
+    app: AppHandle,
+    seq: u64,
+    query: String,
+    sources: Option<Sources>,
+    typing: Option<bool>,
+) -> Res<()> {
     blocking(move || {
         let web = app.state::<WebState>();
         web.search_seq.fetch_max(seq, Ordering::SeqCst);
         let current = || web.search_seq.load(Ordering::SeqCst) == seq;
-        let q = Query { typing: typing.unwrap_or(false), ..Query::new(&query) };
+        let q = Query {
+            typing: typing.unwrap_or(false),
+            ..Query::new(&query)
+        };
         let sources = sources.unwrap_or_else(Sources::all);
         let keys = web.keys.lock().unwrap().clone();
-        let scope = format!("{}{}", serde_json::to_string(&sources).unwrap_or_default(), keys.jamendo.is_some());
+        let scope = format!(
+            "{}{}",
+            serde_json::to_string(&sources).unwrap_or_default(),
+            keys.jamendo.is_some()
+        );
         let history = app.state::<crate::history::History>();
         let mut taste = history.taste();
-        taste.library_artists = app.state::<AppState>().library.lock().unwrap().tracks.iter().map(|t| search::squash(&t.artist)).collect();
+        taste.library_artists = app
+            .state::<AppState>()
+            .library
+            .lock()
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|t| search::squash(&t.artist))
+            .collect();
         let local = local_hits(&app, &q, &taste);
-        let emit = |mut tracks: Vec<WebTrack>, artists: &[ArtistHit], pending: Vec<String>, failed: Vec<String>, done: bool, offline: bool, provisional: bool| {
+        let emit = |mut tracks: Vec<WebTrack>,
+                    artists: &[ArtistHit],
+                    pending: Vec<String>,
+                    failed: Vec<String>,
+                    done: bool,
+                    offline: bool,
+                    provisional: bool| {
             if !current() {
                 return;
             }
@@ -524,7 +673,19 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
             let results = search::results(&q, tracks, artists, local.clone(), &taste);
             remember_art_of(&app, &results.tracks);
             remember_artist_art(&app, &results.artists);
-            let _ = app.emit("sono://search", SearchUpdate { seq, query: query.clone(), results, pending, failed, done, offline, provisional });
+            let _ = app.emit(
+                "sono://search",
+                SearchUpdate {
+                    seq,
+                    query: query.clone(),
+                    results,
+                    pending,
+                    failed,
+                    done,
+                    offline,
+                    provisional,
+                },
+            );
         };
         if q.is_empty() {
             emit(Vec::new(), &[], Vec::new(), Vec::new(), true, false, false);
@@ -537,22 +698,52 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
         }
         let near = web.search_cache.lock().unwrap().nearest(&scope, &q);
         let (near_tracks, near_artists) = near.unwrap_or_default();
-        emit(near_tracks, &near_artists, vec!["…".into()], Vec::new(), false, false, true);
+        emit(
+            near_tracks,
+            &near_artists,
+            vec!["…".into()],
+            Vec::new(),
+            false,
+            false,
+            true,
+        );
         let p = online::search_live(&query, &sources, &keys, |p| {
             if !current() {
                 return false;
             }
-            emit(p.tracks.clone(), &p.artists, p.pending.iter().map(|s| s.to_string()).collect(), p.failed.clone(), false, false, false);
+            emit(
+                p.tracks.clone(),
+                &p.artists,
+                p.pending.iter().map(|s| s.to_string()).collect(),
+                p.failed.clone(),
+                false,
+                false,
+                false,
+            );
             true
         });
         if !current() {
             return Ok(());
         }
-        let offline = p.tracks.is_empty() && p.artists.is_empty() && !p.failed.is_empty() && p.pending.is_empty();
+        let offline = p.tracks.is_empty()
+            && p.artists.is_empty()
+            && !p.failed.is_empty()
+            && p.pending.is_empty();
         if p.failed.is_empty() {
-            web.search_cache.lock().unwrap().put(&scope, &q, p.tracks.clone(), p.artists.clone());
+            web.search_cache
+                .lock()
+                .unwrap()
+                .put(&scope, &q, p.tracks.clone(), p.artists.clone());
         }
-        emit(if offline { Vec::new() } else { p.tracks }, &p.artists, Vec::new(), p.failed, true, offline, false);
+        emit(
+            if offline { Vec::new() } else { p.tracks },
+            &p.artists,
+            Vec::new(),
+            p.failed,
+            true,
+            offline,
+            false,
+        );
         Ok(())
     })
     .await
@@ -594,10 +785,46 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
             return Ok(t);
         }
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
+        // a catalog artist: their real songs, most popular first, each playing a free full
+        // copy where a library has one (found among their songs on the libraries)
+        let top = match id.as_deref().filter(|i| i.starts_with("deezer:")) {
+            Some(cid) => sono_core::catalog::artist_top(cid, 50)
+                .map_err(|e| crate::connection::explain(&app, e))?,
+            None => Vec::new(),
+        };
         let p = online::search_live(&name, &Sources::all(), &keys, |_| true);
         let want = search::squash(&name);
-        let mut t: Vec<WebTrack> = p.tracks.into_iter().filter(|t| search::squash(&t.artist) == want).collect();
-        t.extend(app.state::<crate::history::History>().played_web(false).into_iter().filter(|t| search::squash(&t.artist) == want));
+        if !top.is_empty() {
+            let free: Vec<WebTrack> = p
+                .tracks
+                .into_iter()
+                .filter(|t| {
+                    !t.canonical
+                        && search::squash(&sono_core::catalog::primary_artist(&t.artist)) == want
+                })
+                .collect();
+            let mut all = top;
+            all.extend(free);
+            // the catalog's order (most popular first), then their other uploads by plays
+            let (mut head, mut rest): (Vec<WebTrack>, Vec<WebTrack>) = search::one_copy_each(all)
+                .into_iter()
+                .partition(|x| x.canonical);
+            rest.sort_by_key(|x| std::cmp::Reverse(x.plays.unwrap_or(0)));
+            head.append(&mut rest);
+            remember_art_of(&app, &head);
+            return Ok(head);
+        }
+        let mut t: Vec<WebTrack> = p
+            .tracks
+            .into_iter()
+            .filter(|t| search::squash(&t.artist) == want)
+            .collect();
+        t.extend(
+            app.state::<crate::history::History>()
+                .played_web(false)
+                .into_iter()
+                .filter(|t| search::squash(&t.artist) == want),
+        );
         let mut seen = std::collections::HashSet::new();
         t.retain(|x| seen.insert(search::same_song_key(&x.title, &x.artist)));
         t.sort_by_key(|x| std::cmp::Reverse(x.plays.unwrap_or(0)));
@@ -676,7 +903,9 @@ pub struct Saved {
 #[tauri::command]
 pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
     if !track.downloadable {
-        return Err(fail("the artist only allows streaming this song, not downloading it"));
+        return Err(fail(
+            "the artist only allows streaming this song, not downloading it",
+        ));
     }
     blocking(move || {
         let web = app.state::<WebState>();
@@ -686,7 +915,8 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
             // already played it? then it's in the cache: no need to download it twice
             let cached = cache_path(&web, &track);
             if !(cached.exists() && std::fs::copy(&cached, &to).is_ok()) {
-                online::download(&track.stream, &to).map_err(|e| crate::connection::explain(&app, e))?;
+                online::download(&track.stream, &to)
+                    .map_err(|e| crate::connection::explain(&app, e))?;
             }
             let art = track.art.as_deref().and_then(|u| online::get(u, &[]).ok());
             online::tag_file(&to, &track, art);
@@ -709,9 +939,18 @@ fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
     }
     if !lib.tracks.iter().any(|t| t.id == track.id) {
         lib.tracks.push(track);
-        lib.tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
+        lib.tracks.sort_by_cached_key(|t| {
+            (
+                t.artist.to_lowercase(),
+                t.album.to_lowercase(),
+                t.disc,
+                t.track_no,
+                t.title.to_lowercase(),
+            )
+        });
     }
-    lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
+    lib.save(&st.lib_path)
+        .map_err(|e| fail(format!("couldn't save the library: {e}")))?;
     drop(lib);
     st.covers.lock().unwrap().clear();
     Ok(())
@@ -729,11 +968,19 @@ fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
 #[tauri::command]
 pub async fn web_cipher_fetch(app: AppHandle, track: WebTrack, hide: bool) -> Res<PathBuf> {
     if hide && !track.downloadable {
-        return Err(fail("the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it"));
+        return Err(fail(
+            "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it",
+        ));
     }
     blocking(move || {
         let path = cache_path(&app.state::<WebState>(), &track);
-        fetch_for_cipher(&path, &track.stream, online::download).map_err(|e| if path.exists() { e } else { crate::connection::explain(&app, e.message) })?;
+        fetch_for_cipher(&path, &track.stream, online::download).map_err(|e| {
+            if path.exists() {
+                e
+            } else {
+                crate::connection::explain(&app, e.message)
+            }
+        })?;
         Ok(path)
     })
     .await
@@ -741,11 +988,18 @@ pub async fn web_cipher_fetch(app: AppHandle, track: WebTrack, hide: bool) -> Re
 
 /// Fetch into the cache under a name of its own, then move it into place: the player
 /// may be fetching the same song right now, and the two mustn't write the same file.
-fn fetch_for_cipher(path: &Path, url: &str, download: impl Fn(&str, &Path) -> Result<(), String>) -> Res<()> {
+fn fetch_for_cipher(
+    path: &Path,
+    url: &str,
+    download: impl Fn(&str, &Path) -> Result<(), String>,
+) -> Res<()> {
     if path.exists() {
         return fetch_if_needed(path, Some(url)).map_err(fail);
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mp3".into());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "song.mp3".into());
     let tmp = path.with_file_name(format!("cipher-{}-{name}", std::process::id()));
     download(url, &tmp).map_err(fail)?;
     if path.exists() {
@@ -775,11 +1029,17 @@ pub fn playlists_get(web: State<'_, WebState>) -> Vec<Playlist> {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn new_id() -> String {
-    library::id_of(&format!("{:?}{}", std::time::SystemTime::now(), std::process::id()))
+    library::id_of(&format!(
+        "{:?}{}",
+        std::time::SystemTime::now(),
+        std::process::id()
+    ))
 }
 
 /// Create a playlist (empty id) or replace one with the same id.
@@ -788,7 +1048,11 @@ pub fn playlist_save(web: State<'_, WebState>, mut playlist: Playlist) -> Res<Ve
     if playlist.name.trim().is_empty() {
         playlist.name = "New playlist".into();
     }
-    if playlist.picture.as_ref().is_some_and(|p| !p.starts_with("data:image/")) {
+    if playlist
+        .picture
+        .as_ref()
+        .is_some_and(|p| !p.starts_with("data:image/"))
+    {
         playlist.picture = None;
     }
     {
@@ -816,18 +1080,43 @@ pub fn playlist_delete(web: State<'_, WebState>, id: String) -> Res<Vec<Playlist
 
 /// Add songs to the end of a playlist.
 #[tauri::command]
-pub fn playlist_add(web: State<'_, WebState>, st: State<'_, AppState>, id: String, local_ids: Vec<String>, tracks: Vec<WebTrack>) -> Res<Vec<Playlist>> {
+pub fn playlist_add(
+    web: State<'_, WebState>,
+    st: State<'_, AppState>,
+    id: String,
+    local_ids: Vec<String>,
+    tracks: Vec<WebTrack>,
+) -> Res<Vec<Playlist>> {
     let mut new: Vec<PItem> = {
         let lib = st.library.lock().unwrap();
         lib.tracks_by_ids(&local_ids)
             .into_iter()
-            .map(|t| PItem { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, local: Some(t.path.clone()), web: None })
+            .map(|t| PItem {
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                duration: t.duration,
+                local: Some(t.path.clone()),
+                web: None,
+                sure: None,
+            })
             .collect()
     };
-    new.extend(tracks.into_iter().map(|t| PItem { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, local: None, web: Some(t) }));
+    new.extend(tracks.into_iter().map(|t| PItem {
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        duration: t.duration,
+        local: None,
+        web: Some(t),
+        sure: None,
+    }));
     {
         let mut all = web.playlists.lock().unwrap();
-        let p = all.iter_mut().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        let p = all
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| fail("that playlist is gone"))?;
         p.items.extend(new);
     }
     web.save_playlists()?;
@@ -841,7 +1130,12 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
             return None;
         }
         let lib = st.library.lock().unwrap();
-        let t = lib.tracks.iter().find(|t| &t.path == path).cloned().unwrap_or_else(|| library::read_track(path));
+        let t = lib
+            .tracks
+            .iter()
+            .find(|t| &t.path == path)
+            .cloned()
+            .unwrap_or_else(|| library::read_track(path));
         return Some(QItem {
             id: t.id,
             path: t.path,
@@ -854,7 +1148,10 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
             art: None,
         });
     }
-    item.web.as_ref().map(|w| web_qitem(web, w))
+    item.web
+        .as_ref()
+        .filter(|w| !w.stream.is_empty())
+        .map(|w| web_qitem(web, w))
 }
 
 /// Play a playlist from song `start` (its place in the playlist). Songs that can't play
@@ -865,7 +1162,10 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
         let st = app.state::<AppState>();
         let web = app.state::<WebState>();
         let all = web.playlists.lock().unwrap();
-        let p = all.iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        let p = all
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| fail("that playlist is gone"))?;
         let mut first = 0;
         let mut items = Vec::new();
         for (i, it) in p.items.iter().enumerate() {
@@ -889,7 +1189,10 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
 struct ImportProgress {
     done: usize,
     total: usize,
+    /// Songs that play: in full or as a preview.
     found: usize,
+    /// Of those, the ones that play in full (yours, or free online).
+    full: usize,
 }
 
 /// Read a playlist from a Spotify / YouTube (Music) link or pasted text, find each song on
@@ -899,14 +1202,28 @@ struct ImportProgress {
 pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>> {
     blocking(move || {
         let link = input.trim().starts_with("http");
-        let imported = online::read_playlist(&input).map_err(|e| if link { crate::connection::explain(&app, e) } else { fail(e) })?;
+        let imported = online::read_playlist(&input).map_err(|e| {
+            if link {
+                crate::connection::explain(&app, e)
+            } else {
+                fail(e)
+            }
+        })?;
         // every song is looked up online next: with no internet they'd all come back "not found"
         if !crate::connection::check(&app) {
             return Err(crate::connection::offline());
         }
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
         let total = imported.songs.len();
-        let _ = app.emit("sono://import", ImportProgress { done: 0, total, found: 0 });
+        let _ = app.emit(
+            "sono://import",
+            ImportProgress {
+                done: 0,
+                total,
+                found: 0,
+                full: 0,
+            },
+        );
         let items = match_all(&app, &imported.songs, &keys);
         let picture = imported.picture.as_deref().and_then(image_data_url);
         let link = input.trim();
@@ -918,6 +1235,7 @@ pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>
             description: String::new(),
             items,
             source: (!link.contains('\n') && link.starts_with("http")).then(|| link.to_string()),
+            note: imported.note,
             created: now_secs(),
         };
         let web = app.state::<WebState>();
@@ -935,12 +1253,31 @@ pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> 
         let web = app.state::<WebState>();
         let missing: Vec<(usize, online::Wanted)> = {
             let all = web.playlists.lock().unwrap();
-            let p = all.iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+            let p = all
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| fail("that playlist is gone"))?;
             p.items
                 .iter()
                 .enumerate()
-                .filter(|(_, i)| i.local.is_none() && i.web.is_none())
-                .map(|(n, i)| (n, online::Wanted { title: i.title.clone(), artist: i.artist.clone(), duration: i.duration }))
+                .filter(|(_, i)| {
+                    i.local.is_none()
+                        && i.web
+                            .as_ref()
+                            .is_none_or(|w| w.preview || w.stream.is_empty())
+                })
+                .map(|(n, i)| {
+                    (
+                        n,
+                        online::Wanted {
+                            title: i.title.clone(),
+                            artist: i.artist.clone(),
+                            album: i.album.clone(),
+                            duration: i.duration,
+                            isrc: i.web.as_ref().and_then(|w| w.isrc.clone()),
+                        },
+                    )
+                })
                 .collect()
         };
         if !missing.is_empty() && !crate::connection::check(&app) {
@@ -948,16 +1285,37 @@ pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> 
         }
         let keys = web.keys.lock().unwrap().clone();
         let wanted: Vec<online::Wanted> = missing.iter().map(|(_, w)| w.clone()).collect();
-        let _ = app.emit("sono://import", ImportProgress { done: 0, total: wanted.len(), found: 0 });
+        let _ = app.emit(
+            "sono://import",
+            ImportProgress {
+                done: 0,
+                total: wanted.len(),
+                found: 0,
+                full: 0,
+            },
+        );
         let found = match_all(&app, &wanted, &keys);
         {
             let mut all = web.playlists.lock().unwrap();
             if let Some(p) = all.iter_mut().find(|p| p.id == id) {
                 for ((n, _), item) in missing.iter().zip(found) {
-                    if item.web.is_some()
-                        && let Some(slot) = p.items.get_mut(*n)
-                    {
+                    let Some(slot) = p.items.get_mut(*n) else {
+                        continue;
+                    };
+                    let better = match (&item.web, &slot.web) {
+                        (Some(new), Some(old)) => {
+                            !new.preview && (old.preview || old.stream.is_empty())
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if item.local.is_some() {
+                        slot.local = item.local;
+                        slot.web = None;
+                        slot.sure = item.sure;
+                    } else if better {
                         slot.web = item.web;
+                        slot.sure = item.sure;
                     }
                 }
             }
@@ -969,35 +1327,119 @@ pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> 
 }
 
 /// Find many songs at once, a few at a time, telling the interface how far along it is.
-/// Songs already in your own library are used first.
+/// For each song: your own copy if you have it; else the catalog's version (its proper
+/// name, cover and ISRC, and a 30-second preview), and a free full copy of it from the
+/// libraries when one matches closely enough, which then plays instead of the preview.
+/// Songs nobody has stay in the playlist, greyed out, so nothing silently disappears.
 fn match_all(app: &AppHandle, songs: &[online::Wanted], keys: &Keys) -> Vec<PItem> {
     let local: Vec<(String, String, PathBuf)> = {
         let st = app.state::<AppState>();
         let lib = st.library.lock().unwrap();
-        lib.tracks.iter().map(|t| (online::norm(&t.title), online::norm(&t.artist), t.path.clone())).collect()
+        lib.tracks
+            .iter()
+            .map(|t| {
+                (
+                    online::norm(&t.title),
+                    online::norm(&t.artist),
+                    t.path.clone(),
+                )
+            })
+            .collect()
     };
     let done = AtomicUsize::new(0);
     let found = AtomicUsize::new(0);
+    let full = AtomicUsize::new(0);
     let total = songs.len();
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<PItem>>> = Mutex::new(vec![None; total]);
     std::thread::scope(|scope| {
         for _ in 0..6.min(total.max(1)) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(w) = songs.get(i) else { break };
-                let (nt, na) = (online::norm(&w.title), online::norm(&w.artist));
-                let mine = local.iter().find(|(t, a, _)| *t == nt && (na.is_empty() || *a == na || a.contains(&na) || na.contains(a.as_str()))).map(|l| l.2.clone());
-                let web = if mine.is_some() { None } else { online::find_free(&w.title, &w.artist, keys) };
-                let hit = mine.is_some() || web.is_some();
-                out.lock().unwrap()[i] = Some(PItem { title: w.title.clone(), artist: w.artist.clone(), album: String::new(), duration: w.duration, local: mine, web });
-                let d = done.fetch_add(1, Ordering::SeqCst) + 1;
-                let f = found.fetch_add(hit as usize, Ordering::SeqCst) + hit as usize;
-                let _ = app.emit("sono://import", ImportProgress { done: d, total, found: f });
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(w) = songs.get(i) else { break };
+                    let item = match_one(w, &local, keys);
+                    let plays = item.local.is_some()
+                        || item.web.as_ref().is_some_and(|x| !x.stream.is_empty());
+                    let whole = item.local.is_some()
+                        || item
+                            .web
+                            .as_ref()
+                            .is_some_and(|x| !x.preview && !x.stream.is_empty());
+                    out.lock().unwrap()[i] = Some(item);
+                    let d = done.fetch_add(1, Ordering::SeqCst) + 1;
+                    let f = found.fetch_add(plays as usize, Ordering::SeqCst) + plays as usize;
+                    let fu = full.fetch_add(whole as usize, Ordering::SeqCst) + whole as usize;
+                    let _ = app.emit(
+                        "sono://import",
+                        ImportProgress {
+                            done: d,
+                            total,
+                            found: f,
+                            full: fu,
+                        },
+                    );
+                }
             });
         }
     });
     out.into_inner().unwrap().into_iter().flatten().collect()
+}
+
+fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Keys) -> PItem {
+    let item = PItem {
+        title: w.title.clone(),
+        artist: w.artist.clone(),
+        album: w.album.clone(),
+        duration: w.duration,
+        ..Default::default()
+    };
+    let (nt, na) = (
+        online::norm(&w.title),
+        online::norm(&sono_core::catalog::primary_artist(&w.artist)),
+    );
+    if let Some((_, _, path)) = local.iter().find(|(t, a, _)| {
+        *t == nt && (na.is_empty() || *a == na || a.contains(&na) || na.contains(a.as_str()))
+    }) {
+        return PItem {
+            local: Some(path.clone()),
+            sure: Some(1.0),
+            ..item
+        };
+    }
+    let cat = sono_core::catalog::lookup(w);
+    // look for a free copy under the catalog's spelling of the song: it's what uploads use
+    let want = match &cat {
+        Some((c, _)) => online::Wanted {
+            title: c.title.clone(),
+            artist: c.artist.clone(),
+            album: c.album.clone(),
+            duration: c.duration,
+            isrc: c.isrc.clone().or(w.isrc.clone()),
+        },
+        None => w.clone(),
+    };
+    let free = online::find_free(&want, keys);
+    match (cat, free) {
+        (Some((c, cs)), Some((f, fs))) => PItem {
+            album: c.album.clone(),
+            web: Some(sono_core::catalog::adopt(&c, f)),
+            sure: Some(cs.min(fs)),
+            ..item
+        },
+        (None, Some((f, fs))) => PItem {
+            web: Some(f),
+            sure: Some(fs),
+            ..item
+        },
+        (Some((c, cs)), None) => PItem {
+            album: c.album.clone(),
+            web: Some(c),
+            sure: Some(cs),
+            ..item
+        },
+        (None, None) => item,
+    }
 }
 
 #[cfg(test)]
@@ -1013,8 +1455,14 @@ mod tests {
             std::fs::create_dir_all(&d).unwrap();
             let f = d.join("song.mp3");
             std::fs::write(&f, vec![0u8; 100]).unwrap();
-            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64);
-            std::fs::File::options().append(true).open(&f).unwrap().set_modified(t).unwrap();
+            let t =
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64);
+            std::fs::File::options()
+                .append(true)
+                .open(&f)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
         }
         trim_cache(&dir, 150);
         assert!(!dir.join("a/song.mp3").exists());
@@ -1031,15 +1479,27 @@ mod tests {
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let fake = |_: &str, to: &Path| -> Result<(), String> {
             calls.fetch_add(1, Ordering::SeqCst);
-            assert_ne!(to, song.as_path(), "never writes straight to the cached name");
+            assert_ne!(
+                to,
+                song.as_path(),
+                "never writes straight to the cached name"
+            );
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(to, b"ID3 pretend song").map_err(|e| e.to_string())
         };
         fetch_for_cipher(&song, "https://example.org/s.mp3", fake).unwrap();
         assert_eq!(std::fs::read(&song).unwrap(), b"ID3 pretend song");
         fetch_for_cipher(&song, "https://example.org/s.mp3", fake).unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "a song already in the cache isn't fetched again");
-        assert_eq!(std::fs::read_dir(song.parent().unwrap()).unwrap().count(), 1, "no leftovers");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "a song already in the cache isn't fetched again"
+        );
+        assert_eq!(
+            std::fs::read_dir(song.parent().unwrap()).unwrap().count(),
+            1,
+            "no leftovers"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1048,7 +1508,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sono-cipher-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let song = dir.join("x").join("song.mp3");
-        let r = fetch_for_cipher(&song, "https://example.org/s.mp3", |_, _| Err("couldn't download that song".into()));
+        let r = fetch_for_cipher(&song, "https://example.org/s.mp3", |_, _| {
+            Err("couldn't download that song".into())
+        });
         assert!(r.is_err());
         assert!(!song.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1072,7 +1534,11 @@ mod tests {
                 sc.spawn(|| fetch_once(&song, Some("https://example.org/s.mp3"), slow).unwrap());
             }
         });
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "the others waited for the first download");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the others waited for the first download"
+        );
         assert!(song.exists());
         // a failed fetch lets the next one try again
         let other = dir.join("t").join("song.mp3");
@@ -1083,7 +1549,8 @@ mod tests {
 
     #[test]
     fn playlists_from_older_files_still_load() {
-        let p: Vec<Playlist> = serde_json::from_str(r#"[{"id":"x","name":"Old","items":[{"title":"t"}]}]"#).unwrap();
+        let p: Vec<Playlist> =
+            serde_json::from_str(r#"[{"id":"x","name":"Old","items":[{"title":"t"}]}]"#).unwrap();
         assert_eq!(p[0].items[0].title, "t");
         assert!(p[0].items[0].web.is_none());
     }

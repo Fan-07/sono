@@ -1385,9 +1385,41 @@ fn spotify(link: &str) -> Result<Imported, String> {
     let page = get(
         &format!("https://open.spotify.com/embed/{kind}/{}", enc(&id)),
         &["Accept-Language: en"],
-    )?;
-    parse_spotify_embed(&String::from_utf8_lossy(&page))
-        .ok_or_else(|| "Spotify didn't share that playlist. Is it public?".to_string())
+    );
+    let embed = page
+        .ok()
+        .and_then(|p| parse_spotify_embed(&String::from_utf8_lossy(&p)));
+    // the embed page stops at 100 songs: ask the shared index for the whole list
+    if embed
+        .as_ref()
+        .is_none_or(|e| e.songs.len() >= SPOTIFY_EMBED_MAX)
+        && let Some((name, picture, songs)) = crate::catalog::spotify_list(&kind, &id)
+    {
+        let fallback = embed
+            .as_ref()
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| "Spotify playlist".into());
+        return Ok(Imported {
+            name: if name.is_empty() { fallback } else { name },
+            picture: picture.or(embed.and_then(|e| e.picture)),
+            songs,
+            note: None,
+        });
+    }
+    let mut imported =
+        embed.ok_or_else(|| "Spotify didn't share that playlist. Is it public?".to_string())?;
+    if imported.songs.len() >= SPOTIFY_EMBED_MAX {
+        imported.note = Some(spotify_cut_note());
+    }
+    Ok(imported)
+}
+
+/// The most songs Spotify's embed page lists.
+pub const SPOTIFY_EMBED_MAX: usize = 100;
+
+/// What to say when only the first 100 songs of a Spotify link could be read.
+pub fn spotify_cut_note() -> String {
+    "Spotify only shares the first 100 songs of a playlist link. To bring in all of them, export the playlist as a CSV at exportify.net and paste the file's contents here.".into()
 }
 
 /// Spotify's embed player page carries the track list as JSON.

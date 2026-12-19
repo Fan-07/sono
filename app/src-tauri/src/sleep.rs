@@ -44,10 +44,18 @@ fn view(s: &Option<Sleep>) -> SleepView {
     match s.as_ref().map(|s| s.timer) {
         Some(Timer::At(at)) => {
             let left = at.saturating_duration_since(Instant::now());
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-            SleepView { ends_at: Some((now + left).as_millis() as u64), end_of_song: false }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default();
+            SleepView {
+                ends_at: Some((now + left).as_millis() as u64),
+                end_of_song: false,
+            }
         }
-        Some(Timer::EndOfSong) => SleepView { ends_at: None, end_of_song: true },
+        Some(Timer::EndOfSong) => SleepView {
+            ends_at: None,
+            end_of_song: true,
+        },
         None => SleepView::default(),
     }
 }
@@ -83,11 +91,16 @@ pub fn sleep_set(app: AppHandle, minutes: Option<u32>, end_of_song: bool) -> Sle
     clear(st.engine_if_open().as_deref());
     let timer = match (minutes, end_of_song) {
         (_, true) => Some(Timer::EndOfSong),
-        (Some(m), false) if m > 0 => Some(Timer::At(Instant::now() + Duration::from_secs(u64::from(m) * 60))),
+        (Some(m), false) if m > 0 => Some(Timer::At(
+            Instant::now() + Duration::from_secs(u64::from(m) * 60),
+        )),
         _ => None,
     };
     let mut s = lock();
-    *s = timer.map(|timer| Sleep { timer, volume: None });
+    *s = timer.map(|timer| Sleep {
+        timer,
+        volume: None,
+    });
     let v = view(&s);
     drop(s);
     let _ = app.emit("sono://sleep", v.clone());
@@ -168,10 +181,25 @@ mod tests {
     #[test]
     fn view_counts_down() {
         assert_eq!(view(&None), SleepView::default());
-        let eos = Some(Sleep { timer: Timer::EndOfSong, volume: None });
-        assert_eq!(view(&eos), SleepView { ends_at: None, end_of_song: true });
-        let soon = Some(Sleep { timer: Timer::At(Instant::now() + Duration::from_secs(60)), volume: None });
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let eos = Some(Sleep {
+            timer: Timer::EndOfSong,
+            volume: None,
+        });
+        assert_eq!(
+            view(&eos),
+            SleepView {
+                ends_at: None,
+                end_of_song: true
+            }
+        );
+        let soon = Some(Sleep {
+            timer: Timer::At(Instant::now() + Duration::from_secs(60)),
+            volume: None,
+        });
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
         let ends = view(&soon).ends_at.unwrap();
         assert!(ends >= now + 59_000 && ends <= now + 61_000);
     }
