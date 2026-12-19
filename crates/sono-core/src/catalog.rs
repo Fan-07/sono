@@ -269,7 +269,11 @@ pub fn transfer_put(payload: &Value) -> Result<String, String> {
     let answer = crate::net::post_json(&format!("{SHARED}/transfer"), &body, UA, Duration::from_secs(30)).map_err(|_| unreachable_index())?;
     let v: Value = serde_json::from_slice(&answer).map_err(|_| unreachable_index())?;
     let code = s(&v["code"]);
-    if code.is_empty() { Err(s(&v["error"])).and_then(|e: String| Err(if e.is_empty() { unreachable_index() } else { e })) } else { Ok(code) }
+    if !code.is_empty() {
+        return Ok(code);
+    }
+    let e = s(&v["error"]);
+    Err(if e.is_empty() { unreachable_index() } else { e })
 }
 
 /// Collect what was left under a code.
@@ -308,12 +312,11 @@ pub struct Want {
 /// enough, with how sure the match is.
 pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
     // an ISRC names exactly one recording
-    if let Some(isrc) = w.isrc.as_deref().map(str::trim).filter(|i| i.len() >= 10) {
-        if let Ok(v) = ask(&format!("/isrc?code={}", enc(isrc)), &format!("/track/isrc:{}", enc(isrc)))
-            && let Some(t) = track(&v)
-        {
-            return Some((t, 1.0));
-        }
+    if let Some(isrc) = w.isrc.as_deref().map(str::trim).filter(|i| i.len() >= 10)
+        && let Ok(v) = ask(&format!("/isrc?code={}", enc(isrc)), &format!("/track/isrc:{}", enc(isrc)))
+        && let Some(t) = track(&v)
+    {
+        return Some((t, 1.0));
     }
     let title = crate::online::norm(&w.title);
     let first_artist = primary_artist(&w.artist);
