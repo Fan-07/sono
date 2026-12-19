@@ -1186,7 +1186,9 @@ pub fn file_name_for(t: &WebTrack) -> String {
     let clean: String = base.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
-    format!("{}.mp3", if clean.is_empty() { "song" } else { &clean })
+    // Apple's previews are AAC in an MP4 box; everything else here is MP3
+    let ext = if t.source == "itunes" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a")) { "m4a" } else { "mp3" };
+    format!("{}.{ext}", if clean.is_empty() { "song" } else { &clean })
 }
 
 /// Write title, artist, album (and the cover, when given) into a downloaded file, so it

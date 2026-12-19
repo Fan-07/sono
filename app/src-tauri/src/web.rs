@@ -293,7 +293,7 @@ fn source_name(s: &str) -> &str {
         "jamendo" => "Jamendo",
         "openverse" => "Openverse",
         "ccmixter" => "ccMixter",
-        "deezer" => "Preview",
+        "deezer" | "itunes" => "Preview",
         other => other,
     }
 }

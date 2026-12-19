@@ -13,6 +13,9 @@
 //!    read whole Spotify playlists. Used when it's up.
 //! 2. **Deezer's public API** directly: free, no key, a catalog as big as Spotify's,
 //!    with fan counts, popularity ranks, ISRCs and previews.
+//! 3. **Apple's iTunes Search API** as a backup, when Deezer can't answer or doesn't
+//!    have a song: free, no key, with lasting 30-second previews (no popularity numbers).
+//!    Other free players (Riff, for one) use the same pair.
 //!
 //! The shared index answers in Deezer's own shapes, so one set of readers handles both.
 
@@ -182,6 +185,57 @@ fn ask(shared_path: &str, deezer_path: &str) -> Result<Value, String> {
     }
 }
 
+// ---------------------------------------------------------------- iTunes, the backup
+
+const ITUNES: &str = "https://itunes.apple.com";
+
+/// A song from Apple's catalog. Its preview link lasts, so it's used as it is.
+pub fn itunes_track(v: &Value) -> Option<WebTrack> {
+    let id = s(&v["trackId"]);
+    let title = s(&v["trackName"]);
+    if id.is_empty() || title.is_empty() || s(&v["kind"]).as_str() != "song" {
+        return None;
+    }
+    let preview = s(&v["previewUrl"]);
+    Some(WebTrack {
+        id: format!("itunes:{id}"),
+        source: "itunes".into(),
+        title,
+        artist: s(&v["artistName"]),
+        album: s(&v["collectionName"]),
+        duration: n(&v["trackTimeMillis"]) / 1000.0,
+        // the 100px cover, asked for at 600px
+        art: Some(s(&v["artworkUrl100"]).replace("100x100bb", "600x600bb")).filter(|a| a.starts_with("http")),
+        stream: if preview.starts_with("http") { preview } else { String::new() },
+        page: Some(s(&v["trackViewUrl"])).filter(|l| l.starts_with("http")),
+        genre: Some(s(&v["primaryGenreName"])).filter(|g| !g.is_empty()),
+        preview: true,
+        canonical: true,
+        ..Default::default()
+    })
+}
+
+/// Apple asks for no more than about 20 requests a minute from one address.
+static ITUNES_LAST: Mutex<Option<Instant>> = Mutex::new(None);
+const ITUNES_GAP: Duration = Duration::from_millis(3000);
+
+fn itunes_songs(term: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    {
+        let mut last = ITUNES_LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = *last {
+            let wait = ITUNES_GAP.saturating_sub(t.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        *last = Some(Instant::now());
+    }
+    let url = format!("{ITUNES}/search?term={}&entity=song&media=music&limit={limit}", enc(term));
+    let body = crate::net::get_within(&url, &["Accept: application/json"], UA, Duration::from_secs(10))?;
+    let v: Value = serde_json::from_slice(&body).map_err(|_| "the backup catalog answered with something unexpected".to_string())?;
+    Ok(v["results"].as_array().map(|a| a.iter().filter_map(itunes_track).collect()).unwrap_or_default())
+}
+
 // ---------------------------------------------------------------- what the app uses
 
 /// What the catalog knows about a search.
@@ -207,7 +261,11 @@ pub fn search(query: &str) -> Result<Found, String> {
         (a.join().unwrap_or_else(|_| Err("crashed".into())), t.join().unwrap_or_else(|_| Err("crashed".into())))
     });
     if artists.is_err() && tracks.is_err() {
-        return Err(tracks.err().unwrap_or_default());
+        // Deezer is down or unreachable: Apple's catalog still knows the real songs
+        return match itunes_songs(q, 25) {
+            Ok(tracks) if !tracks.is_empty() => Ok(Found { artists: Vec::new(), tracks }),
+            _ => Err(tracks.err().unwrap_or_default()),
+        };
     }
     let artists = artists.map(|v| artists_of(&v)).unwrap_or_default();
     let mut tracks = tracks.map(|v| tracks_of(&v)).unwrap_or_default();
@@ -331,6 +389,16 @@ pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
             candidates.extend(tracks_of(v.get("tracks").unwrap_or(&v)));
         }
     }
+    let best = best_of(w, candidates);
+    if best.is_some() {
+        return best;
+    }
+    // not in Deezer (or Deezer can't be reached): ask Apple
+    let q = format!("{first_artist} {title}");
+    best_of(w, itunes_songs(q.trim(), 10).unwrap_or_default())
+}
+
+fn best_of(w: &Want, candidates: Vec<WebTrack>) -> Option<(WebTrack, f64)> {
     let mut best: Option<(WebTrack, f64)> = None;
     for c in candidates {
         let sc = confidence(w, &c);
@@ -545,6 +613,25 @@ mod tests {
         assert_eq!(full.artist, "Tyler, The Creator, Frank Ocean");
         assert_eq!(full.isrc.as_deref(), Some("USQX91700001"));
         assert!(full.stream.is_empty(), "no preview, nothing to play");
+    }
+
+    #[test]
+    fn reads_itunes_songs() {
+        let v = serde_json::json!({
+            "wrapperType": "track", "kind": "song", "trackId": 1440857781, "trackName": "Across the Sea",
+            "artistName": "hadashi", "collectionName": "Across the Sea - Single", "trackTimeMillis": 200560,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/x/preview.m4a",
+            "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg",
+            "trackViewUrl": "https://music.apple.com/us/album/x", "primaryGenreName": "Pop"
+        });
+        let t = itunes_track(&v).unwrap();
+        assert_eq!(t.id, "itunes:1440857781");
+        assert_eq!((t.title.as_str(), t.artist.as_str()), ("Across the Sea", "hadashi"));
+        assert!((t.duration - 200.56).abs() < 0.01);
+        assert_eq!(t.stream, "https://audio-ssl.itunes.apple.com/x/preview.m4a", "apple's previews last: used as they are");
+        assert!(t.preview && t.canonical && !t.downloadable);
+        assert_eq!(t.art.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/x/600x600bb.jpg"));
+        assert!(itunes_track(&serde_json::json!({"kind": "music-video", "trackId": 1, "trackName": "x"})).is_none());
     }
 
     #[test]
