@@ -112,7 +112,7 @@ fn get_json(url: &str) -> Result<Value, String> {
 /// Download `url` to `to`, through a temporary file so a half-finished download never
 /// looks like a song.
 pub fn download(url: &str, to: &Path) -> Result<(), String> {
-    let url = &crate::catalog::resolve_stream(url)?;
+    let url = &crate::sources::resolve_url(url)?;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
@@ -126,7 +126,7 @@ pub fn download(url: &str, to: &Path) -> Result<(), String> {
 
 /// Start fetching a song and read it as it arrives (see `net::open`).
 pub fn open_stream(url: &str) -> Result<(Box<dyn std::io::Read + Send>, Option<u64>), String> {
-    let url = &crate::catalog::resolve_stream(url)?;
+    let url = &crate::sources::resolve_url(url)?;
     crate::net::open(url, UA)
 }
 
@@ -897,43 +897,16 @@ pub fn best_match(want: &Wanted, found: &[WebTrack]) -> Option<(WebTrack, f64)> 
 /// the studio song, a live recording of it (a concert on the Internet Archive, a live
 /// session upload) will do: it comes back named "(Live)".
 pub fn find_free(want: &Wanted, keys: &Keys) -> Option<(WebTrack, f64)> {
-    let artist = crate::catalog::primary_artist(&want.artist);
-    let title = norm(&want.title);
-    let q = format!("{} {title}", norm(&artist));
-    let q = q.trim();
-    if q.is_empty() {
+    if crate::sources::plain_query(want).is_empty() {
         return None;
     }
     let mut seen: Vec<WebTrack> = Vec::new();
-    let mut look = |found: Result<Vec<WebTrack>, String>| {
-        let found = found.unwrap_or_default();
-        let hit = best_match(want, &found);
+    for source in crate::sources::free_sources(keys) {
+        let found = source.find(want).unwrap_or_default();
+        if let Some(hit) = best_match(want, &found) {
+            return Some(hit);
+        }
         seen.extend(found);
-        hit
-    };
-    if let Some(t) = look(audius_search(q, 10)) {
-        return Some(t);
-    }
-    // uploads often spell the artist their own way ("theweeknd"): the title alone finds them
-    if !artist.trim().is_empty()
-        && title.len() >= 4
-        && let Some(t) = look(audius_search(&title, 20))
-    {
-        return Some(t);
-    }
-    if let Some(t) = look(openverse_search(q, 10)) {
-        return Some(t);
-    }
-    if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty())
-        && let Some(t) = look(jamendo_search(k, q, 10))
-    {
-        return Some(t);
-    }
-    if let Some(t) = look(ccmixter_search(q, 10)) {
-        return Some(t);
-    }
-    if let Some(t) = look(archive_by_artist(&artist, &want.title, 4)) {
-        return Some(t);
     }
     live_match(want, &seen)
 }
