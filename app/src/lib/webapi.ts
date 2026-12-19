@@ -28,7 +28,10 @@ export type Playlist = {
   offline?: boolean;
 };
 /** How far a playlist's download has got (see web.rs OfflineProgress). */
-export type OfflineProgress = { id: string; done: number; total: number; failed: number; running: boolean };
+export type OfflineProgress = { id: string; done: number; total: number; failed: number; none: number; running: boolean };
+/** A "Download all" on many songs (see web.rs Batch): saved to your music folder, kept inside
+ *  Sono (streaming-only), no free copy anywhere, or failed just now. */
+export type Batch = { job: string; total: number; done: number; saved: number; kept: number; none: number; failed: number; running: boolean };
 /** found: songs that play (in full or as a preview); full: in full. */
 export type ImportProgress = { done: number; total: number; found: number; full: number };
 /** What a taste transfer code brought in. */
@@ -94,7 +97,19 @@ export const webapi = {
   keep: (track: WebTrack) => invoke<void>("web_keep", { track }),
   unkeep: (id: string) => invoke<void>("web_unkeep", { id }),
   kept: () => invoke<string[]>("web_kept"),
+  /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
+  downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),
 };
+
+/** The line shown when a big download ends: "120 downloaded, 380 have no free copy". */
+export function downloadSummary(b: { saved: number; kept: number; none: number; failed: number }): string {
+  const got = b.saved + b.kept;
+  const parts = [`${got} downloaded`];
+  if (b.none) parts.push(`${b.none} ${b.none === 1 ? "has" : "have"} no free copy`);
+  if (b.failed) parts.push(`${b.failed} couldn't download right now (tried again next time)`);
+  if (!got && !b.failed && b.none) return b.none === 1 ? "No free library has this song in full" : `None of these ${b.none} songs have a free copy`;
+  return parts.join(", ");
+}
 
 /** A playlist entry's state: plays from a file, plays in full from the web, plays a
  * 30-second preview, or nothing to play. */
