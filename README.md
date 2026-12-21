@@ -24,6 +24,14 @@ On their end, Sono draws the song as a picture (time going right, pitch going up
 <p align="center"><img src="docs/gifs/themes.gif" width="800" alt="Flipping through the preset themes, then the player in the Rose theme"></p>
 <p align="center"><sub>trying on themes</sub></p>
 
+## What's new: fewer previews, lyrics
+
+- **Your own songs play in full.** If a song Sono could only preview is already in your library, your file plays instead, tagged **Your library**. Playlists pick this up too, even for songs you add later.
+- **More full songs, fewer 30-second previews.** Sono now looks harder on the free libraries: ccMixter, the artist's own albums and concerts on the Internet Archive, and Audius uploads that spell the artist differently. If no studio version is free, a live recording can play instead, labelled "(Live)".
+- **Search results get better on their own.** After a search, Sono hunts for full copies of the top previews and swaps them in as it finds them. It remembers what it found.
+- **Lyrics.** The new lyrics button on Listen shows the song's words, line by line as they're sung. Tap a line to jump there. They come from a `.lrc` file next to your song, or from [LRCLIB](https://lrclib.net), and are saved so they work offline.
+- Still no ripping: every full song comes from your own files or a free, legal library. How it fits together: [docs/sources.md](docs/sources.md).
+
 ## Install
 
 Pick your system. Each one is a single step, and nothing gets compiled, so it takes about a minute.
