@@ -1,13 +1,14 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/store.svelte";
-  import { api, type Repeat } from "../lib/api";
+  import { api } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
   import Lyrics from "../lib/Lyrics.svelte";
-  import VolumeControl from "../lib/VolumeControl.svelte";
+  import PlayerButtons from "../lib/PlayerButtons.svelte";
+  import { needsBack } from "../lib/layout";
   import SpeedControl from "../lib/SpeedControl.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
@@ -30,6 +31,8 @@
 
   const s = $derived(app.status);
   const t = $derived(s.track);
+  /** Listen isn't in the bar: an arrow at the top goes back. */
+  const away = $derived(needsBack("listen", skin.s.layout, skin.bar));
   const position = $derived(app.frame.position || s.position);
 
   async function openFiles() {
@@ -40,9 +43,6 @@
     });
     if (picked && picked.length) app.apply(api.playFiles(picked));
   }
-
-  const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
-  const repeatLabel: Record<Repeat, string> = { off: "Repeat off", all: "Repeat all", one: "Repeat this song" };
 
   // F: fullscreen visualizer. Up/Down: volume. Shift+N / Shift+P: next / previous song.
   function onkey(e: KeyboardEvent) {
@@ -65,16 +65,21 @@
 
 <section class="listen" class:empty={!t} data-zoom="player">
   <div class="top">
-    {#if t}<SleepControl drop="down" />{/if}
-    {#if t}
+    {#if away}
+      <button class="icon-btn down" onclick={() => app.back()} aria-label="Close player" title="Back"><Icon name="down" /></button>
+    {/if}
+    {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
+    {#if t && skin.has("lyrics")}
       <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
         <Icon name="lyrics" />
       </button>
     {/if}
+    {#if skin.has("fullscreen")}
     <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
       <Icon name="expand" />
     </button>
-    {#if t}
+    {/if}
+    {#if t && skin.has("queue")}
       <!-- speed lives in the queue; when it isn't normal the button says so -->
       <button class="icon-btn qbtn" class:on={queueOpen} onclick={() => (queueOpen = !queueOpen)} aria-label="Up next and speed" title="Up next and speed">
         <Icon name="queue" />
@@ -85,17 +90,17 @@
 
   <div class="stage">
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && showLyrics}<Lyrics track={t} {position} />{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && showLyrics && skin.has("lyrics")}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover"><div><Cover id={t.album_id} radius="var(--r-m)" /></div></div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
     <div class="now" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
-      <Cover id={t.album_id} size="72px" radius="18px" />
+      {#if skin.s.player.stage !== "cover" || (showLyrics && skin.has("lyrics"))}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
         <h1 class="title">{t.title}</h1>
         <div class="by">{t.artist}{#if t.album}<span class="sep"></span>{t.album}{/if}</div>
       </div>
-      {#if s.hidden}
+      {#if s.hidden && skin.has("menu-cipher")}
         <button
           class="secret"
           onclick={() => {
@@ -110,28 +115,9 @@
       {/if}
     </div>
 
-    <Squiggle {position} duration={s.duration} playing={s.playing} onseek={(x) => api.seek(x)} />
+    <Squiggle {position} duration={s.duration} playing={s.playing} look={skin.s.player.progress} onseek={(x) => api.seek(x)} />
 
-    <!-- the same row Spotify (and most players) use: shuffle, previous, play, next, repeat -->
-    <div class="controls">
-      <div class="side"></div>
-      <div class="main">
-        <button class="mode" class:on={s.shuffle} aria-pressed={s.shuffle} onclick={() => app.apply(api.setShuffle(!s.shuffle))} aria-label="Shuffle" title={s.shuffle ? "Shuffle on" : "Shuffle off"}>
-          <Icon name="shuffle" size={22} />
-        </button>
-        <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={28} /></button>
-        <button class="play" onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
-          <Icon name={s.playing ? "pause" : "play"} size={30} />
-        </button>
-        <button class="skip" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={28} /></button>
-        <button class="mode" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} aria-label={repeatLabel[s.repeat]} title={repeatLabel[s.repeat]}>
-          <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} size={22} />
-        </button>
-      </div>
-      <div class="side right">
-        <VolumeControl />
-      </div>
-    </div>
+    <PlayerButtons />
   {:else}
     <div class="idle">
       <h1>Nothing playing</h1>
@@ -188,6 +174,10 @@
     background: var(--surface); /* solid, so it reads as one box when it grows out of the song bar */
   }
   .top { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-height: 40px; }
+  .down { margin: 0 auto 0 -8px; }
+  /* the album cover in place of the visualizer: as big a square as fits */
+  .bigcover { height: 100%; container-type: size; display: grid; place-items: center; }
+  .bigcover > div { width: min(100cqw, 100cqh); }
   .stage { flex: 1; min-height: 140px; padding: 0 8px; }
   .listen.empty .stage { flex: 1.2; opacity: 0.9; }
 
@@ -202,43 +192,6 @@
   }
   .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; overflow-wrap: anywhere; }
   .sep { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); margin: 0 10px 3px; }
-
-  .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
-  .side { display: flex; gap: 6px; align-items: center; }
-  .side.right { justify-content: flex-end; }
-  .main { display: flex; align-items: center; gap: 14px; }
-  /* plain icons for previous/next, a round play button in the middle, and shuffle/repeat at
-     the ends with a small dot under them when they're on */
-  .skip {
-    width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
-    color: var(--ink);
-    transition: background 160ms var(--ease), transform 160ms var(--ease);
-  }
-  .skip:hover { background: var(--surface-3); }
-  .skip:active, .mode:active { transform: scale(0.92); }
-  .play {
-    width: 72px; height: 72px; display: grid; place-items: center;
-    background: var(--ink); color: var(--on-ink);
-    border-radius: 50%;
-    transition: transform 160ms var(--ease);
-  }
-  .play:hover { transform: scale(1.04); }
-  .play:active { transform: scale(0.95); }
-  .mode {
-    position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
-    color: var(--ink-3);
-    transition: color 160ms var(--ease), transform 160ms var(--ease);
-  }
-  .mode:hover { color: var(--ink); }
-  .mode.on { color: var(--ink); }
-  .mode.on::after {
-    content: ""; position: absolute; bottom: 2px; left: 50%; translate: -50% 0;
-    width: 4px; height: 4px; border-radius: 50%; background: var(--red);
-  }
-
-  .skip.busy { animation: blink 0.9s var(--ease) infinite; }
-  @keyframes blink { 50% { opacity: 0.4; } }
-  @media (prefers-reduced-motion: reduce) { .skip.busy { animation: none; } }
 
   .idle { padding: 0 8px 24px; max-width: 520px; }
   .idle p { margin: 10px 0 22px; font-size: 15px; }
@@ -313,11 +266,6 @@
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
     .now { gap: 14px; }
-    /* the five buttons get the whole width; volume sits under them */
-    .controls { grid-template-columns: 1fr; row-gap: 12px; }
-    .controls > .side:first-child { display: none; }
-    .main { justify-content: space-between; gap: 4px; }
-    .side.right { justify-content: center; }
     .queue { width: auto; left: 8px; right: 8px; }
     .actions { flex-wrap: wrap; }
   }
@@ -335,10 +283,6 @@
     .now :global(.cover) { width: 52px !important; height: 52px !important; border-radius: 14px !important; }
     .title { font-size: 22px; }
     .by { font-size: 13px; margin-top: 2px; }
-    .skip { width: 46px; height: 46px; }
-    .play { width: 60px; height: 60px; }
-    .controls { row-gap: 6px; }
-    .side.right { display: none; } /* volume: the phone's own buttons do it */
   }
   /* phones: swipe the song sideways to skip; it springs back when let go */
   .now { transition: translate 260ms var(--ease-out); }

@@ -21,6 +21,8 @@
     more: "M6 12h.01M12 12h.01M18 12h.01",
     "play-next": "M4 6h10M4 12h10M4 18h6M15 15l5 3-5 3z",
     back: "M15 5l-7 7 7 7",
+    down: "M5 9l7 7 7-7",
+    select: "M4 6.5l1.8 1.8L9 5M4 16.5l1.8 1.8L9 15M13 7h7M13 17h7",
     "volume-low": "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6",
     expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
     shrink: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
