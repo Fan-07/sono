@@ -1,5 +1,6 @@
 package io.github.fan07.sono
 
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
@@ -10,6 +11,9 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Phones with back/home/recents buttons put a grey veil behind them unless told not to,
+    // which would cut Sono's page off at the bottom.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
     // Newer Androids draw apps under the status bar, the navigation bar and the keyboard.
     // Keep Sono's page between them so nothing hides behind a bar.
     val root = findViewById<View>(android.R.id.content)

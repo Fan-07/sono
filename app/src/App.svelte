@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { app, type Screen } from "./lib/store.svelte";
+  import { app } from "./lib/store.svelte";
   import { api } from "./lib/api";
   import Icon from "./lib/Icon.svelte";
   import TrackMenu from "./lib/TrackMenu.svelte";
@@ -25,6 +25,7 @@
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
   import { zoomTo } from "./lib/zoom";
+  import { needsBack, TABS } from "./lib/layout";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -38,15 +39,18 @@
 
   let dropping = $state(false);
 
-  // phones: the status and navigation bars take the theme's background, with icons that show on it
+  // phones: the status and navigation bars take the colour of what's next to them (the page
+  // when it's one smooth surface, else the background around it), so nothing looks cut off
   $effect(() => {
     if (!phone) return;
     void app.dark;
     JSON.stringify(skin.s); // any theme change
     // after the theme's colours are on the page
+    const joined = skin.joined;
     requestAnimationFrame(() => {
-      const bg = getComputedStyle(document.body).backgroundColor;
-      api.phoneBars(toHex(bg), app.dark).catch(() => {});
+      const css = getComputedStyle(document.documentElement);
+      const c = css.getPropertyValue(joined ? "--surface" : "--bg").trim();
+      api.phoneBars(toHex(c), app.dark).catch(() => {});
     });
   });
 
@@ -79,20 +83,25 @@
     return () => void un.then((f) => f());
   });
 
-  // phones: back closes menus first, then goes back to Listen, then leaves Sono
-  closeOnBack(() => app.screen !== "listen", () => (app.screen = "listen"));
+  // phones: back closes menus first, then goes back to the start page, then leaves Sono
+  closeOnBack(() => app.screen !== skin.home, () => (app.screen = skin.home));
   closeOnBack(() => !!app.menu, () => (app.menu = null));
   closeOnBack(() => !!web.menu, () => (web.menu = null));
   closeOnBack(() => !!web.picker, () => (web.picker = null));
   closeOnBack(() => app.fullscreenVis, () => (app.fullscreenVis = false));
 
-  const nav: { id: Screen; label: string; icon: string }[] = [
-    { id: "listen", label: "Listen", icon: "listen" },
-    { id: "library", label: "Library", icon: "library" },
-    { id: "discover", label: "Discover", icon: "globe" },
-    { id: "playlists", label: "Playlists", icon: "playlist" },
-    { id: "cipher", label: "Cipher", icon: "cipher" },
-  ];
+  const bar = $derived(skin.bar);
+  const nav = $derived(TABS.filter((t) => bar.tabs.includes(t.id)));
+  const back = $derived(needsBack(app.screen, skin.s.layout, bar));
+
+  // a phone's volume buttons do the volume: with Sono's own slider taken away it has to be
+  // all the way up, or the music would be stuck quiet
+  let hadVolume = skin.has("volume");
+  $effect(() => {
+    const has = skin.has("volume");
+    if (phone && hadVolume && !has) app.setVolume(1);
+    hadVolume = has;
+  });
 
   $effect(() => {
     document.documentElement.dataset.theme = app.dark ? "dark" : "light";
@@ -145,8 +154,7 @@
     const typing = !!t.closest("input, textarea, [contenteditable]");
     if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
       e.preventDefault();
-      app.screen = "discover";
-      setTimeout(() => document.querySelector<HTMLInputElement>("form[role=search] input")?.focus(), 30);
+      app.search();
       return;
     }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -169,32 +177,43 @@
 <!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
      theme it would otherwise show through, visualizer and all.
      On a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
-<div class="shell" class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
+<div class="shell" class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
+  {#if bar.shown}
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
-    {#each nav as n}
-      <button class="dest" aria-label={n.label} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : (app.screen = n.id))}>
+    {#each nav as n (n.id)}
+      <button class="dest" aria-label={skin.tabName(n.id, n.label)} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : (app.screen = n.id))}>
         <span class="pill"><Icon name={n.icon} /></span>
-        <span class="label">{n.label}</span>
+        <span class="label">{skin.tabName(n.id, n.label)}</span>
       </button>
     {/each}
     <div class="wide-only"><Widgets /></div>
     <div class="grow"></div>
-    <button class="dest wide-only" aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
+    {#if bar.themes}
+    <button class="dest wide-only" aria-label={skin.tabName("themes", "Themes")} aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
       <span class="pill"><Icon name="themes" /></span>
-      <span class="label">Themes</span>
+      <span class="label">{skin.tabName("themes", "Themes")}</span>
     </button>
-    <button class="dest" aria-label="Settings" aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
+    {/if}
+    {#if bar.settings}
+    <button class="dest" aria-label={skin.tabName("settings", "Settings")} aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
       title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : undefined}>
       <span class="pill">
         <Icon name="gear" />
         {#if app.update || app.updated}<span class="badge" aria-label="Update available"></span>{/if}
       </span>
-      <span class="label">Settings</span>
+      <span class="label">{skin.tabName("settings", "Settings")}</span>
     </button>
+    {/if}
   </nav>
+  {/if}
 
   <main>
+    {#if back && app.screen !== "listen"}
+      <div class="backbar" data-tauri-drag-region={mac || undefined}>
+        <button class="icon-btn" onclick={() => app.back()} aria-label="Back" title="Back"><Icon name="back" /></button>
+      </div>
+    {/if}
     <div class="view">
       {#if app.screen === "listen"}
         <Listen />
@@ -257,6 +276,16 @@
   .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
   /* room for the Mac's red/yellow/green window buttons, which sit over the top-left corner */
   @media (min-width: 701px) { :global(html.mac) .rail { padding-top: 40px; } }
+  /* no bar: the page gets the whole window */
+  .shell.nobar { grid-template-columns: 1fr; }
+  .shell.nobar main { margin-left: 8px; }
+  :global(html.mac) .shell.nobar { padding-top: 24px; }
+  .shell.nolabels .label { display: none; }
+  .backbar { padding: 14px 0 0 26px; margin-bottom: -10px; }
+  /* one smooth surface: no rounded card, no darker background around it */
+  :global(html.joined body) { background: var(--surface); }
+  :global(html.joined) .shell { background: var(--surface); --bg: var(--surface); }
+  :global(html.joined) main { margin: 0; border-radius: 0; background: none; }
   .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
   .rail { min-height: 0; overflow: hidden; }
   .grow { flex: 1; }
@@ -327,13 +356,16 @@
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
     main { grid-row: 1; margin: 0; border-radius: 0 0 var(--r-l) var(--r-l); }
+    .shell.nobar { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+    .shell.nobar main { margin: 0; }
+    .backbar { padding: 8px 0 0 6px; margin-bottom: -6px; }
     .rail { grid-row: 2; flex-direction: row; justify-content: space-around; gap: 0; padding: 6px 4px 8px; }
     .brand, .grow, .wide-only { display: none; }
     .dest { flex: 1; width: auto; min-width: 0; }
     .pill { width: 52px; height: 30px; }
     .badge { right: 10px; }
     .label { font-size: 11px; }
-    .toast { bottom: 96px; max-width: 90vw; }
+    .toast { bottom: 96px; max-width: 90vw; width: max-content; }
   }
   /* phones on their side: height is precious, so the bar keeps just its icons */
   @media (pointer: coarse) and (max-height: 500px) {
