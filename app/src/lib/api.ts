@@ -3,8 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Track = {
   id: string; path: string; title: string; artist: string; album: string; album_id: string;
+  /** Who the album belongs to, when the file says (empty: the artist). */
+  album_artist?: string;
   track_no: number | null; disc: number | null; year: number | null; duration: number;
 };
+/** What to change in songs' tags; anything left out stays as it is. */
+export type TagEdit = { title?: string; artist?: string; album?: string; album_artist?: string; genre?: string; year?: number };
 export type Album = { id: string; title: string; artist: string; year: number | null; tracks: string[]; duration: number };
 export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] };
 export type Storage = { songs: number; song_count: number; cache: number };
@@ -59,6 +63,8 @@ export const api = {
   libraryAddFolder: (path: string) => invoke<LibraryView>("library_add_folder", { path }),
   libraryRemoveFolder: (path: string) => invoke<LibraryView>("library_remove_folder", { path }),
   libraryRescan: () => invoke<LibraryView>("library_rescan"),
+  /** Change the tags of many songs, inside their files. */
+  libraryEditTags: (ids: string[], edit: TagEdit) => invoke<{ library: LibraryView; done: number; failed: [string, string][] }>("library_edit_tags", { ids, edit }),
   cover: (albumId: string) => invoke<string | null>("cover", { albumId }),
   playTracks: (ids: string[], start: number) => invoke<Status>("play_tracks", { ids, start }),
   playFiles: (paths: string[]) => invoke<Status>("play_files", { paths }),

@@ -7,6 +7,8 @@
   import { phone } from "../lib/platform";
   import { webapi } from "../lib/webapi";
   import { web } from "../lib/web.svelte";
+  import { net } from "../lib/net.svelte";
+  import { skin } from "../lib/skin.svelte";
 
   let cli = $state<CliStatus | null>(null);
   $effect(() => {
@@ -83,9 +85,26 @@
         {/each}
       </div>
     </div>
-    <div class="row narrow-only">
-      <span>Colours, fonts and the visualizer</span>
-      <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Themes</button>
+    <div class="row">
+      <span>Themes<br /><span class="faint small">Colours, buttons, tabs, animations and ready-made versions</span></span>
+      <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Open Themes</button>
+    </div>
+    {#if !skin.has("themes")}
+      <div class="row">
+        <span>The Themes tab is hidden</span>
+        <button class="btn tonal small" onclick={() => skin.showButton("themes", true)}><Icon name="plus" size={16} />Bring it back</button>
+      </div>
+    {/if}
+  </div>
+
+  <div class="group" id="offline">
+    <h2>Internet</h2>
+    <div class="row">
+      <span>Offline mode<br /><span class="faint small">Sono never goes online: no searching, streaming, lyrics or update checks. Your own and downloaded songs play as always.</span></span>
+      <div class="seg" role="group" aria-label="Offline mode">
+        <button aria-pressed={net.offlineMode} onclick={() => app.setOfflineMode(true)}>On</button>
+        <button aria-pressed={!net.offlineMode} onclick={() => app.setOfflineMode(false)}>Off</button>
+      </div>
     </div>
   </div>
 
@@ -98,7 +117,7 @@
           <Icon name="music" size={20} />
           <span class="ftext">
             <span class="fname">{app.library.tracks.length} {app.library.tracks.length === 1 ? "song" : "songs"} in Sono</span>
-            <span class="fpath">Added from your phone, or downloaded in Discover</span>
+            <span class="fpath">{net.offlineMode ? "Added from your phone, or downloaded" : "Added from your phone, or downloaded in Discover"}</span>
           </span>
         </div>
       {/if}
@@ -141,6 +160,7 @@
     </div>
   {/if}
 
+  {#if !net.offlineMode}
   <div class="group" id="transfer">
     <h2>Move to another device</h2>
     <p class="muted small">Your playlists, recent searches and played songs, with a short code instead of an account. The code works for a week, on as many devices as you like. Your own music files stay on this device.</p>
@@ -154,9 +174,13 @@
     </div>
   </div>
 
+  {/if}
+
   <div class="group" id="updates">
     <h2>Updates</h2>
-    {#if app.updated}
+    {#if net.offlineMode && !app.updated}
+      <p class="muted">You have Sono {cli?.version ?? ""}. Sono can't look for new versions in offline mode, so turn it off now and then if you want them.</p>
+    {:else if app.updated}
       <div class="update-box">
         <span class="dot"></span>
         <span class="utext"><strong>Sono {app.updated} is installed.</strong> Restart to start using it.</span>
@@ -181,13 +205,15 @@
         </button>
       </div>
     {/if}
-    <div class="row">
-      <span>Look for new versions by itself</span>
-      <div class="seg" role="group" aria-label="Look for new versions by itself">
-        <button aria-pressed={app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(true)}>On</button>
-        <button aria-pressed={!app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(false)}>Off</button>
+    {#if !net.offlineMode}
+      <div class="row">
+        <span>Look for new versions by itself</span>
+        <div class="seg" role="group" aria-label="Look for new versions by itself">
+          <button aria-pressed={app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(true)}>On</button>
+          <button aria-pressed={!app.autoUpdateCheck} onclick={() => app.setAutoUpdateCheck(false)}>Off</button>
+        </div>
       </div>
-    </div>
+    {/if}
   </div>
 
   {#if !phone}
@@ -216,8 +242,7 @@ sono graph song.sono.wav</code></pre>
 
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
-  .narrow-only { display: none; }
-  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) { .narrow-only { display: flex; } }
+  .row > .seg, .row > .btn { flex: none; }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
