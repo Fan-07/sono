@@ -16,6 +16,9 @@ pub const HOSTS: &[&str] = &["api.audius.co:443", "archive.org:443", "github.com
 
 /// Whether the internet looks reachable, answered within `timeout`.
 pub fn online(timeout: Duration) -> bool {
+    if crate::net::blocked() {
+        return false; // offline mode: not even a knock on the door
+    }
     match proxy_from_env(|k| std::env::var(k).ok()) {
         Some(proxy) => reachable(&[proxy.as_str()], timeout),
         None => reachable(HOSTS, timeout),
