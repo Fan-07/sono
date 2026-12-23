@@ -8,6 +8,12 @@
   import { buzz, phone } from "./platform";
   import { swipe } from "./swipe";
   import { zoomTo } from "./zoom";
+  import { skin } from "./skin.svelte";
+  import { narrow } from "./narrow.svelte";
+  import PlayIcon from "./PlayIcon.svelte";
+
+  // Spotify's song bar on a phone is just the song and play; a swipe does the skipping
+  const bare = $derived(skin.s.player.buttons === "spotify" && narrow.on);
 
   const t = $derived(app.status.track);
   const duration = $derived(app.status.duration);
@@ -52,7 +58,7 @@
 </script>
 
 {#if t}
-  <div class="mini" bind:this={box}>
+  <div class="mini" class:bare bind:this={box}>
     <!-- phones: swipe the song sideways to skip, like on Listen -->
     <button class="who" onclick={() => zoomTo(box, "player", () => (app.screen = "listen"))} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
       <Cover id={t.album_id} size="44px" radius="12px" />
@@ -62,13 +68,13 @@
       </span>
     </button>
     <div class="ctl">
-      <button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>
+      {#if skin.has("mini-prev") && !bare}<button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>{/if}
       <button class="play" onclick={() => app.apply(api.toggle())} aria-label={app.status.playing ? "Pause" : "Play"}>
-        <Icon name={app.status.playing ? "pause" : "play"} size={20} />
+        <PlayIcon playing={app.status.playing} size={bare ? 28 : 20} />
       </button>
-      <button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>
+      {#if skin.has("mini-next") && !bare}<button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>{/if}
       <!-- (phones have volume buttons on the side) -->
-      {#if !phone}<VolumeControl variant="pop" />{/if}
+      {#if !phone && skin.has("mini-volume")}<VolumeControl variant="pop" />{/if}
     </div>
     <div
       class="seek"
@@ -117,10 +123,16 @@
   .ctl { display: flex; align-items: center; gap: 4px; }
   .play {
     width: 44px; height: 44px; display: grid; place-items: center;
-    background: var(--ink); color: var(--on-ink); border-radius: 14px;
-    transition: border-radius 220ms var(--ease);
+    background: var(--ink); color: var(--on-ink); border-radius: 50%;
+    transition: transform var(--spring-time) var(--spring);
   }
-  .play:hover { border-radius: 22px; }
+  .play:hover { transform: scale(1.05); }
+  .play:active { transform: scale(0.9); }
+  /* Spotify's: play has no circle, and the progress runs along the very bottom edge */
+  .bare { padding: 8px 8px 10px; border: 0; background: var(--surface-3); border-radius: max(var(--r-s), 8px); }
+  .bare .play { background: none; color: var(--ink); }
+  .bare .seek { left: 10px; right: 10px; bottom: -5px; }
+  .bare .bar { height: 2px; background: var(--line); }
   /* a tall, invisible hit area around the thin bar so it's easy to grab */
   .seek { position: absolute; left: 20px; right: 20px; bottom: 0; height: 14px; cursor: pointer; touch-action: none; display: flex; align-items: center; }
   .bar { width: 100%; height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; transition: height 140ms var(--ease); }
