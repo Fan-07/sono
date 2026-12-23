@@ -5,6 +5,7 @@
   import Icon from "./lib/Icon.svelte";
   import TrackMenu from "./lib/TrackMenu.svelte";
   import MiniPlayer from "./lib/MiniPlayer.svelte";
+  import TagEditor from "./lib/TagEditor.svelte";
   import UpdateCard from "./lib/UpdateCard.svelte";
   import Listen from "./views/Listen.svelte";
   import Library from "./views/Library.svelte";
@@ -252,6 +253,7 @@
 <TrackMenu />
 <WebMenu />
 <PlaylistPicker />
+<TagEditor />
 <UpdateCard />
 
 {#if app.toast}
