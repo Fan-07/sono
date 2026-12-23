@@ -112,6 +112,47 @@ pub async fn library_rescan(app: AppHandle) -> Res<LibraryView> {
     rescan_with(app, |_| {}).await
 }
 
+#[derive(Serialize)]
+pub struct Edited {
+    library: LibraryView,
+    done: usize,
+    /// The songs that couldn't be changed: title and why.
+    failed: Vec<(String, String)>,
+}
+
+/// Change the album, artist, year... of many songs at once, inside the files themselves.
+/// The queue and your playlists pick the new names up too.
+#[tauri::command]
+pub async fn library_edit_tags(app: AppHandle, ids: Vec<String>, edit: library::TagEdit) -> Res<Edited> {
+    let edit = edit.cleaned();
+    if ids.is_empty() || edit.is_empty() {
+        return Err(fail("nothing to change yet: fill in at least one box"));
+    }
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+        // on a copy, so browsing and playing carry on while the files are written
+        let mut lib = st.library.lock().unwrap().clone();
+        let (done, failed) = lib.edit_tags(&ids, &edit);
+        lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
+        let changed: Vec<Track> = lib.tracks_by_ids(&ids).into_iter().cloned().collect();
+        *st.library.lock().unwrap() = lib;
+        st.covers.lock().unwrap().clear();
+        {
+            let mut q = st.queue.lock().unwrap();
+            for item in &mut q.items {
+                if let Some(t) = changed.iter().find(|t| t.path == item.path) {
+                    *item = qitem(t);
+                }
+            }
+        }
+        crate::web::rename_in_playlists(&app, &changed)?;
+        let _ = app.emit("sono://status", state::status(&st));
+        Ok(Edited { library: view(&st), done, failed })
+    })
+    .await
+}
+
 /// Cover art for an album (or a single track) as a `data:` URL, or null when there is none.
 #[tauri::command]
 pub async fn cover(app: AppHandle, album_id: String) -> Res<Option<String>> {

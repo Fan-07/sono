@@ -72,6 +72,7 @@ pub fn run() {
             commands::library_add_folder,
             commands::library_remove_folder,
             commands::library_rescan,
+            commands::library_edit_tags,
             commands::cover,
             commands::play_tracks,
             commands::play_files,
