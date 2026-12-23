@@ -10,7 +10,10 @@
     duration,
     playing,
     onseek,
-  }: { position: number; duration: number; playing: boolean; onseek: (s: number) => void } = $props();
+    look = "wave",
+  }: { position: number; duration: number; playing: boolean; onseek: (s: number) => void; look?: "wave" | "line" } = $props();
+  /** line: how big the knob is now (it grows while held or pointed at). */
+  let knob = 5;
 
   let canvas: HTMLCanvasElement;
   let box: HTMLDivElement;
@@ -39,11 +42,14 @@
     // first frame after waking: assume one display frame passed, so the wave can start growing
     const dt = last ? Math.min(0.05, (t - last) / 1000) : 1 / 60;
     last = t;
-    const want = playing && dragging === null ? 3.2 : 0;
+    const want = look === "wave" && playing && dragging === null ? 3.2 : 0;
     amp += (want - amp) * Math.min(1, dt * 6);
     phase -= dt * 5.5;
     const dpr = window.devicePixelRatio || 1;
-    const key = `${w}|${dpr}|${frac.toFixed(4)}|${document.documentElement.dataset.theme}`;
+    const knobTo = dragging !== null ? 8 : hover !== null ? 6.5 : 5;
+    knob += (knobTo - knob) * Math.min(1, dt * 18);
+    if (Math.abs(knobTo - knob) < 0.05) knob = knobTo;
+    const key = `${look}|${knob}|${w}|${dpr}|${frac.toFixed(4)}|${document.documentElement.dataset.theme}`;
     const still = amp < 0.01;
     if (canvas && w > 0 && !(still && key === painted)) {
       painted = still ? key : "";
@@ -56,6 +62,21 @@
       const pad = 6;
       const x1 = pad + (w - 2 * pad) * frac;
       g.lineCap = "round";
+      if (look === "line") {
+        // a thin straight line with a round knob
+        g.lineWidth = 4;
+        for (const [color, end] of [["--surface-3", w - pad], ["--ink", x1]] as const) {
+          g.strokeStyle = cssVar(color);
+          g.beginPath();
+          g.moveTo(pad, mid);
+          g.lineTo(end, mid);
+          g.stroke();
+        }
+        g.fillStyle = cssVar("--ink");
+        g.beginPath();
+        g.arc(x1, mid, knob, 0, Math.PI * 2);
+        g.fill();
+      } else {
       // the rest of the track
       g.strokeStyle = cssVar("--surface-3");
       g.lineWidth = 4;
@@ -78,6 +99,7 @@
       g.beginPath();
       g.roundRect(x1 - 2.5, mid - 11, 5, 22, 3);
       g.fill();
+      }
     }
     // a flat bar that's already drawn has nothing to animate: let the loop sleep until
     // something it shows changes (see the effect below)
@@ -95,6 +117,8 @@
     void playing;
     void w;
     void dragging;
+    void hover;
+    void look;
     void app.dark;
     if (!raf) raf = requestAnimationFrame(paint);
   });
@@ -142,7 +166,7 @@
   }
 </script>
 
-<div class="row">
+<div class="row" class:line={look === "line"}>
   <span class="t">{fmt.time(shown)}</span>
   <div
     class="track"
@@ -181,6 +205,11 @@
     font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
     pointer-events: none; white-space: nowrap;
   }
+  /* line: the bar takes the whole width, with the times under its ends */
+  .row.line { grid-template-columns: 1fr 1fr; row-gap: 0; column-gap: 0; margin: 0 -6px; }
+  .row.line .track { grid-column: 1 / -1; grid-row: 1; height: 28px; }
+  .row.line canvas { top: -4px; }
+  .row.line .t { grid-row: 2; padding: 0 6px; font-size: 12px; }
   .t { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .right { text-align: right; }
 </style>
