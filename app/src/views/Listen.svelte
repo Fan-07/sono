@@ -15,6 +15,7 @@
   import { closeOnBack } from "../lib/back.svelte";
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
+  import { skin } from "../lib/skin.svelte";
   import { zoomTo } from "../lib/zoom";
 
   let queueOpen = $state(false);
@@ -134,7 +135,7 @@
   {:else}
     <div class="idle">
       <h1>Nothing playing</h1>
-      <p class="muted">{phone ? "Pick something from your library, find free music in Discover, or open songs from your phone." : "Pick something from your library, open files, or drop them anywhere in this window."}</p>
+      <p class="muted">{phone ? skin.bar.tabs.includes("discover") ? "Pick something from your library, find free music in Discover, or open songs from your phone." : "Pick something from your library, or open songs from your phone." : "Pick something from your library, open files, or drop them anywhere in this window."}</p>
       <div class="actions">
         <button class="btn" onclick={openFiles}><Icon name="music" size={18} />Open files</button>
         <button class="btn tonal" onclick={() => (app.screen = "library")}>Go to library</button>

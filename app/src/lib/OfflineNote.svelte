@@ -18,6 +18,14 @@
 
 <div class="offline" role="status">
   <span class="ic"><Icon name="offline" size={30} /></span>
+  {#if net.offlineMode}
+  <h2>Offline mode is on</h2>
+  <p class="muted">{what} needs the internet. Your library, playlists and downloaded songs work as usual.</p>
+  <div class="btns">
+    <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
+    <button class="btn tonal" onclick={() => app.setOfflineMode(false)}><Icon name="globe" size={18} />Turn it off</button>
+  </div>
+  {:else}
   <h2>You're offline</h2>
   <p class="muted">
     {what} needs the internet. Your library, playlists and downloaded songs work as usual, and
@@ -27,6 +35,7 @@
     <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
     <button class="btn tonal" class:busy={checking} disabled={checking} onclick={retry}><Icon name="refresh" size={18} />{checking ? "Checking…" : "Try now"}</button>
   </div>
+  {/if}
 </div>
 
 <style>

@@ -5,6 +5,7 @@
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
+  import { skin } from "../lib/skin.svelte";
   import { closeOnBack } from "../lib/back.svelte";
 
   let tab = $state<"albums" | "songs">("albums");
@@ -114,7 +115,7 @@
         {:else}
           <h2>Your library is empty</h2>
           {#if phone}
-            <p class="muted">Add songs from your phone and Sono will sort them into albums. Or find free music in Discover.</p>
+            <p class="muted">Add songs from your phone and Sono will sort them into albums.{skin.bar.tabs.includes("discover") ? " Or find free music in Discover." : ""}</p>
             <button class="btn" onclick={addFolder}><Icon name="plus" size={18} />Add songs</button>
           {:else}
             <p class="muted">Add a folder of music and Sono will sort it into albums. Nothing is copied or moved.</p>

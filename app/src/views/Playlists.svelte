@@ -6,6 +6,7 @@
   import { api } from "../lib/api";
   import { web } from "../lib/web.svelte";
   import { webapi, itemKind, importSummary, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { skin } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
@@ -144,13 +145,13 @@
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
-            {#if stats.online}
+            {#if stats.online && (open.offline || !net.offlineMode)}
               <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
                 <Icon name={dlDone ? "check" : "save"} size={18} />
                 {#if !open.offline}Download{:else if dl && dl.done < dl.total - dl.none}{dl.running ? `Downloading ${dl.done} of ${dl.total - dl.none}` : `Downloaded ${dl.done} of ${dl.total - dl.none}`}{:else}Downloaded{/if}
               </button>
             {/if}
-            {#if stats.missing || stats.previews}
+            {#if (stats.missing || stats.previews) && !net.offlineMode}
               <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
             {/if}
           </div>
@@ -166,8 +167,13 @@
 
       {#if !open.items.length}
         <div class="empty">
-          <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
-          <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+          {#if skin.bar.tabs.includes("discover")}
+            <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+          {:else}
+            <p class="muted">This playlist is empty. Add songs from the ⋯ menu on any song in your library.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
+          {/if}
         </div>
       {:else}
         <ol class="tracks">
@@ -186,7 +192,7 @@
               ondrop={(e) => { e.preventDefault(); drop(n); }}
               ondragend={reset}
             >
-              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
                 <span class="grip" aria-hidden="true">⋮⋮</span>
                 {#if kind === "web" || kind === "preview"}
                   <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
@@ -219,13 +225,13 @@
     <header class="bar">
       <h1>Playlists</h1>
       <div class="tools">
-        <button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>
+        {#if !net.offlineMode}<button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>{/if}
         <button class="btn" onclick={() => (editing = blank())}><Icon name="plus" size={18} />New playlist</button>
       </div>
     </header>
 
     <div class="scroll body">
-      {#if importOpen}
+      {#if importOpen && !net.offlineMode}
         <div class="import card">
           <h2>Bring a playlist over</h2>
           <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
@@ -260,7 +266,7 @@
       {#if !web.playlists.length && !importOpen}
         <div class="empty">
           <h2>No playlists yet</h2>
-          <p class="muted">Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music.</p>
+          <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
         </div>
       {/if}
       <div class="grid">

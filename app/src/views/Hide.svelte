@@ -4,6 +4,7 @@
   import { api, asFail, type CarrierInfo, type Strength } from "../lib/api";
   import Icon from "../lib/Icon.svelte";
   import WebPick from "../lib/WebPick.svelte";
+  import { net } from "../lib/net.svelte";
   import * as fmt from "../lib/format";
 
   let { incoming = $bindable(null) }: { incoming?: string | null } = $props();
@@ -140,7 +141,7 @@
           <Icon name="plus" size={20} />
           {opening ? "Opening…" : "Choose a track to hide your message in"}
         </button>
-        <WebPick mode="hide" />
+        {#if !net.offlineMode}<WebPick mode="hide" />{/if}
       {/if}
     </div>
 
