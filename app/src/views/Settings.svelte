@@ -135,7 +135,7 @@
         </button>
       </div>
     {:else}
-      {#if !phone || !app.library.tracks.length}<p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono only reads them; nothing is copied or changed."}</p>{/if}
+      {#if !phone || !app.library.tracks.length}<p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono plays them from where they are; nothing changes unless you edit a song's info."}</p>{/if}
     {/each}
     <div class="btns">
       <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />{phone ? "Add songs" : "Add folder"}</button>
