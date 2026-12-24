@@ -11,7 +11,7 @@ A second Android app made from the same code: your music and nothing else.
 
 ## Installing it (Android 8 or newer)
 
-Open **[Sono-Offline-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk)** on your phone, tap the download, then **Install**. The rest is the same as for [normal Sono](phone.md#installing-it-android-8-or-newer).
+Open **[Sono-Offline-android.apk](https://github.com/Fan-07/sono/releases/download/v1.4.14/Sono-Offline-android.apk)** on your phone, tap the download, then **Install**. The rest is the same as for [normal Sono](phone.md#installing-it-android-8-or-newer).
 
 It's an app of its own, with a light icon and the name **Sono Offline**. You can have it next to normal Sono, and neither touches the other. Songs you added to normal Sono are copies inside it, so they don't show up here; the ones on your phone do.
 
@@ -33,7 +33,7 @@ What can't be changed: kinds of files that don't hold this information or that S
 
 ## Updating it
 
-It can't go online, so it can't tell you when there's a new version. Every Sono release comes with a new Sono Offline too. To update, open the link above again (or **Settings → Get the newest in my browser**) and install it over the old one. Your songs and settings stay.
+It can't go online, so it can't tell you when there's a new version. Every Sono release comes with a new Sono Offline too. To update, get **Sono-Offline-android.apk** from the [newest release](https://github.com/Fan-07/sono/releases/latest) (or tap **Settings → Get the newest in my browser**) and install it over the old one. Your songs and settings stay.
 
 ## Building it
 
