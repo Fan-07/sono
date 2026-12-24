@@ -118,6 +118,7 @@
 
   /** The whole albums that are picked, when there's nothing else picked: those can be merged. */
   const pickedAlbums = $derived.by(() => {
+    if (tab !== "albums" || album) return []; // picking songs is about the songs, even when it's all of them
     if (!selection.on || selection.ids.size < 2) return [];
     const whole = app.library.albums.filter((a) => picked(a.tracks));
     return whole.length > 1 && whole.reduce((n, a) => n + a.tracks.length, 0) === selection.ids.size ? whole : [];
