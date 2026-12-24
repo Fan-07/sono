@@ -1,0 +1,87 @@
+<script lang="ts">
+  // One online song in a list: cover, name, where it's from, and quick buttons to
+  // download it or add it to a playlist.
+  import type { WebTrack } from "./webapi";
+  import { sourceNames } from "./webapi";
+  import { web } from "./web.svelte";
+  import { app } from "./store.svelte";
+  import Icon from "./Icon.svelte";
+  import Cover from "./Cover.svelte";
+  import * as fmt from "./format";
+
+  let { t, onplay }: { t: WebTrack; onplay: () => void } = $props();
+  const current = $derived(app.status.track?.id === t.id || (!!t.mine && app.status.track?.id === t.mine));
+  const saved = $derived(web.saved.has(t.id));
+  const saving = $derived(web.saving.has(t.id));
+  const kept = $derived(web.kept.has(t.id));
+</script>
+
+<div class="row" class:current class:gone={!t.stream}>
+  <button class="main" onclick={onplay} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play">
+    <span class="cv">
+      <Cover id={"web:" + t.id} size="44px" radius="12px" />
+      <span class="hover"><Icon name={current && app.status.playing ? "pause" : "play"} size={18} /></span>
+    </span>
+    <span class="text">
+      <span class="title">{t.title}</span>
+      <span class="artist">{t.artist || "Unknown artist"}</span>
+    </span>
+    {#if t.mine}
+      <span class="src" title="You have this song: it plays your own file, in full">Your library</span>
+    {:else if t.preview}
+      <span class="src" title={t.stream ? "No free library has the full song: this plays its first 30 seconds" : "No free library has this song, and it has no preview"}><span class="pv">{t.stream ? "Preview" : "Unavailable"}</span></span>
+    {:else}
+      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}</span>
+    {/if}
+    <span class="len">{t.duration ? fmt.time(t.duration) : ""}</span>
+  </button>
+  <div class="acts">
+    {#if t.mine}
+      <span class="icon-btn off done" title="Already in your library"><Icon name="check" size={20} /></span>
+    {:else if t.downloadable || (t.preview && t.stream)}
+      <!-- a preview: Sono looks for a full free copy to download, and says if there's none -->
+      <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Downloaded" : "Download"} title={saved ? "Downloaded" : saving ? "Downloading…" : t.preview ? "Download the full song, if a free library has it" : "Download (free)"}>
+        {#if saving}<span class="spin"></span>{:else}<Icon name={saved ? "check" : "save"} size={20} />{/if}
+      </button>
+    {:else if t.preview}
+      <span class="icon-btn off" title="No free library has this song: nothing to download"><Icon name="stream" size={20} /></span>
+    {:else}
+      <!-- the artist allows streaming only: kept inside Sono for offline -->
+      <button class="icon-btn" class:done={kept} onclick={() => web.toggleKeep(t)} disabled={saving} aria-label={kept ? "Saved for offline" : "Save for offline"} title={kept ? "Saved for offline inside Sono (click to remove)" : "The artist allows streaming only: save it inside Sono to play offline"}>
+        {#if saving}<span class="spin"></span>{:else}<Icon name={kept ? "check" : "save"} size={20} />{/if}
+      </button>
+    {/if}
+    <button class="icon-btn add" onclick={() => (web.picker = { localIds: [], tracks: [t] })} aria-label="Add to playlist" title="Add to playlist"><Icon name="playlist-add" size={20} /></button>
+    <button class="icon-btn" onclick={(e) => web.openMenu(e, [t])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
+  </div>
+</div>
+
+<style>
+  .row { display: flex; align-items: center; gap: 4px; border-radius: 16px; padding-right: 6px; }
+  .row:hover { background: var(--surface-3); }
+  .main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 6px 10px; text-align: left; height: 58px; }
+  .cv { position: relative; flex: none; }
+  .hover { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.45); color: #fff; border-radius: 12px; opacity: 0; transition: opacity 120ms var(--ease); }
+  .main:hover .hover, .current .hover { opacity: 1; }
+  .text { flex: 1.5; min-width: 0; display: flex; flex-direction: column; }
+  .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .current .title { font-weight: 700; }
+  .artist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src { flex: 0.6; min-width: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .len { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .acts { display: flex; gap: 2px; }
+  .acts .icon-btn { width: 36px; height: 36px; }
+  .off { color: var(--ink-3); cursor: help; }
+  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; letter-spacing: 0.02em; }
+  .gone .text, .gone .cv { opacity: 0.45; }
+  .off:hover { background: none; color: var(--ink-3); }
+  .done { color: var(--ink); }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 900px) { .src { display: none; } }
+  /* phones: the name gets the room. "Add to playlist" is still in the ⋯ menu */
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    .len, .add { display: none; }
+    .main { gap: 12px; padding: 6px 6px; }
+  }
+</style>

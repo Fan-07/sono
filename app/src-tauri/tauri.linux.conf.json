@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/sono": "../../target/release/sono"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/bin/sono": "../../target/release/sono"
+        }
+      }
+    },
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ]
+  }
+}

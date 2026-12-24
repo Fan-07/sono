@@ -1,0 +1,399 @@
+<script lang="ts">
+  import { closeOnBack } from "../lib/back.svelte";
+  // Your playlists: make them, decorate them, fill them with your own songs and free online
+  // ones, or bring one over from Spotify / YouTube Music by pasting its link.
+  import { app } from "../lib/store.svelte";
+  import { api } from "../lib/api";
+  import { web } from "../lib/web.svelte";
+  import { webapi, itemKind, importSummary, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { skin } from "../lib/skin.svelte";
+  import Icon from "../lib/Icon.svelte";
+  import Cover from "../lib/Cover.svelte";
+  import PlaylistArt from "../lib/PlaylistArt.svelte";
+  import PlaylistEditor from "../lib/PlaylistEditor.svelte";
+  import * as fmt from "../lib/format";
+  import { net } from "../lib/net.svelte";
+  import { zoomTo } from "../lib/zoom";
+
+  let editing = $state<Playlist | null>(null);
+  let importOpen = $state(false);
+  let importText = $state("");
+  /** Download the songs as soon as the playlist's imported. */
+  let importDownload = $state(false);
+  let dragFrom = $state<number | null>(null);
+  let dragOver = $state<number | null>(null);
+  let textFile = $state<HTMLInputElement>();
+
+  $effect(() => {
+    web.init();
+  });
+
+  closeOnBack(() => !!web.openId, () => closeList());
+  const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
+  const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
+  const stats = $derived.by(() => {
+    if (!open) return { playable: 0, missing: 0, previews: 0, length: 0, online: 0 };
+    let playable = 0, missing = 0, previews = 0, length = 0, online = 0;
+    for (const i of open.items) {
+      const k = itemKind(i);
+      if (k === "missing") missing++;
+      else playable++;
+      if (k === "preview") previews++;
+      if (k === "web") online++;
+      length += i.duration || i.web?.duration || 0;
+    }
+    return { playable, missing, previews, length, online };
+  });
+  const playingId = $derived(app.status.track?.id);
+
+  // a downloaded playlist's download: how far along it is
+  const dl = $derived(open ? web.offline[open.id] : undefined);
+  const dlDone = $derived(!!open?.offline && !!dl && dl.done >= dl.total - dl.none);
+
+  // offline (or downloaded): which online songs here can play with no internet
+  let ready = $state<Set<string> | null>(null);
+  $effect(() => {
+    const p = open;
+    void dl?.done; // check again as songs arrive
+    if ((net.online && !p?.offline) || !p) {
+      ready = null;
+      return;
+    }
+    let live = true;
+    const songs = p.items.flatMap((i) => (i.web && !i.local ? [i.web] : []));
+    webapi.offlineReady(songs).then((ids) => live && (ready = new Set(ids)), () => {});
+    return () => (live = false);
+  });
+
+  // the picture flies from the grid to the playlist's page and back, like albums in Library
+  function openList(id: string, e: MouseEvent) {
+    fresh = false;
+    zoomTo((e.currentTarget as HTMLElement).querySelector(".tile"), "playlist", () => (web.openId = id), "cover");
+  }
+  function closeList() {
+    fresh = false;
+    zoomTo(document.querySelector(`[data-zoom="playlist"]`), `playlist-${web.openId}`, () => (web.openId = null), "cover");
+  }
+  let fresh = $state(true);
+  $effect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => (fresh = false), 900);
+    return () => clearTimeout(t);
+  });
+
+  function blank(): Playlist {
+    return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
+  }
+
+  function play(start: number) {
+    if (open) app.apply(webapi.playPlaylist(open.id, start));
+  }
+  async function shuffle() {
+    if (!open) return;
+    await api.setShuffle(true);
+    play(Math.floor(Math.random() * open.items.length));
+  }
+
+  function rowId(i: PItem) {
+    if (i.local) return byPath.get(i.local)?.id ?? i.local;
+    return i.web?.id ?? "";
+  }
+
+  async function setItems(items: PItem[]) {
+    if (open) await web.save({ ...open, items });
+  }
+  function removeAt(n: number) {
+    if (!open) return;
+    const items = open.items.filter((_, i) => i !== n);
+    setItems(items);
+  }
+  function drop(to: number) {
+    if (!open || dragFrom === null || dragFrom === to) return reset();
+    const items = [...open.items];
+    const [moved] = items.splice(dragFrom, 1);
+    items.splice(to, 0, moved);
+    reset();
+    setItems(items);
+  }
+  function reset() {
+    dragFrom = null;
+    dragOver = null;
+  }
+
+  function menuFor(e: MouseEvent, i: PItem) {
+    const local = i.local ? byPath.get(i.local)?.id : undefined;
+    if (local) web.openMenu(e, [], [local]);
+    else if (i.web) web.openMenu(e, [i.web]);
+  }
+
+  async function doImport() {
+    if (await web.importFrom(importText)) {
+      importOpen = false;
+      importText = "";
+      const p = web.playlists.find((x) => x.id === web.openId);
+      if (importDownload && p) web.toggleDownload(p);
+    }
+  }
+  async function readTextFile(e: Event) {
+    // (grab the input now: after the await below the event no longer knows it)
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = ""; // so picking the same file again still counts
+    if (f) importText = await f.text();
+  }
+</script>
+
+<section class="pls">
+  {#if open}
+    <div class="scroll body">
+      <button class="icon-btn back" onclick={closeList} aria-label="Back to playlists"><Icon name="back" /></button>
+      <header class="phead">
+        <button class="artbtn" onclick={() => (editing = open)} title="Edit playlist">
+          <span class="acover" data-zoom="playlist"><PlaylistArt playlist={open} size="200px" radius="var(--r-l)" /></span>
+        </button>
+        <div class="pinfo">
+          <h1>{open.name}</h1>
+          {#if open.description}<div class="desc">{open.description}</div>{/if}
+          <div class="faint">
+            {#if stats.missing || stats.previews}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{open.offline && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
+          </div>
+          {#if open.note}<div class="note">{open.note}</div>{/if}
+          <div class="pbtns">
+            <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
+            <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
+            <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
+            {#if stats.online && (open.offline || !net.offlineMode)}
+              <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
+                <Icon name={dlDone ? "check" : "save"} size={18} />
+                {#if !open.offline}Download{:else if dl && dl.done < dl.total - dl.none}{dl.running ? `Downloading ${dl.done} of ${dl.total - dl.none}` : `Downloaded ${dl.done} of ${dl.total - dl.none}`}{:else}Downloaded{/if}
+              </button>
+            {/if}
+            {#if (stats.missing || stats.previews) && !net.offlineMode}
+              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
+            {/if}
+          </div>
+        </div>
+      </header>
+
+      {#if open.offline && dl?.running && dl.total}
+        <div class="progress" title="Downloading {dl.done} of {dl.total}"><div class="fill" style="width:{(dl.done / dl.total) * 100}%"></div></div>
+      {/if}
+      {#if web.importing && web.importing.total}
+        <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
+      {/if}
+
+      {#if !open.items.length}
+        <div class="empty">
+          {#if skin.bar.tabs.includes("discover")}
+            <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+          {:else}
+            <p class="muted">This playlist is empty. Add songs from the ⋯ menu on any song in your library.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
+          {/if}
+        </div>
+      {:else}
+        <ol class="tracks">
+          {#each open.items as it, n (n + rowId(it))}
+            {@const kind = itemKind(it)}
+            {@const lt = it.local ? byPath.get(it.local) : undefined}
+            {@const away = (kind === "web" || kind === "preview") && !net.online && !!ready && !ready.has(it.web!.id)}
+            {@const kept = kind === "web" && !!open.offline && !!ready?.has(it.web!.id)}
+            <li
+              class:over={dragOver === n && dragFrom !== null && dragFrom > n}
+              class:under={dragOver === n && dragFrom !== null && dragFrom < n}
+              class:dragging={dragFrom === n}
+              draggable="true"
+              ondragstart={(e) => { dragFrom = n; e.dataTransfer?.setData("text/plain", String(n)); }}
+              ondragover={(e) => { e.preventDefault(); dragOver = n; }}
+              ondrop={(e) => { e.preventDefault(); drop(n); }}
+              ondragend={reset}
+            >
+              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+                <span class="grip" aria-hidden="true">⋮⋮</span>
+                {#if kind === "web" || kind === "preview"}
+                  <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
+                {:else if lt}
+                  <Cover id={lt.album_id} size="40px" radius="10px" />
+                {:else}
+                  <span class="nocover"><Icon name="music" size={18} /></span>
+                {/if}
+                <span class="stext">
+                  <span class="st">{it.title}</span>
+                  <span class="sa">{it.artist || "Unknown artist"}</span>
+                </span>
+                <span class="where">
+                  {#if kind === "missing"}Not found{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
+                </span>
+                <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
+              </button>
+              <div class="acts">
+                {#if kind !== "missing"}
+                  <button class="icon-btn" onclick={(e) => menuFor(e, it)} aria-label="More for {it.title}"><Icon name="more" size={20} /></button>
+                {/if}
+                <button class="icon-btn" onclick={() => removeAt(n)} aria-label="Remove {it.title} from playlist" title="Remove from playlist"><Icon name="close" size={18} /></button>
+              </div>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+    </div>
+  {:else}
+    <header class="bar">
+      <h1>Playlists</h1>
+      <div class="tools">
+        {#if !net.offlineMode}<button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>{/if}
+        <button class="btn" onclick={() => (editing = blank())}><Icon name="plus" size={18} />New playlist</button>
+      </div>
+    </header>
+
+    <div class="scroll body">
+      {#if importOpen && !net.offlineMode}
+        <div class="import card">
+          <h2>Bring a playlist over</h2>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
+          <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
+          {#if web.importing}
+            <div class="importing">
+              <span class="spin"></span>
+              {#if web.importing.total}
+                Looking up songs: {web.importing.done} of {web.importing.total}, {web.importing.full} in full, {web.importing.found - web.importing.full} previews
+              {:else}
+                Reading the playlist…
+              {/if}
+            </div>
+            {#if web.importing.total}
+              <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
+            {/if}
+          {:else}
+            <div class="ibtns">
+              <button class="btn tonal small" onclick={() => textFile?.click()}><Icon name="file" size={16} />Open a file</button>
+              <input type="file" accept=".txt,.csv,.m3u,.m3u8,text/*" hidden bind:this={textFile} onchange={readTextFile} />
+              <label class="dlopt" title="Each song is downloaded in full from a free library. Songs no free library has are skipped, and you're told how many">
+                <input type="checkbox" bind:checked={importDownload} />Download the songs too
+              </label>
+              <span class="grow"></span>
+              <button class="btn tonal" onclick={() => (importOpen = false)}>Cancel</button>
+              <button class="btn" onclick={doImport} disabled={!importText.trim()}>Import</button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if !web.playlists.length && !importOpen}
+        <div class="empty">
+          <h2>No playlists yet</h2>
+          <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
+        </div>
+      {/if}
+      <div class="grid" class:stagger={fresh}>
+        {#each web.playlists as p, i (p.id)}
+          <button class="pl" style="--i:{i}" onclick={(e) => openList(p.id, e)}>
+            <span class="tile" data-zoom="playlist-{p.id}"><PlaylistArt playlist={p} /></span>
+            <span class="pname">{p.name}</span>
+            <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}</span>
+          </button>
+        {/each}
+        <button class="pl newtile" style="--i:{web.playlists.length}" onclick={() => (editing = blank())}>
+          <span class="newart"><Icon name="plus" size={36} /></span>
+          <span class="pname">New playlist</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+</section>
+
+{#if editing}
+  <PlaylistEditor playlist={editing} onclose={() => (editing = null)} />
+{/if}
+
+<style>
+  .pls { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
+  .tools { display: flex; gap: 10px; }
+  .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
+  h2 { margin: 0; font-size: 20px; font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
+  .pl { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
+  .tile { margin-bottom: 10px; }
+  .pl :global(.art) { transition: border-radius var(--spring-time) var(--spring); }
+  .tile, .acover { display: block; }
+  .tile { transition: transform var(--spring-time) var(--spring); }
+  .pl:active :is(.tile, .newart) { transform: scale(0.95); }
+  .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
+  .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pcount { color: var(--ink-2); font-size: 13px; }
+  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring); }
+  .newtile:hover .newart { border-color: var(--ink-3); color: var(--ink); }
+
+  .card { background: var(--surface-2); border: 1px solid var(--line); }
+  .import { display: flex; flex-direction: column; gap: 12px; margin-bottom: 26px; }
+  .import p { margin: 0; max-width: 720px; }
+  .ibtns { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; }
+  .dlopt { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; cursor: pointer; }
+  .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+  .note { margin-top: 8px; font-size: 13px; color: var(--ink-2); max-width: 60ch; }
+  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
+  .unsure { margin-left: 6px; color: var(--ink-3); cursor: help; }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-bottom: 12px; }
+  .fill { height: 100%; background: var(--ink); transition: width 200ms var(--ease); }
+
+  .empty { padding: 20px 0; max-width: 520px; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .empty p { margin: 0; }
+
+  .back { margin: -8px 0 8px -10px; }
+  .phead { display: flex; gap: 32px; align-items: flex-end; margin-bottom: 26px; }
+  .artbtn { border-radius: var(--r-l); }
+  .pinfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .pinfo h1 { font-size: 38px; overflow-wrap: anywhere; }
+  .desc { color: var(--ink-2); max-width: 560px; }
+  .pbtns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+
+  .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }
+  li { position: relative; display: flex; align-items: center; border-radius: 14px; }
+  li:hover { background: var(--surface-3); }
+  /* the line shows where the song lands: above when moving up, below when moving down */
+  li.over { box-shadow: inset 0 2px 0 var(--ink); }
+  li.under { box-shadow: inset 0 -2px 0 var(--ink); }
+  li.dragging { opacity: 0.4; }
+  .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; height: 56px; text-align: left; border-radius: 14px; }
+  .trow.missing { cursor: default; }
+  .trow.missing .stext, .trow.missing .td { opacity: 0.45; }
+  .grip { position: absolute; left: -14px; color: var(--ink-3); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; }
+  li:hover .grip { opacity: 1; }
+  .nocover { width: 40px; height: 40px; border-radius: 10px; background: var(--surface-3); display: grid; place-items: center; color: var(--ink-3); flex: none; }
+  .stext { flex: 1.4; min-width: 0; display: flex; flex-direction: column; }
+  .st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .current .st { font-weight: 700; }
+  .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .where { flex: 0.7; min-width: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kept { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
+  .td { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
+  li:hover .acts, .acts:focus-within { opacity: 1; }
+  .acts .icon-btn { width: 36px; height: 36px; }
+  /* touch screens: the ⋯ and × always show; dragging to reorder needs a mouse, so no grip */
+  @media (hover: none) { .acts { opacity: 1; } .grip { display: none; } }
+
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .pinfo h1 { font-size: 30px; }
+    .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
+    .body { padding: 0 16px 18px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
+    /* the big picture goes on top: beside it, the name had room for one letter a line */
+    .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    .phead > :first-child { width: min(200px, 56vw); }
+    .phead > :first-child :global(> *) { width: 100% !important; }
+    .acover :global(.art) { width: 100% !important; }
+    .pinfo { width: 100%; }
+    .pinfo h1 { font-size: 28px; }
+    .pbtns { flex-wrap: wrap; }
+    .where { display: none; }
+  }
+</style>

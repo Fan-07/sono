@@ -1,0 +1,322 @@
+// Run the interface in a plain browser with a pretend backend, for working on the UI
+// without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
+
+const q = new URLSearchParams(location.search);
+if (q.get("theme")) localStorage.setItem("sono.theme", q.get("theme")!);
+localStorage.setItem("sono.volume", "0.7");
+
+const albums = [
+  { id: "a1", title: "Glass Rooms", artist: "Mira Vale", year: 2026 },
+  { id: "a2", title: "Night Signals", artist: "Ostrava", year: 2025 },
+  { id: "a3", title: "Salt Year", artist: "The Quiet Hours", year: 2024 },
+  { id: "a4", title: "Field Notes", artist: "Juno Park", year: 2023 },
+];
+const names = ["Paper Moons", "Static Bloom", "Low Tide Hours", "Relay", "Northern Lines", "Afterglow", "Harbour", "Weightless", "Sodium", "Kites", "Overpass", "Morning Light"];
+const tracks = names.map((title, i) => {
+  const a = albums[i % 4];
+  return { id: `t${i}`, path: `${/Android/.test(navigator.userAgent) ? "/storage/emulated/0/Music" : "/music"}/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, album_artist: "", track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
+});
+const library: LibraryView = {
+  folders: ["/home/you/Music"],
+  albums: albums.map((a) => ({ ...a, tracks: tracks.filter((t) => t.album_id === a.id).map((t) => t.id), duration: 600 })),
+  tracks,
+};
+let hidden = q.get("nosongs") === "1";
+const playing = q.get("screen") === "listen" || q.get("play") === "1"; // ?play=1: something playing on any screen
+// ?sleep=30 starts with the sleep timer set
+let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60_000 : null, end_of_song: false };
+const status: Status = {
+  // &long=1: a song with a very long name and artist, to check nothing gets cut off
+  track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
+  position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
+  index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
+  hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
+};
+const locked = q.get("locked") === "1";
+const offline = q.get("offline") === "1";
+// ?mode=... is Cipher's; ?offmode=1 starts in offline mode, ?skin={json} with theme settings
+if (q.get("offmode") !== null) localStorage.setItem("sono.offlineMode", q.get("offmode") === "1" ? "on" : "off");
+if (q.get("skin")) localStorage.setItem("sono.skin", q.get("skin")!);
+let offlineMode = localStorage.getItem("sono.offlineMode") === "on";
+const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: locked, bytes: locked ? 71 : 35, confidence: 0.93 }));
+
+// simple generated album art, so the library has something to show
+function art(id: string): string {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const palettes = [["#f1ece4", "#e4572e", "#f3a712", "#a8201a"], ["#0f1923", "#2e86ab", "#57c4e5", "#f6ae2d"], ["#1b1b1b", "#d1d1d1", "#ff3b30", "#7a7a7a"], ["#e9e4f0", "#5b4b8a", "#a49ad6", "#ef6f6c"]];
+  const p = palettes[h % palettes.length];
+  let circles = "";
+  for (let i = 0; i < 9; i++) {
+    h = (h * 1103515245 + 12345) >>> 0;
+    circles += `<circle cx="${h % 300}" cy="${(h >> 8) % 300}" r="${30 + ((h >> 16) % 110)}" fill="${p[1 + (i % 3)]}" opacity="0.9"/>`;
+  }
+  return "data:image/svg+xml;base64," + btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="${p[0]}"/>${circles}</svg>`);
+}
+const cipher: CipherInfo = { path: "/music/song.sono.wav", name: "song.sono.wav", duration: 30, sample_rate: 48000, max_hz: 24000, found };
+const carrier: CarrierInfo = { path: "/music/Paper Moons.flac", name: "Paper Moons.flac", duration: 30, sample_rate: 48000, capacity: [2010, 2010, 2010], lock_overhead: 56, suggested_out: "/music/Paper Moons.sono.wav" };
+
+function graph(t0: number, t1: number, w: number, h: number, log: boolean) {
+  const lv = new Uint8Array(w * h);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const bit = (a: number, b: number) => ((Math.imul(a * 7919 + b * 104729 + 17, 2654435761) >>> 13) & 1) === 1;
+  const notes = [220, 247, 196, 262, 220, 175, 196, 247];
+  for (let x = 0; x < w; x++) {
+    const t = t0 + ((x + 0.5) / w) * (t1 - t0);
+    const root = notes[Math.floor(t / 1.875) % notes.length];
+    const beat = (t * 2) % 1;
+    const kick = Math.exp(-beat * 9);
+    const hat = Math.exp(-((t * 4) % 1) * 30);
+    const box = found.find((b) => t >= b.start && t <= b.end);
+    for (let y = 0; y < h; y++) {
+      const f = 1 - (y + 0.5) / h;
+      const hz = log ? 20 * (24000 / 20) ** f : f * 24000;
+      let v = 95 - hz / 260 + rnd() * 30;
+      for (let k = 1; k <= 12; k++) {
+        const d = Math.abs(hz - root * k) / (6 + k * 1.5);
+        if (d < 3) v = Math.max(v, 235 - k * 9 - d * 20 + rnd() * 10);
+      }
+      if (hz < 140) v = Math.max(v, 150 + kick * 90);
+      if (hz > 6000 && hz < 14500) v = Math.max(v, 70 + hat * 110 * (1 - hz / 16000) + rnd() * 25);
+      if (hz >= 15000 && hz <= 18900) {
+        if (box) {
+          const sym = Math.floor((t - box.start) / 0.0464);
+          const carrier = Math.floor((hz - 15000) / 64.6);
+          const pair = carrier >> 1;
+          const on = (carrier & 1) === (bit(sym, pair) ? 1 : 0);
+          v = on ? 185 + rnd() * 20 : 25 + rnd() * 20;
+        } else v = 6 + rnd() * 10;
+      }
+      lv[y * w + x] = Math.max(0, Math.min(255, v));
+    }
+  }
+  let s = "";
+  for (let i = 0; i < lv.length; i += 8192) s += String.fromCharCode(...lv.subarray(i, i + 8192));
+  return { width: w, height: h, t0, t1, levels: btoa(s) };
+}
+
+// the public library and playlists
+const webNames: [string, string, string, boolean][] = [
+  ["Rainy Window", "Kalua", "audius", true], ["Slow Bloom", "Ostrava", "archive", true], ["Coffee at Dawn", "Mira Vale", "audius", false],
+  ["Late Bus Home", "Juno Park", "jamendo", true], ["Paper Planes", "The Quiet Hours", "audius", true], ["Neon Drizzle", "Kalua", "archive", true],
+  ["Soft Static", "Lumen", "openverse", false], ["Window Seat", "Ostrava", "ccmixter", true],
+];
+const webTracks = webNames.map(([title, artist, source, downloadable], i) => ({
+  id: `${source}:w${i}`, source, title, artist, album: "", duration: 140 + i * 23, art: "x", stream: "", downloadable,
+  license: source === "archive" ? "https://creativecommons.org/licenses/by/4.0/" : null, page: "https://example.org", genre: "Lo-Fi",
+}));
+let mockOffline: any[] = [];
+let playlists: any[] = q.get("playlists") === "0" ? [] : [
+  { id: "p1", name: "Rainy day", icon: "🌧️", picture: null, description: "Soft songs for grey afternoons", source: null, created: 1,
+    items: [
+      ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: w })),
+      { title: tracks[2].title, artist: tracks[2].artist, album: tracks[2].album, duration: tracks[2].duration, local: tracks[2].path, web: null },
+      { title: "Blinding Lights", artist: "The Weeknd", album: "", duration: 200, local: null, web: null },
+    ] },
+  { id: "p2", name: "Focus", icon: "📚", picture: null, description: "", source: null, created: 2, items: [] },
+  { id: "p3", name: "Road trip", icon: "🚗", picture: art("road"), description: "", source: "https://open.spotify.com/playlist/x", created: 3, items: [] },
+];
+
+let mockHistory: any[] = q.get("history") === "0" ? [] : [
+  { kind: "artist", text: "Kalua", artist: { name: "Kalua", art: "x", songs: 2, plays: 0, followers: 12400, id: "audius:1" } },
+  { kind: "query", text: "rainy lofi" },
+  { kind: "song", text: "Window Seat", track: webTracks[7] },
+  { kind: "query", text: "ostrava live" },
+];
+let mockRecent: any[] = [...webTracks.slice(0, 5).map((w) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: "", album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
+  ...tracks.slice(0, 3).map((t) => ({ item: { ...t }, plays: 1, last: 1 }))];
+
+mockWindows("main");
+mockIPC(
+  (cmd, args) => {
+    const a = (args ?? {}) as Record<string, any>;
+    switch (cmd) {
+      case "status": return status;
+      case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
+      case "library_import": return library;
+      // &nosongs=1: a phone that hasn't shown its music yet
+      case "phone_music": if (!a.ask) return null; hidden = false; return library;
+      case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
+      case "desktop_take_opened": return [];
+      case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
+      case "library_delete_own": return library;
+      case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
+      case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
+      case "set_volume": case "seek": case "set_visuals": return null;
+      case "lyrics_get": return {
+        plain: "", instrumental: false, source: "LRCLIB",
+        synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
+          .map((text, i) => ({ at: 58 + i * 4, text })),
+      };
+      case "set_speed": status.speed = a.speed; return status;
+      case "sleep_get": return sleep;
+      case "sleep_set":
+        sleep = a.endOfSong ? { ends_at: null, end_of_song: true } : a.minutes ? { ends_at: Date.now() + a.minutes * 60_000, end_of_song: false } : { ends_at: null, end_of_song: false };
+        return sleep;
+      case "next": case "prev": {
+        if (!status.up_next.length) return status;
+        const i = library.tracks.findIndex((t: any) => t.id === status.track?.id);
+        status.track = { ...library.tracks[(i + (cmd === "next" ? 1 : library.tracks.length - 1)) % library.tracks.length] };
+        return status;
+      }
+      case "toggle": status.playing = !status.playing; return status;
+      case "queue_add": {
+        const add = (a.ids as string[]).map((id) => library.tracks.find((t: any) => t.id === id)).filter(Boolean);
+        status.up_next = a.next ? [...add, ...status.up_next] : [...status.up_next, ...add];
+        status.count = status.up_next.length + 1;
+        return status;
+      }
+      case "queue_remove": status.up_next = status.up_next.filter((_: any, i: number) => i !== a.index - status.index - 1); return status;
+      case "queue_clear": status.up_next = []; return status;
+      case "cipher_open": return a.path ? { ...cipher, path: a.path, name: String(a.path).split("/").pop() } : cipher;
+      case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);
+      case "carrier_open": return a.path ? { ...carrier, path: a.path, name: String(a.path).split("/").pop() } : carrier;
+      case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
+      case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
+      case "update_install": return null;
+      case "open_github": case "restart_app": return null;
+      // ?offline=1: no internet. The online bits fail the way the real backend does.
+      case "net_check": case "net_online": return !offline && !offlineMode;
+      case "offline_mode_get": return offlineMode;
+      case "offline_mode_set": offlineMode = a.on; return a.on;
+      case "library_edit_tags": {
+        // the way the real one does it: albums are worked out again from the new names
+        for (const t of library.tracks.filter((t) => a.ids.includes(t.id))) {
+          for (const k of ["title", "artist", "album", "album_artist", "year"] as const) if (a.edit[k] != null) (t as any)[k] = a.edit[k];
+          t.album_id = "e" + [...`${t.album}|${t.album_artist || t.artist}`.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+        }
+        const by = new Map<string, LibraryView["albums"][number]>();
+        for (const t of library.tracks) {
+          const al = by.get(t.album_id) ?? { id: t.album_id, title: t.album, artist: t.artist, year: t.year, tracks: [], duration: 0 };
+          if (al.artist !== t.artist) al.artist = "Various artists";
+          al.tracks.push(t.id);
+          al.duration += t.duration;
+          by.set(t.album_id, al);
+        }
+        library.albums = [...by.values()];
+        const failed = q.get("fail") ? [["Relay", "the file is read-only"]] : [];
+        return { library: structuredClone(library), done: a.ids.length - failed.length, failed };
+      }
+      case "web_offline_ready": return (a.tracks as { id: string }[]).filter((_, i) => i % 2 === 0).map((t) => t.id);
+      case "web_search": {
+        if (offline) throw { code: "offline", message: "You're offline. Your own songs and anything you've saved still play; online songs come back when the internet does." };
+        const want = String(a.query).toLowerCase();
+        const top = webTracks.filter((t) => t.artist.toLowerCase() === want);
+        return { tracks: [...top, ...webTracks.filter((t) => !top.includes(t))], failed: [] };
+      }
+      case "web_suggest":
+        if (offline) throw { code: "offline", message: "You're offline. Your own songs and anything you've saved still play; online songs come back when the internet does." };
+        return { tracks: webTracks, failed: [] };
+      case "web_search_live": {
+        // a pretend live search: your songs at once, then two libraries a moment apart
+        const want = String(a.query).toLowerCase().trim();
+        const hit = (x: string) => want.split(/\s+/).every((w) => x.toLowerCase().includes(w));
+        const songs = webTracks.filter((t) => hit(`${t.title} ${t.artist}`));
+        const artists = [...new Set(songs.map((t) => t.artist))].filter((n) => n.toLowerCase().startsWith(want))
+          .map((name) => ({ name, art: "x", songs: songs.filter((t) => t.artist === name).length, plays: 0, followers: 12400, id: "audius:1" }));
+        const local = library.tracks.filter((t) => hit(`${t.title} ${t.artist}`)).map((t) => t.id);
+        const top = artists[0] ? { kind: "artist", ...artists[0] } : songs[0] ? { kind: "song", ...songs[0] } : local[0] ? { kind: "local", id: local[0] } : null;
+        const albums = songs.length > 1 ? [{ title: "Rooftop Sessions", artist: songs[0].artist, art: "x", tracks: songs.slice(0, 3) }] : [];
+        const send = (n: number, done: boolean, delay: number) => setTimeout(() => emit("sono://search", {
+          seq: a.seq, query: a.query, done, offline: q.get("offline") === "1", provisional: false, pending: done ? [] : ["Internet Archive"], failed: [],
+          results: { top, tracks: songs.slice(0, n), artists, albums: done ? albums : [], local },
+        }), delay);
+        send(Math.ceil(songs.length / 2), false, 120);
+        send(songs.length, true, q.get("slow") ? 60_000 : 500);
+        return null;
+      }
+      case "web_artist": return webTracks.filter((t) => t.artist === a.name);
+      case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
+        mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]
+          : cmd === "search_history_remove" ? mockHistory.filter((e) => e.text !== a.entry.text) : mockHistory;
+        return mockHistory;
+      }
+      case "recent_get": case "recent_forget": {
+        if (cmd === "recent_forget") mockRecent = a.id ? mockRecent.filter((p) => p.item.id !== a.id) : [];
+        return mockRecent;
+      }
+      case "recent_play": return status;
+      case "web_keys_get": return { jamendo: null };
+      case "playlists_get": return playlists;
+      case "playlist_save": {
+        const p = { ...a.playlist, id: a.playlist.id || `p${Date.now()}` };
+        playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
+        return playlists;
+      }
+      case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
+      // downloading a playlist: a song every 700 ms (?dl=slow stops halfway, for screenshots)
+      case "playlists_offline": return mockOffline;
+      case "web_download_all": {
+        // a pretend batch: a song every 400 ms, every third one has no free copy
+        const total = (a.tracks as unknown[]).length;
+        const b = { job: "j1", total, done: 0, saved: 0, kept: 0, none: 0, failed: 0, running: true };
+        const step = () => {
+          if (b.done < total) { b.done++; if (b.done % 3 === 0) b.none++; else b.saved++; }
+          b.running = b.done < total && !(q.get("dl") === "slow" && b.done >= total / 2);
+          emit("sono://downloads", { ...b, running: b.done < total });
+          if (b.running) setTimeout(step, 400);
+        };
+        setTimeout(step, 100);
+        return "j1";
+      }
+      case "web_kept": return [];
+      case "playlist_download": {
+        if (offline) throw { code: "offline", message: "You're offline." };
+        playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: true } : x));
+        const total = playlists.find((x) => x.id === a.id).items.filter((i: any) => i.web && !i.local).length;
+        let done = 0;
+        const step = () => {
+          const p = { id: a.id, done, total, failed: 0, none: 0, running: done < total };
+          mockOffline = [...mockOffline.filter((o) => o.id !== a.id), p];
+          emit("sono://offline", p);
+          if (done < total && !(q.get("dl") === "slow" && done >= total / 2)) { done++; setTimeout(step, 700); }
+        };
+        setTimeout(step, 50);
+        return playlists;
+      }
+      case "playlist_undownload": playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: false } : x)); mockOffline = mockOffline.filter((o) => o.id !== a.id); return playlists;
+      case "web_play": case "playlist_play": return status;
+      case "web_cipher_fetch": {
+        if (a.hide && !a.track.downloadable) throw "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it";
+        // a moment, like a real download; ?fetch=slow keeps it going for screenshots
+        return new Promise((ok) => setTimeout(() => ok(`/cache/${a.track.artist} - ${a.track.title}.mp3`), q.get("fetch") === "slow" ? 60_000 : 900));
+      }
+      case "plugin:window|theme": return q.get("theme") ?? "dark";
+      default: return null;
+    }
+  },
+  { shouldMockEvents: true },
+);
+
+if (q.get("q")) sessionStorage.setItem("sono.discover.q", q.get("q")!);
+else sessionStorage.removeItem("sono.discover.q");
+await import("../src/main");
+const { app } = await import("../src/lib/store.svelte");
+const screen = q.get("screen");
+if (screen) app.screen = screen as typeof app.screen;
+if (q.get("open")) {
+  const { web } = await import("../src/lib/web.svelte");
+  await web.init();
+  web.openId = q.get("open");
+}
+if (offline) {
+  const { net } = await import("../src/lib/net.svelte");
+  net.set(false);
+}
+if (screen === "cipher" && !q.get("empty")) {
+  const mode = (q.get("mode") ?? "reveal") as "reveal" | "hide";
+  app.cipherRequest = { path: mode === "hide" ? carrier.path : cipher.path, mode, id: 1 };
+}
+if (playing) {
+  let t = 0;
+  setInterval(() => {
+    t += 1 / 30;
+    const bands = Array.from({ length: 48 }, (_, i) => Math.max(0, 230 - i * 4 + Math.sin(t * 3 + i * 0.6) * 40 - (i % 7) * 9));
+    emit("sono://frame", { bands, peaks: bands.map((b) => Math.min(255, b + 20)), position: 71 + t, playing: true });
+  }, 33);
+}

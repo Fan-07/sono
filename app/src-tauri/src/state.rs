@@ -1,0 +1,1017 @@
+//! Shared state and the background "ticker" that feeds the visualizer and advances the queue.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sono_core::audio::Audio;
+use sono_core::dsp::{BandMapper, Smoother};
+use sono_core::engine::Engine;
+use sono_core::library::Library;
+use sono_core::stego::Found;
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct QItem {
+    pub id: String,
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_id: String,
+    pub duration: f64,
+    /// Online songs: where to fetch the audio (into `path`, a cache file) before playing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Online songs: their cover art.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+}
+
+#[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Queue {
+    pub items: Vec<QItem>,
+    pub order: Vec<usize>,
+    pub at: usize,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl Queue {
+    pub fn current(&self) -> Option<&QItem> {
+        self.order.get(self.at).and_then(|&i| self.items.get(i))
+    }
+
+    pub fn reorder(&mut self) {
+        let cur = self.order.get(self.at).copied();
+        let n = self.items.len();
+        self.order = (0..n).collect();
+        if self.shuffle && n > 1 {
+            let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
+            for i in (1..n).rev() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                self.order.swap(i, (seed % (i as u64 + 1)) as usize);
+            }
+            // keep the playing track first so shuffling doesn't jump
+            if let Some(c) = cur {
+                let p = self.order.iter().position(|&i| i == c).unwrap();
+                self.order.swap(0, p);
+            }
+        }
+        self.at = cur.and_then(|c| self.order.iter().position(|&i| i == c)).unwrap_or(0);
+    }
+
+    /// Where Next goes: the following track, wrapping round unless repeat is off.
+    pub fn next_index(&self) -> Option<usize> {
+        let n = self.items.len();
+        if n == 0 {
+            None
+        } else if self.at + 1 < n {
+            Some(self.at + 1)
+        } else if self.repeat == Repeat::Off {
+            None
+        } else {
+            Some(0)
+        }
+    }
+
+    /// Put tracks right after the current one ("Play next"), or at the very end.
+    pub fn add(&mut self, new: Vec<QItem>, next: bool) {
+        let first = self.items.len();
+        let ids = first..first + new.len();
+        self.items.extend(new);
+        if first == 0 {
+            self.order = ids.collect();
+            self.at = 0;
+        } else if next {
+            let at = (self.at + 1).min(self.order.len());
+            self.order.splice(at..at, ids);
+        } else {
+            self.order.extend(ids);
+        }
+    }
+
+    /// Take the track at play position `pos` out of the queue. The playing one stays put.
+    pub fn remove(&mut self, pos: usize) -> bool {
+        if pos >= self.order.len() || pos == self.at {
+            return false;
+        }
+        let gone = self.order.remove(pos);
+        self.items.remove(gone);
+        for i in &mut self.order {
+            if *i > gone {
+                *i -= 1;
+            }
+        }
+        if pos < self.at {
+            self.at -= 1;
+        }
+        true
+    }
+
+    /// Drop everything after the playing track.
+    pub fn clear_upcoming(&mut self) {
+        let keep: Vec<QItem> = self.order.iter().take(self.at + 1).filter_map(|&i| self.items.get(i).cloned()).collect();
+        self.order = (0..keep.len()).collect();
+        self.items = keep;
+        self.at = self.at.min(self.items.len().saturating_sub(1));
+    }
+
+    /// What plays when the current track runs out on its own.
+    pub fn after_end(&self) -> Option<usize> {
+        match self.repeat {
+            Repeat::One if !self.items.is_empty() => Some(self.at),
+            _ => self.next_index(),
+        }
+    }
+}
+
+pub struct Loaded {
+    pub mono: Arc<Vec<f32>>,
+    pub sample_rate: u32,
+    pub found: Vec<Found>,
+}
+
+pub struct AppState {
+    engine: Mutex<Option<Arc<Engine>>>,
+    pub queue: Mutex<Queue>,
+    pub library: Mutex<Library>,
+    pub lib_path: PathBuf,
+    pub session_path: PathBuf,
+    pub covers: Mutex<HashMap<String, Option<String>>>,
+    pub cipher: Mutex<Option<Loaded>>,
+    pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
+    pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
+    pub loading: AtomicBool,
+    /// Whether songs that have been played carry a hidden message, by path (with the file's
+    /// modified time, so an edited file gets scanned again).
+    pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
+    /// What the interface needs from the ticker: see `VISUALS_*`.
+    pub visuals: AtomicU8,
+    /// Who gets to change the song: the newest request to start one (see `Starts`).
+    pub starts: Starts,
+    /// The next song is being started after one ran out (see `advance`).
+    pub advancing: AtomicBool,
+    /// Held for a whole library rescan or addition, so two can't overwrite each other's work.
+    pub scanning: Mutex<()>,
+}
+
+impl AppState {
+    pub fn new(data_dir: PathBuf) -> AppState {
+        let lib_path = data_dir.join("library.json");
+        let data_dir = &data_dir;
+        AppState {
+            engine: Mutex::new(None),
+            queue: Mutex::new(Queue::default()),
+            library: Mutex::new(Library::load(&lib_path)),
+            lib_path,
+            session_path: data_dir.join("session.json"),
+            covers: Mutex::new(HashMap::new()),
+            cipher: Mutex::new(None),
+            carrier: Mutex::new(None),
+            revealed_file: Mutex::new(None),
+            loading: AtomicBool::new(false),
+            hidden: Mutex::new(HashMap::new()),
+            visuals: AtomicU8::new(VISUALS_FULL),
+            starts: Starts::default(),
+            advancing: AtomicBool::new(false),
+            scanning: Mutex::new(()),
+        }
+    }
+
+    /// The audio engine, opened on first use (so the app starts even without a sound card).
+    pub fn engine(&self) -> Result<Arc<Engine>, String> {
+        let mut e = self.engine.lock().unwrap();
+        if e.is_none() {
+            // SONO_DEVICE picks an output by (part of) its name, like `sono play --device`
+            let want = std::env::var("SONO_DEVICE").ok().filter(|d| !d.is_empty());
+            *e = Some(Arc::new(Engine::new(want.as_deref()).map_err(|e| e.to_string())?));
+        }
+        Ok(e.as_ref().unwrap().clone())
+    }
+
+    pub fn engine_if_open(&self) -> Option<Arc<Engine>> {
+        self.engine.lock().unwrap().clone()
+    }
+}
+
+/// Every request to change the song (Next, a click, a song running out) takes a ticket,
+/// and only the newest ticket may touch the player. Checking the ticket and acting on it
+/// happen under one lock: otherwise a slow, older request could pass its check, then a
+/// newer one load its song, and then the older one load right over it, so the song you
+/// picked never plays.
+#[derive(Default)]
+pub struct Starts {
+    newest: AtomicU64,
+    turn: Mutex<()>,
+}
+
+impl Starts {
+    /// A new request: every older one stops counting.
+    pub fn begin(&self) -> u64 {
+        self.newest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The newest ticket so far (to act later only if nothing has changed the song since).
+    pub fn latest(&self) -> u64 {
+        self.newest.load(Ordering::SeqCst)
+    }
+
+    pub fn is_current(&self, ticket: u64) -> bool {
+        self.newest.load(Ordering::SeqCst) == ticket
+    }
+
+    /// Run `f` only if `ticket` is still the newest. A newer request that begins meanwhile
+    /// waits its turn, so it always acts after this, never before.
+    pub fn if_current<R>(&self, ticket: u64, f: impl FnOnce() -> R) -> Option<R> {
+        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_current(ticket).then(f)
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct Status {
+    pub track: Option<QItem>,
+    pub position: f64,
+    pub duration: f64,
+    pub playing: bool,
+    pub volume: f32,
+    /// Playback speed, 1.0 = normal.
+    pub speed: f64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub index: usize,
+    pub count: usize,
+    pub loading: bool,
+    pub up_next: Vec<QItem>,
+    /// Set when the playing song carries a hidden message.
+    pub hidden: Option<Hidden>,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, PartialEq)]
+pub struct Hidden {
+    pub copies: usize,
+    pub locked: bool,
+}
+
+/// Nothing to draw: the window is hidden.
+pub const VISUALS_OFF: u8 = 0;
+// (anything in between: only the playback position, for the mini player's progress bar)
+/// The full visualizer.
+pub const VISUALS_FULL: u8 = 2;
+
+fn modified_secs(path: &std::path::Path) -> u64 {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+}
+
+/// Check, in the background, whether the song now playing carries a hidden message; the
+/// Listen screen shows a hint if it does. Waits a moment first so skipping through songs
+/// doesn't start a scan for each.
+pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let st = app.state::<AppState>();
+        let modified = modified_secs(&path);
+        if st.hidden.lock().unwrap().get(&path).is_some_and(|(m, _)| *m == modified) {
+            let _ = app.emit("sono://status", status(&st));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let still_playing = || st.queue.lock().unwrap().current().is_some_and(|i| i.path == path);
+        if !still_playing() {
+            return;
+        }
+        let found = sono_core::audio::decode(&path)
+            .map(|a| sono_core::stego::scan_mono(&a.mono(), a.sample_rate))
+            .unwrap_or_default();
+        let hidden = (!found.is_empty()).then(|| Hidden { copies: found.len(), locked: found.iter().any(|f| f.encrypted) });
+        st.hidden.lock().unwrap().insert(path.clone(), (modified, hidden));
+        if hidden.is_some() && still_playing() {
+            let _ = app.emit("sono://status", status(&st));
+        }
+    });
+}
+
+pub fn status(st: &AppState) -> Status {
+    let q = st.queue.lock().unwrap();
+    let e = st.engine_if_open();
+    Status {
+        track: q.current().cloned(),
+        position: e.as_ref().map_or(0.0, |e| e.position()),
+        duration: e.as_ref().map_or(0.0, |e| e.duration()),
+        playing: e.as_ref().is_some_and(|e| e.is_playing()),
+        volume: e.as_ref().map_or(0.8, |e| e.volume()),
+        speed: e.as_ref().map_or(1.0, |e| e.speed()),
+        shuffle: q.shuffle,
+        repeat: q.repeat,
+        index: q.at,
+        count: q.items.len(),
+        loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
+        up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
+    }
+}
+
+/// Just what's playing and where: cheaper than `status` for things that poll.
+#[cfg_attr(mobile, allow(dead_code))] // the media keys read it; phones have none yet
+pub struct Now {
+    pub track: Option<QItem>,
+    pub position: f64,
+    pub duration: f64,
+    pub playing: bool,
+    pub speed: f64,
+}
+
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn now(st: &AppState) -> Now {
+    let track = st.queue.lock().unwrap().current().cloned();
+    let e = st.engine_if_open();
+    Now {
+        track,
+        position: e.as_ref().map_or(0.0, |e| e.position()),
+        duration: e.as_ref().map_or(0.0, |e| e.duration()),
+        playing: e.as_ref().is_some_and(|e| e.is_playing()),
+        speed: e.as_ref().map_or(1.0, |e| e.speed()),
+    }
+}
+
+/// Decode and start the track at queue position `at`. Unplayable files are skipped.
+pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let engine = st.engine()?;
+    let ticket = st.starts.begin();
+    let current = || st.starts.is_current(ticket);
+    let (n, was_at) = {
+        let q = st.queue.lock().unwrap();
+        (q.items.len(), q.at)
+    };
+    let mut at = at;
+    let mut last_err = String::from("nothing to play");
+    // online songs passed over because there's no internet: told once at the end, not
+    // a toast per song
+    let mut offline_skips = 0usize;
+    let give_up = |last_err: String, offline_skips: usize| {
+        // nothing new could start: point the queue back at the song you were on (still
+        // loaded, paused if a try silenced it), or the screen would name a song that
+        // isn't the one in the player
+        // (a newer request owns the queue and the spinner now: leave them be)
+        let mine = st.starts.if_current(ticket, || {
+            let mut q = st.queue.lock().unwrap();
+            if was_at < q.order.len() {
+                q.at = was_at;
+            }
+            st.loading.store(false, Ordering::Relaxed);
+        });
+        if mine.is_none() {
+            return Ok(());
+        }
+        let _ = app.emit("sono://status", status(&st));
+        if offline_skips > 0 {
+            Err(if crate::connection::offline_mode() { MODE_NOTHING } else { OFFLINE_NOTHING }.to_string())
+        } else {
+            Err(last_err)
+        }
+    };
+    for _ in 0..n.max(1) {
+        if !current() {
+            return Ok(()); // something newer was picked while the last try failed
+        }
+        let (path, url, expected) = {
+            let mut q = st.queue.lock().unwrap();
+            if at >= q.order.len() {
+                drop(q);
+                return give_up(last_err, offline_skips);
+            }
+            q.at = at;
+            match q.current() {
+                Some(i) => (i.path.clone(), i.url.clone(), i.duration),
+                None => {
+                    drop(q);
+                    return give_up(last_err, offline_skips);
+                }
+            }
+        };
+        // an online song that isn't saved yet, while offline: don't even try
+        let needs_web = url.is_some() && !path.exists();
+        if needs_web && !crate::connection::is_online() {
+            offline_skips += 1;
+            at += 1;
+            continue;
+        }
+        // the song you're leaving goes quiet right away, instead of playing on while the new
+        // one opens (which, for an online song, can take a while): skipping should sound
+        // like skipping. It's paused, not unloaded, in case nothing else can start.
+        let hushed = st.starts.if_current(ticket, || {
+            engine.pause();
+            st.loading.store(true, Ordering::Relaxed);
+        });
+        if hushed.is_none() {
+            return Ok(());
+        }
+        let _ = app.emit("sono://status", status(&st));
+        // online songs not in the cache yet start playing as they download (and land in
+        // the cache as they go); everything else is decoded from its file
+        let prepared = match url.as_deref() {
+            Some(u) if !path.exists() => crate::web::stream(app, &engine, &path, u, expected),
+            _ => crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
+        };
+        if needs_web && prepared.is_ok() {
+            crate::connection::worked(app);
+        }
+        let prepared = match prepared {
+            Ok(p) => {
+                // swapped in only if nobody picked another song while this one opened
+                // (checked and loaded in one go: see `Starts`)
+                let mut p = Some(p);
+                let loaded = st.starts.if_current(ticket, || {
+                    engine.load(p.take().unwrap(), true);
+                    st.loading.store(false, Ordering::Relaxed);
+                });
+                if loaded.is_none() {
+                    // overtaken: a song still downloading stops
+                    if let Some(p) = p {
+                        p.abandon();
+                    }
+                    return Ok(());
+                }
+                Ok(())
+            }
+            Err(e) => {
+                if !current() {
+                    return Ok(());
+                }
+                Err(e)
+            }
+        };
+        match prepared {
+            Ok(()) => {
+                let _ = app.emit("sono://status", status(&st));
+                if let Some(item) = st.queue.lock().unwrap().current().cloned() {
+                    crate::history::record_play(app, &item);
+                }
+                spawn_scan(app, path);
+                crate::web::prefetch_next(app);
+                if offline_skips > 0 {
+                    let _ = app.emit("sono://toast", offline_skipped(offline_skips));
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                // a song that had to come from the web: was it the connection?
+                if needs_web && !path.exists() && !crate::connection::check(app) {
+                    offline_skips += 1;
+                } else {
+                    last_err = e;
+                    let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
+                at += 1;
+            }
+        }
+    }
+    give_up(last_err, offline_skips)
+}
+
+const MODE_NOTHING: &str = "Offline mode is on, and these online songs aren't saved on this device. Turn it off in Settings to stream them.";
+const OFFLINE_NOTHING: &str = "You're offline, and these online songs aren't saved on this computer yet. Download songs (the arrow next to them) to play them anywhere.";
+
+fn offline_skipped(n: usize) -> String {
+    let why = if crate::connection::offline_mode() { "Offline mode is on" } else { "You're offline" };
+    if n == 1 {
+        format!("{why}, so 1 online song that isn't saved was skipped")
+    } else {
+        format!("{why}, so {n} online songs that aren't saved were skipped")
+    }
+}
+
+/// The sound device stopped (unplugged, switched off): open whatever output the system uses
+/// now and carry on from the same spot, at the same volume and speed.
+fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
+    let st = app.state::<AppState>();
+    let (pos, volume, speed) = (old.position(), old.volume(), old.speed());
+    let ticket = st.starts.latest();
+    {
+        let mut e = st.engine.lock().unwrap();
+        if !e.as_ref().is_some_and(|e| Arc::ptr_eq(e, &old)) {
+            return; // already replaced
+        }
+        *e = None;
+    }
+    drop(old); // closes the dead stream
+    let engine = match st.engine() {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = app.emit("sono://toast", format!("Lost the sound output ({e}). Plug something in and press Play."));
+            let _ = app.emit("sono://status", status(&st));
+            return;
+        }
+    };
+    engine.set_volume(volume);
+    engine.set_speed(speed);
+    let path = st.queue.lock().unwrap().current().map(|i| i.path.clone());
+    if let Some(path) = path
+        && let Ok(p) = engine.prepare(&path)
+    {
+        st.starts.if_current(ticket, || {
+            engine.load(p, true);
+            engine.seek_to(pos);
+        });
+    }
+    let _ = app.emit("sono://toast", format!("Sound moved to {}", engine.device_name));
+    let _ = app.emit("sono://status", status(&st));
+}
+
+/// The song ran out: start the next one on a thread of its own, since an online song may
+/// have to be fetched first and the visualizer, the progress bar and the session saves
+/// mustn't stop meanwhile. If nothing can play, stop instead of trying again ten times a
+/// second.
+fn advance(app: &AppHandle, at: usize) {
+    let st = app.state::<AppState>();
+    if st.advancing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let worker = app.clone();
+    let spawned = std::thread::Builder::new().name("sono-advance".into()).spawn(move || {
+        let app = worker;
+        let st = app.state::<AppState>();
+        if let Err(e) = start(&app, at) {
+            if let Some(engine) = st.engine_if_open()
+                && engine.is_finished()
+            {
+                engine.seek_to(0.0);
+                engine.pause();
+            }
+            let _ = app.emit("sono://toast", e);
+            let _ = app.emit("sono://status", status(&st));
+        }
+        st.advancing.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        st.advancing.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Play was pressed: resume, or, if the song on screen never got loaded (a restored
+/// session whose song couldn't be opened yet, say), start it properly. Returns false when
+/// a start was set off in the background instead of resuming.
+pub fn play_or_start(app: &AppHandle, engine: &Engine) -> bool {
+    if engine.has_track() {
+        return true;
+    }
+    let st = app.state::<AppState>();
+    let at = {
+        let q = st.queue.lock().unwrap();
+        if q.current().is_none() {
+            return true;
+        }
+        q.at
+    };
+    st.loading.store(true, Ordering::Relaxed);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = start(&app, at) {
+            let _ = app.emit("sono://toast", e);
+        }
+    });
+    false
+}
+
+// ---------------------------------------------------------------- session
+
+/// What's remembered between launches: the queue and where you were in it.
+#[derive(Serialize, Deserialize)]
+struct Session {
+    queue: Queue,
+    position: f64,
+}
+
+impl Queue {
+    /// Repair a queue read from disk, so a damaged file can't point past the end.
+    fn sanitize(&mut self) {
+        let n = self.items.len();
+        let mut seen = vec![false; n];
+        let ok = self.order.len() == n && self.order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+        if !ok {
+            self.order = (0..n).collect();
+        }
+        if self.at >= n {
+            self.at = 0;
+        }
+    }
+}
+
+/// Write the session file (whole queue + position). Written to a temp file first so a crash
+/// mid-write can't leave a broken one behind.
+pub fn save_session(st: &AppState) {
+    let position = st.engine_if_open().map_or(0.0, |e| e.position());
+    let json = {
+        let q = st.queue.lock().unwrap();
+        serde_json::to_vec(&serde_json::json!({ "queue": &*q, "position": position }))
+    };
+    let Ok(json) = json else { return };
+    if let Some(dir) = st.session_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // (the ticker, quitting and restarting can all save at once: each writes its own file)
+    let _ = sono_core::library::write_replace(&st.session_path, &json);
+}
+
+/// Put back the last session's queue, with its song loaded (paused) where it was left.
+pub fn restore_session(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let Some(session) = std::fs::read(&st.session_path).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) else {
+        return;
+    };
+    let mut queue = session.queue;
+    queue.sanitize();
+    let Some(path) = queue.current().map(|i| i.path.clone()) else { return };
+    *st.queue.lock().unwrap() = queue;
+    let _ = app.emit("sono://status", status(&st));
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let st = app.state::<AppState>();
+        // read first: a song picked while the sound device opens must win
+        let ticket = st.starts.latest();
+        let Ok(engine) = st.engine() else { return };
+        let Ok(prepared) = engine.prepare(&path) else { return };
+        // if a song was picked while this one decoded, that one wins
+        let loaded = st.starts.if_current(ticket, || {
+            engine.load(prepared, false);
+            engine.seek_to(session.position);
+        });
+        if loaded.is_none() {
+            return;
+        }
+        let _ = app.emit("sono://status", status(&st));
+        spawn_scan(&app, path);
+    });
+}
+
+#[derive(Clone, Serialize)]
+struct Frame {
+    bands: Vec<u8>,
+    peaks: Vec<u8>,
+    position: f64,
+    playing: bool,
+}
+
+pub const BANDS: usize = 48;
+
+/// ~60 Hz: spectrum frames for the visualizer, and moving on when a track ends.
+pub fn spawn_ticker(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("sono-ticker".into())
+        .spawn(move || {
+            let mut mapper: Option<BandMapper> = None;
+            let mut smoother = Smoother::new(BANDS);
+            let mut last = Instant::now();
+            let mut idle_frames = 0u32;
+            let mut saved: Option<(Option<String>, usize, usize, bool, Repeat, bool)> = None;
+            let mut saved_at = Instant::now();
+            // 30 Hz while there's motion to show (the interface eases between frames, so it still
+            // animates at the screen's rate); a relaxed 10 Hz otherwise
+            let mut nap = Duration::from_millis(100);
+            let mut sent_position = f64::NAN;
+            let mut sent_at = Instant::now();
+            // the sound device going away (headphones unplugged, Bluetooth gone): playing, but
+            // the position hasn't moved for a while and the device reported an error
+            let mut still_since: Option<(f64, Instant)> = None;
+            let mut reopened_at = Instant::now() - Duration::from_secs(60);
+            loop {
+                std::thread::sleep(nap);
+                nap = Duration::from_millis(100);
+                let st = app.state::<AppState>();
+                let Some(engine) = st.engine_if_open() else { continue };
+                let dt = last.elapsed().as_secs_f32();
+                last = Instant::now();
+
+                // remember the session: right away when the queue changes or playback pauses/resumes,
+                // and every 15 s while playing
+                let key = {
+                    let q = st.queue.lock().unwrap();
+                    (q.current().map(|i| i.id.clone()), q.items.len(), q.at, q.shuffle, q.repeat, engine.is_playing())
+                };
+                let due = engine.is_playing() && saved_at.elapsed() > Duration::from_secs(15);
+                // (not before the restored song has loaded: that would save its place as 0:00)
+                if (saved.as_ref() != Some(&key) || due) && key.0.is_some() && engine.has_track() {
+                    save_session(&st);
+                    saved = Some(key);
+                    saved_at = Instant::now();
+                }
+
+                crate::sleep::tick(&app, &engine);
+                if engine.is_finished()
+                    && !st.loading.load(Ordering::Relaxed)
+                    && !st.advancing.load(Ordering::SeqCst)
+                    && !crate::sleep::song_ended(&app, &engine)
+                {
+                    let next = st.queue.lock().unwrap().after_end();
+                    let one = st.queue.lock().unwrap().repeat == Repeat::One;
+                    match next {
+                        Some(_) if one => {
+                            engine.seek_to(0.0);
+                            engine.play();
+                        }
+                        Some(i) => advance(&app, i),
+                        None => {
+                            engine.seek_to(0.0);
+                            engine.pause();
+                            let _ = app.emit("sono://status", status(&st));
+                        }
+                    }
+                }
+
+                let playing = engine.is_playing();
+                if playing {
+                    let pos = engine.position();
+                    match still_since {
+                        Some((p, since)) if p == pos => {
+                            if since.elapsed() > Duration::from_millis(1500)
+                                && reopened_at.elapsed() > Duration::from_secs(5)
+                                && engine.error().is_some()
+                            {
+                                reopened_at = Instant::now();
+                                still_since = None;
+                                let (app, old) = (app.clone(), engine.clone());
+                                std::thread::spawn(move || recover_audio(&app, old));
+                            }
+                        }
+                        _ => still_since = Some((pos, Instant::now())),
+                    }
+                } else {
+                    still_since = None;
+                }
+                // keep animating briefly after pausing so the bars can fall
+                idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
+                let falling = idle_frames <= 45;
+                let visuals = st.visuals.load(Ordering::Relaxed);
+                let position = engine.position();
+                let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect::<Vec<u8>>();
+
+                if visuals == VISUALS_FULL && (playing || falling) {
+                    nap = Duration::from_millis(33);
+                    if mapper.as_ref().is_none_or(|m| m.sample_rate != engine.sample_rate) {
+                        mapper = Some(BandMapper::new(4096, engine.sample_rate, 35.0, 16000.0, BANDS));
+                    }
+                    let target = if playing { mapper.as_mut().unwrap().magnitudes(&engine.window(4096), -70.0) } else { vec![0.0; BANDS] };
+                    smoother.update(&target, dt);
+                    let _ = app.emit("sono://frame", Frame { bands: q8(&smoother.values), peaks: q8(&smoother.peaks), position, playing });
+                    sent_position = position;
+                    sent_at = Instant::now();
+                } else if visuals != VISUALS_OFF {
+                    // nothing to animate: only tell the interface when the position moves (it's
+                    // playing, or someone seeked), at most ~10 times a second
+                    if playing {
+                        nap = Duration::from_millis(33);
+                    }
+                    if position != sent_position && sent_at.elapsed() >= Duration::from_millis(95) {
+                        let (bands, peaks) = if visuals == VISUALS_FULL { (q8(&smoother.values), q8(&smoother.peaks)) } else { (Vec::new(), Vec::new()) };
+                        let _ = app.emit("sono://frame", Frame { bands, peaks, position, playing });
+                        sent_position = position;
+                        sent_at = Instant::now();
+                    }
+                }
+            }
+        })
+        .expect("ticker thread");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(n: usize) -> Queue {
+        let items = (0..n)
+            .map(|i| QItem {
+                id: i.to_string(),
+                path: PathBuf::from(format!("{i}.mp3")),
+                title: format!("song {i}"),
+                artist: String::new(),
+                album: String::new(),
+                album_id: String::new(),
+                duration: 60.0,
+                url: None,
+                art: None,
+            })
+            .collect();
+        let mut q = Queue { items, ..Queue::default() };
+        q.reorder();
+        q
+    }
+
+    #[test]
+    fn only_the_newest_pick_gets_to_play() {
+        let starts = Starts::default();
+        let first = starts.begin();
+        assert_eq!(starts.if_current(first, || "first"), Some("first"));
+        let second = starts.begin();
+        // the first pick finished opening after the second was made: it mustn't load
+        assert_eq!(starts.if_current(first, || "first"), None);
+        assert_eq!(starts.if_current(second, || "second"), Some("second"));
+        assert_eq!(starts.latest(), second);
+    }
+
+    #[test]
+    fn an_older_pick_never_loads_over_a_newer_one() {
+        // many picks racing, each "loading" its own song as soon as it's done opening: the
+        // song left in the player must always be the last one picked
+        for _ in 0..200 {
+            let starts = Arc::new(Starts::default());
+            let player = Arc::new(Mutex::new(0u64));
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let (starts, player) = (starts.clone(), player.clone());
+                    std::thread::spawn(move || {
+                        let me = starts.begin();
+                        std::thread::yield_now();
+                        starts.if_current(me, || *player.lock().unwrap() = me);
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            // whoever's ticket is newest got there (nobody overwrote it afterwards)
+            assert_eq!(*player.lock().unwrap(), starts.latest());
+        }
+    }
+
+    #[test]
+    fn damaged_session_queues_are_repaired() {
+        let mut q = queue(3);
+        q.order = vec![0, 0, 9];
+        q.at = 7;
+        q.sanitize();
+        assert_eq!(q.order, vec![0, 1, 2]);
+        assert_eq!(q.at, 0);
+
+        let mut q = queue(3);
+        q.order = vec![2, 0, 1];
+        q.at = 1;
+        q.sanitize();
+        assert_eq!(q.order, vec![2, 0, 1], "a good shuffled order is kept");
+        assert_eq!(q.at, 1);
+    }
+
+    #[test]
+    fn sessions_round_trip_through_json() {
+        let mut q = queue(4);
+        q.shuffle = true;
+        q.repeat = Repeat::All;
+        q.at = 2;
+        let json = serde_json::json!({ "queue": &q, "position": 42.5 }).to_string();
+        let back: Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.queue.items.len(), 4);
+        assert_eq!(back.queue.at, 2);
+        assert!(back.queue.shuffle);
+        assert_eq!(back.queue.repeat, Repeat::All);
+        assert_eq!(back.position, 42.5);
+        // files from an older Sono with missing fields still load
+        let old: Session = serde_json::from_str(r#"{"queue":{"items":[]},"position":0}"#).unwrap();
+        assert!(old.queue.items.is_empty());
+    }
+
+    fn ids(q: &Queue) -> Vec<String> {
+        q.order.iter().map(|&i| q.items[i].id.clone()).collect()
+    }
+
+    fn extra(names: &[&str]) -> Vec<QItem> {
+        names
+            .iter()
+            .map(|n| QItem {
+                id: n.to_string(),
+                path: PathBuf::from(format!("{n}.mp3")),
+                title: n.to_string(),
+                artist: String::new(),
+                album: String::new(),
+                album_id: String::new(),
+                duration: 1.0,
+                url: None,
+                art: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn play_next_and_add_to_queue() {
+        let mut q = queue(3);
+        q.at = 1;
+        q.add(extra(&["a", "b"]), true);
+        assert_eq!(ids(&q), ["0", "1", "a", "b", "2"]);
+        q.add(extra(&["z"]), false);
+        assert_eq!(ids(&q), ["0", "1", "a", "b", "2", "z"]);
+        assert_eq!(q.current().unwrap().id, "1", "the playing song doesn't change");
+
+        let mut empty = queue(0);
+        empty.add(extra(&["x", "y"]), true);
+        assert_eq!(ids(&empty), ["x", "y"]);
+        assert_eq!(empty.at, 0);
+    }
+
+    #[test]
+    fn removing_keeps_the_rest_straight() {
+        let mut q = queue(5);
+        q.at = 2;
+        assert!(!q.remove(2), "can't remove the playing song");
+        assert!(!q.remove(9));
+        assert!(q.remove(3));
+        assert_eq!(ids(&q), ["0", "1", "2", "4"]);
+        assert!(q.remove(0));
+        assert_eq!(ids(&q), ["1", "2", "4"]);
+        assert_eq!(q.current().unwrap().id, "2");
+
+        // works on a shuffled order too
+        let mut q = queue(6);
+        q.order = vec![4, 1, 5, 0, 3, 2];
+        q.at = 1;
+        assert!(q.remove(2));
+        assert_eq!(ids(&q), ["4", "1", "0", "3", "2"]);
+        let mut seen = q.order.clone();
+        seen.sort();
+        assert_eq!(seen, (0..5).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn clearing_up_next_keeps_whats_played() {
+        let mut q = queue(5);
+        q.order = vec![3, 1, 4, 0, 2];
+        q.at = 2;
+        q.clear_upcoming();
+        assert_eq!(ids(&q), ["3", "1", "4"]);
+        assert_eq!(q.current().unwrap().id, "4");
+        assert_eq!(q.next_index(), None);
+    }
+
+    #[test]
+    fn empty_queue_goes_nowhere() {
+        let mut q = queue(0);
+        assert_eq!(q.current().map(|i| i.id.clone()), None);
+        for r in [Repeat::Off, Repeat::All, Repeat::One] {
+            q.repeat = r;
+            assert_eq!(q.next_index(), None);
+            assert_eq!(q.after_end(), None);
+        }
+    }
+
+    #[test]
+    fn next_walks_then_stops_or_wraps() {
+        let mut q = queue(3);
+        assert_eq!(q.next_index(), Some(1));
+        q.at = 2;
+        assert_eq!(q.next_index(), None, "repeat off stops at the end");
+        q.repeat = Repeat::All;
+        assert_eq!(q.next_index(), Some(0));
+        q.repeat = Repeat::One;
+        assert_eq!(q.next_index(), Some(0), "the Next button still moves on with repeat one");
+    }
+
+    #[test]
+    fn track_end_respects_repeat() {
+        let mut q = queue(3);
+        q.at = 1;
+        assert_eq!(q.after_end(), Some(2));
+        q.repeat = Repeat::One;
+        assert_eq!(q.after_end(), Some(1));
+        q.at = 2;
+        q.repeat = Repeat::Off;
+        assert_eq!(q.after_end(), None);
+        q.repeat = Repeat::All;
+        assert_eq!(q.after_end(), Some(0));
+    }
+
+    #[test]
+    fn shuffle_keeps_everything_and_the_current_song() {
+        let mut q = queue(50);
+        q.at = 17;
+        let playing = q.current().unwrap().id.clone();
+        q.shuffle = true;
+        q.reorder();
+        assert_eq!(q.at, 0, "the playing song moves to the front");
+        assert_eq!(q.current().unwrap().id, playing);
+        let mut seen = q.order.clone();
+        seen.sort();
+        assert_eq!(seen, (0..50).collect::<Vec<_>>(), "nothing lost or doubled");
+        assert_ne!(q.order, (0..50).collect::<Vec<_>>(), "actually shuffled");
+
+        q.shuffle = false;
+        q.reorder();
+        assert_eq!(q.order, (0..50).collect::<Vec<_>>());
+        assert_eq!(q.current().unwrap().id, playing, "unshuffling keeps the song too");
+    }
+}

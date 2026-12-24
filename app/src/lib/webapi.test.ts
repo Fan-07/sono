@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { artistArtId, fame, importSummary, itemKind, parseTaste, searchDelay, squashName } from "./webapi";
+
+describe("taste", () => {
+  it("splits on commas, semicolons and lines, and drops blanks", () => {
+    expect(parseTaste("lofi, jazz;  Bonobo\n\n rainy day ,")).toEqual(["lofi", "jazz", "Bonobo", "rainy day"]);
+    expect(parseTaste("   ")).toEqual([]);
+  });
+  it("keeps at most eight words", () => {
+    expect(parseTaste("a,b,c,d,e,f,g,h,i,j")).toHaveLength(8);
+  });
+});
+
+describe("playlist items", () => {
+  const base = { title: "t", artist: "a", album: "", duration: 0, local: null, web: null };
+  it("tells files, online songs and missing ones apart", () => {
+    expect(itemKind({ ...base, local: "/m/t.mp3" })).toBe("local");
+    expect(itemKind({ ...base, web: { id: "audius:1", stream: "https://x" } as never })).toBe("web");
+    expect(itemKind({ ...base, web: { id: "deezer:1", stream: "deezer-preview:1", preview: true } as never })).toBe("preview");
+    expect(itemKind({ ...base, web: { id: "deezer:2", stream: "", preview: true } as never })).toBe("missing");
+    expect(itemKind(base)).toBe("missing");
+  });
+});
+
+describe("search helpers", () => {
+  it("squashes names like the Rust side does", () => {
+    expect(squashName("Beyoncé")).toBe("beyonce");
+    expect(squashName("AC/DC")).toBe("acdc");
+    expect(squashName("  Lo-Fi Girl ")).toBe("lofigirl");
+    expect(squashName("Simon & Garfunkel")).toBe("simonandgarfunkel");
+    expect(squashName("Ke$ha")).toBe("kesha");
+    expect(artistArtId({ name: "Mira Vale" })).toBe("web:artist:miravale");
+  });
+  it("waits longer for very short searches", () => {
+    expect(searchDelay("")).toBe(0);
+    expect(searchDelay("ra")).toBeGreaterThan(searchDelay("radiohead"));
+  });
+});
+
+describe("import summary and fame", () => {
+  const item = (web: unknown, local: string | null = null) => ({ title: "t", artist: "a", album: "", duration: 0, local, web: web as never });
+  it("says how an import went", () => {
+    const items = [item(null, "/m/x.mp3"), item({ stream: "https://x" }), item({ stream: "deezer-preview:1", preview: true }), item(null)];
+    expect(importSummary(items)).toBe("4 songs: 2 play in full, 1 as 30-second previews, 1 not found");
+  });
+  it("counts fans for real artists and followers for accounts", () => {
+    const k = (n: number) => `${n}`;
+    expect(fame({ name: "Weezer", art: null, songs: 0, plays: 0, followers: 2500000, id: "deezer:1", verified: true }, k)).toBe("2500000 fans");
+    expect(fame({ name: "weezer", art: null, songs: 0, plays: 0, followers: 3, id: "audius:1" }, k)).toBe("3 followers");
+  });
+});
+
+import { downloadSummary } from "./webapi";
+describe("download summary", () => {
+  it("says how many came down and how many have no free copy", () => {
+    expect(downloadSummary({ saved: 100, kept: 20, none: 380, failed: 0 })).toBe("120 downloaded, 380 have no free copy");
+    expect(downloadSummary({ saved: 1, kept: 0, none: 1, failed: 2 })).toBe("1 downloaded, 1 has no free copy, 2 couldn't download right now (tried again next time)");
+    expect(downloadSummary({ saved: 0, kept: 0, none: 5, failed: 0 })).toBe("None of these 5 songs have a free copy");
+    expect(downloadSummary({ saved: 3, kept: 0, none: 0, failed: 0 })).toBe("3 downloaded");
+  });
+});

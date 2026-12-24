@@ -1,0 +1,164 @@
+// The public library and playlists: typed wrappers around app/src-tauri/src/web.rs.
+import { invoke } from "@tauri-apps/api/core";
+import type { Status } from "./api";
+
+export type Source = "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
+export type WebTrack = {
+  id: string; source: Source; title: string; artist: string; album: string; duration: number;
+  art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
+  /** The recording's ISRC, when known. */
+  isrc?: string | null;
+  /** Only a 30-second preview plays: no free library has the full song. */
+  preview?: boolean;
+  /** The released song itself (from the catalog, or a free copy matched to it). */
+  canonical?: boolean;
+  /** Your own copy of the song (a library song id): it plays that file in full, not the preview. */
+  mine?: string | null;
+};
+export type Found = { tracks: WebTrack[]; failed: string[] };
+export type Sources = { audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
+export type Keys = { jamendo: string | null };
+export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null };
+export type Playlist = {
+  id: string; name: string; icon: string; picture: string | null; description: string;
+  items: PItem[]; source: string | null; created: number;
+  /** Something to know about how it was imported. */
+  note?: string | null;
+  /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
+  offline?: boolean;
+};
+/** How far a playlist's download has got (see web.rs OfflineProgress). */
+export type OfflineProgress = { id: string; done: number; total: number; failed: number; none: number; running: boolean };
+/** A "Download all" on many songs (see web.rs Batch): saved to your music folder, kept inside
+ *  Sono (streaming-only), no free copy anywhere, or failed just now. */
+export type Batch = { job: string; total: number; done: number; saved: number; kept: number; none: number; failed: number; running: boolean };
+/** found: songs that play (in full or as a preview); full: in full. */
+export type ImportProgress = { done: number; total: number; found: number; full: number };
+/** What a taste transfer code brought in. */
+export type Received = { playlists: number; searches: number; played: number };
+
+/** An artist a search found: `id` ("audius:…") when they have a page on a library. */
+export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null; verified?: boolean };
+export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[] };
+/** The big result at the top: an artist, an online song, or one of your own songs (library id). */
+export type Top = ({ kind: "artist" } & ArtistHit) | ({ kind: "song" } & WebTrack) | { kind: "local"; id: string };
+export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: ArtistHit[]; albums: AlbumHit[]; local: string[] };
+/** One step of a search as you type (see web_search_live in web.rs). */
+export type SearchUpdate = {
+  seq: number; query: string; results: SearchResults; pending: string[]; failed: string[];
+  done: boolean; offline: boolean; provisional: boolean;
+};
+/** A recent search: words typed, or a song / artist / song of yours picked from results. */
+export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: string; track?: WebTrack | null; artist?: ArtistHit | null; local?: string | null; at?: number };
+/** A song you've played (a queue entry), how often, and when last (seconds since 1970). */
+export type Played = { item: QItem; plays: number; last: number };
+export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
+
+export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview", itunes: "Preview" };
+
+export const webapi = {
+  search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
+  suggest: (taste: string[]) => invoke<Found>("web_suggest", { taste }),
+  keysGet: () => invoke<Keys>("web_keys_get"),
+  keysSet: (keys: Keys) => invoke<void>("web_keys_set", { keys }),
+  open: (url: string) => invoke<void>("web_open", { url }),
+  play: (tracks: WebTrack[], start: number) => invoke<Status>("web_play", { tracks, start }),
+  queue: (tracks: WebTrack[], next: boolean) => invoke<Status>("web_queue", { tracks, next }),
+  download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
+  /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
+  cipherFetch: (track: WebTrack, hide: boolean) => invoke<string>("web_cipher_fetch", { track, hide }),
+  /** Which of these online songs play with no internet (downloaded, or in the cache), by id. */
+  offlineReady: (tracks: WebTrack[]) => invoke<string[]>("web_offline_ready", { tracks }),
+  /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
+  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
+  artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  history: () => invoke<SearchEntry[]>("search_history"),
+  historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),
+  historyRemove: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_remove", { entry }),
+  historyClear: () => invoke<SearchEntry[]>("search_history_clear"),
+  recent: () => invoke<Played[]>("recent_get"),
+  recentForget: (id: string | null) => invoke<Played[]>("recent_forget", { id }),
+  recentPlay: (ids: string[], start: number) => invoke<Status>("recent_play", { ids, start }),
+  playlists: () => invoke<Playlist[]>("playlists_get"),
+  save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
+  remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
+  add: (id: string, localIds: string[], tracks: WebTrack[]) => invoke<Playlist[]>("playlist_add", { id, localIds, tracks }),
+  playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
+  import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
+  rematch: (id: string) => invoke<Playlist[]>("playlist_rematch", { id }),
+  /** Leave playlists and history under a short code for another device. */
+  transferSend: () => invoke<string>("transfer_send"),
+  transferReceive: (code: string) => invoke<Received>("transfer_receive", { code }),
+  /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
+  downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
+  undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
+  offlineProgress: () => invoke<OfflineProgress[]>("playlists_offline"),
+  /** "Save for offline" on a streaming-only song (kept inside the app). */
+  keep: (track: WebTrack) => invoke<void>("web_keep", { track }),
+  unkeep: (id: string) => invoke<void>("web_unkeep", { id }),
+  kept: () => invoke<string[]>("web_kept"),
+  /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
+  downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),
+};
+
+/** The line shown when a big download ends: "120 downloaded, 380 have no free copy". */
+export function downloadSummary(b: { saved: number; kept: number; none: number; failed: number }): string {
+  const got = b.saved + b.kept;
+  const parts = [`${got} downloaded`];
+  if (b.none) parts.push(`${b.none} ${b.none === 1 ? "has" : "have"} no free copy`);
+  if (b.failed) parts.push(`${b.failed} couldn't download right now (tried again next time)`);
+  if (!got && !b.failed && b.none) return b.none === 1 ? "No free library has this song in full" : `None of these ${b.none} songs have a free copy`;
+  return parts.join(", ");
+}
+
+/** A playlist entry's state: plays from a file, plays in full from the web, plays a
+ * 30-second preview, or nothing to play. */
+export function itemKind(i: PItem): "local" | "web" | "preview" | "missing" {
+  if (i.local) return "local";
+  if (!i.web || !i.web.stream) return "missing";
+  return i.web.preview ? "preview" : "web";
+}
+
+/** "1.2M fans" for catalog artists, "340 followers" for library accounts. */
+export function fame(a: ArtistHit, short: (n: number) => string): string {
+  if (!a.followers) return a.songs ? `${a.songs} songs` : "Artist";
+  return `${short(a.followers)} ${a.verified ? "fans" : "followers"}`;
+}
+
+/** How an import went, in words: "542 songs: 120 play in full, 380 as previews, 42 not found". */
+export function importSummary(items: PItem[]): string {
+  let full = 0, preview = 0, missing = 0;
+  for (const i of items) {
+    const k = itemKind(i);
+    if (k === "missing") missing++;
+    else if (k === "preview") preview++;
+    else full++;
+  }
+  const parts = [`${full} play in full`];
+  if (preview) parts.push(`${preview} as 30-second previews`);
+  if (missing) parts.push(`${missing} not found`);
+  return `${items.length} ${items.length === 1 ? "song" : "songs"}: ${parts.join(", ")}`;
+}
+
+/** "lofi, jazz;  Bonobo" -> ["lofi", "jazz", "Bonobo"] */
+export function parseTaste(text: string): string[] {
+  return text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean).slice(0, 8);
+}
+
+/** The cover-art id for an artist's picture (web.rs keeps their pictures under it). */
+export function artistArtId(a: { name: string }): string {
+  return "web:artist:" + squashName(a.name);
+}
+
+/** Letters and digits only, lowercase, accents dropped: like `search::squash` in Rust. */
+export function squashName(s: string): string {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[&+]/g, "and").replace(/ß/g, "ss").replace(/(\p{L})\$|\$(\p{L})/gu, "$1s$2").replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** Wait until typing pauses: how long, in ms, for a search of this length. Short searches
+ * match too much to be worth asking the libraries on every key; longer ones go quickly. */
+export function searchDelay(q: string): number {
+  const n = q.trim().length;
+  return n === 0 ? 0 : n < 3 ? 260 : 140;
+}
