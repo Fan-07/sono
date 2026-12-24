@@ -69,7 +69,7 @@ pub struct LibraryView {
     tracks: Vec<Track>,
 }
 
-fn view(st: &AppState) -> LibraryView {
+pub(crate) fn view(st: &AppState) -> LibraryView {
     let lib = st.library.lock().unwrap();
     LibraryView { folders: lib.folders.clone(), albums: lib.albums(), tracks: lib.tracks.clone() }
 }
@@ -109,6 +109,8 @@ pub async fn library_remove_folder(app: AppHandle, path: PathBuf) -> Res<Library
 
 #[tauri::command]
 pub async fn library_rescan(app: AppHandle) -> Res<LibraryView> {
+    // (on Sono Offline, songs that came or went on the phone first)
+    let _ = crate::phone_music::phone_music(app.clone(), false).await;
     rescan_with(app, |_| {}).await
 }
 
@@ -130,13 +132,21 @@ pub async fn library_edit_tags(app: AppHandle, ids: Vec<String>, edit: library::
     }
     blocking(move || {
         let st = app.state::<AppState>();
+        // the phone's own songs need an OK from the person first (Sono Offline)
+        let phones_own = {
+            let lib = st.library.lock().unwrap();
+            let own: std::collections::HashSet<&PathBuf> = lib.files.iter().collect();
+            lib.tracks_by_ids(&ids).into_iter().map(|t| t.path.clone()).filter(|p| own.contains(p)).collect()
+        };
+        let writer = crate::phone_music::Writer::new(&app, phones_own)?;
         let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
         // on a copy, so browsing and playing carry on while the files are written
         let mut lib = st.library.lock().unwrap().clone();
-        let (done, failed) = lib.edit_tags(&ids, &edit);
+        let (done, failed) = lib.edit_tags_with(&ids, |p| writer.edit(p, &edit));
         lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
         let changed: Vec<Track> = lib.tracks_by_ids(&ids).into_iter().cloned().collect();
         *st.library.lock().unwrap() = lib;
+        writer.done(changed.iter().map(|t| t.path.clone()).collect());
         st.covers.lock().unwrap().clear();
         {
             let mut q = st.queue.lock().unwrap();

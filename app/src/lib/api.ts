@@ -103,6 +103,8 @@ export const api = {
   restartApp: () => invoke<void>("restart_app"),
   openGithub: (url: string) => invoke<void>("open_github", { url }),
   /** Phones: copies picked songs into Sono's own Music folder and adds them to the library. */
+  /** Sono Offline: the phone's own songs. `ask`: Android may ask for permission. Null: nothing new. */
+  phoneMusic: (ask: boolean) => invoke<LibraryView | null>("phone_music", { ask }),
   libraryImport: (paths: string[]) => invoke<LibraryView>("library_import", { paths }),
   /** Deletes a song Sono saved itself (added on a phone, or downloaded), and refreshes the library. */
   libraryDeleteOwn: (path: string) => invoke<LibraryView>("library_delete_own", { path }),

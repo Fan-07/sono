@@ -4,12 +4,13 @@
 // tells us when the internet is back, so online screens can pick up again by themselves.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { standalone } from "./standalone";
 
 class Net {
   online = $state(true);
   /** Offline mode (Settings): Sono stays off the internet, whether there is any or not. The
    *  backend is what enforces it; this copy lets the first screen already look right. */
-  offlineMode = $state(typeof localStorage !== "undefined" && localStorage.getItem("sono.offlineMode") === "on");
+  offlineMode = $state(standalone || (typeof localStorage !== "undefined" && localStorage.getItem("sono.offlineMode") === "on"));
   private back = new Set<() => void>();
   private started = false;
 
@@ -26,6 +27,7 @@ class Net {
   }
 
   private keepMode(on: boolean) {
+    on ||= standalone; // (Sono Offline has no way out of it)
     this.offlineMode = on;
     if (on) this.online = false;
     localStorage.setItem("sono.offlineMode", on ? "on" : "off");

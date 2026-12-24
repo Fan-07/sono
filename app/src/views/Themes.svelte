@@ -240,6 +240,7 @@
   </div>
 
   <!-- whole versions -->
+  {#if skin.versions.length}
   <div class="group" id="t-versions">
     <div class="head">
       <div>
@@ -271,6 +272,7 @@
       </div>
     {/each}
   </div>
+  {/if}
 
   <!-- presets -->
   <div class="group" id="t-preset">
@@ -503,7 +505,7 @@
     <button class="btn reset-all" class:sure={confirmAll} onclick={resetAll} disabled={!skin.anyChanged && !confirmAll}>
       <Icon name="reset" size={18} />{confirmAll ? "Sure? Click again to reset everything" : "Reset every theme setting"}
     </button>
-    <p class="note">Puts versions, presets, colours, buttons, player, animations, picture, font, transparency, widgets, visualizer and custom CSS back to how Sono came.</p>
+    <p class="note">Puts presets, colours, buttons, player, animations, picture, font, transparency, widgets, visualizer and custom CSS back to how Sono came.</p>
   </div>
 </section>
 

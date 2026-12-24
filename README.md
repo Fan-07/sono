@@ -63,6 +63,8 @@ Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/
 
 On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md).
 
+**Only want your own music?** **[Sono Offline](https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk)** is a separate app that opens straight on your library, has no Cipher or Discover, and can't go online at all. It shows the music that's already on your phone and can fix the artist or album of lots of those files at once. You can have both. How it works and how to update it: [docs/offline-app.md](docs/offline-app.md).
+
 ### macOS 11 or newer
 
 Open **Terminal** (press ⌘ Space, type `terminal`, press Enter), paste this and press Enter:
@@ -160,7 +162,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 In **Library**, tap **Select** and pick songs or whole albums (Shift-click takes everything in between, **All** takes the lot), then **Edit info**. Change the album, artist, album artist, year or genre for all of them together. Fields you don't touch stay how they were. For a single song you can change the title too: right-click it (or ⋯) → **Edit info**.
 
-It's written into the music files themselves (MP3, FLAC, M4A, OGG, Opus and WAV), so other apps see the new names too. Sono edits a copy first and swaps it in only when that worked, so a crash halfway can't wreck a song. On a phone it changes Sono's own copy of the song, not the original in your Files app.
+It's written into the music files themselves (MP3, FLAC, M4A, OGG, Opus and WAV), so other apps see the new names too. Sono edits a copy first and swaps it in only when that worked, so a crash halfway can't wreck a song. On a phone, normal Sono changes its own copy of the song, not the original in your Files app; **[Sono Offline](docs/offline-app.md)** changes the originals.
 
 ### Make it yours
 

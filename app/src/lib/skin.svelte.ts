@@ -9,7 +9,8 @@
 //   skin.rev        goes up on every change, handy for "redraw now" effects
 // and the CSS variables --vis-color, --vis-peak and --vis-off on :root.
 
-import { bar, defaultLayout, defaultPlayer, gearShown, home, justMyLibrary, readLayout, type Bar, type BarId, type Layout, type PlayerLook, type TabId, type Version } from "./layout";
+import { bar, defaultLayout, defaultPlayer, gearShown, home, exists, justMyLibrary, readLayout, type Bar, type BarId, type Layout, type PlayerLook, type TabId, type Version } from "./layout";
+import { standalone } from "./standalone";
 import { net } from "./net.svelte";
 import { phone } from "./platform";
 
@@ -284,7 +285,7 @@ class Skin {
 
   /** Whether a button shows (ids in layout.ts). */
   has(id: string): boolean {
-    return !this.s.layout.hidden.includes(id);
+    return exists(id) && !this.s.layout.hidden.includes(id);
   }
 
   /** Take a button away, or put it back. */
@@ -304,7 +305,8 @@ class Skin {
   /** The page and the bars around it are one surface, not a card on a darker background. */
   joined: boolean = $derived.by(() => this.s.layout.edges === "joined" || (this.s.layout.edges === "auto" && narrow.on));
 
-  readonly versions: Version[] = [justMyLibrary(phone)];
+  /** Ready-made versions to pick from (Sono Offline already is one). */
+  readonly versions: Version[] = standalone ? [] : [justMyLibrary(phone)];
 
   /** Whether Sono is set up exactly as this version. */
   isVersion(v: Version): boolean {

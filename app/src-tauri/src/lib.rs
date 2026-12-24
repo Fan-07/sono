@@ -12,6 +12,7 @@ mod media;
 mod opened;
 mod phone;
 mod phone_media;
+mod phone_music;
 mod sleep;
 mod state;
 mod transfer;
@@ -27,7 +28,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(phone_media::init());
+        .plugin(phone_media::init())
+        .plugin(phone_music::init());
     // computers: open where it was left, at that size (not fullscreen: that's the visualizer's)
     #[cfg(desktop)]
     let builder = builder.plugin(
@@ -107,6 +109,7 @@ pub fn run() {
             commands::restart_app,
             commands::open_github,
             phone::library_import,
+            phone_music::phone_music,
             connection::net_check,
             connection::net_online,
             connection::offline_mode_get,

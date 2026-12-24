@@ -11,6 +11,7 @@
   import { web } from "./web.svelte";
   import { api } from "./api";
   import { phone } from "./platform";
+  import { isPhonesOwn } from "./standalone";
   import { ask } from "@tauri-apps/plugin-dialog";
 
   let el = $state<HTMLDivElement>();
@@ -89,7 +90,7 @@
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
       {/if}
-      {#if phone}
+      {#if phone && !isPhonesOwn(oneFile)}
         {@const title = app.library.tracks.find((t) => t.id === ids[0])?.title ?? "This song"}
         <div class="sep" role="separator"></div>
         <button role="menuitem" class="danger" onclick={() => deleteSong(oneFile, title)}><Icon name="close" size={20} />Delete from phone</button>

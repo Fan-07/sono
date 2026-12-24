@@ -126,7 +126,7 @@ fn copy_in(_app: &AppHandle, link: &Path, _into: Option<&Path>) -> Result<PathBu
 }
 
 #[cfg(mobile)]
-fn copy_out(app: &AppHandle, from: &Path, link: &Path) -> Result<(), Fail> {
+pub(crate) fn copy_out(app: &AppHandle, from: &Path, link: &Path) -> Result<(), Fail> {
     use tauri_plugin_fs::{FsExt, OpenOptions};
     let file_path: tauri_plugin_fs::FilePath = link.to_string_lossy().parse().map_err(|_| fail("Sono couldn't save there"))?;
     let mut opts = OpenOptions::new();
@@ -134,6 +134,7 @@ fn copy_out(app: &AppHandle, from: &Path, link: &Path) -> Result<(), Fail> {
     let mut dst = app.fs().open(file_path, opts).map_err(|e| fail(format!("Sono couldn't save there ({e})")))?;
     let mut src = std::fs::File::open(from).map_err(|e| fail(format!("couldn't save ({e})")))?;
     std::io::copy(&mut src, &mut dst).map_err(|e| fail(format!("couldn't save ({e})")))?;
+    let _ = dst.sync_all(); // (not every link can)
     Ok(())
 }
 

@@ -5,6 +5,7 @@
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
+  import { standalone } from "../lib/standalone";
   import { skin } from "../lib/skin.svelte";
   import { selection } from "../lib/selection.svelte";
   import { fly } from "svelte/transition";
@@ -151,7 +152,7 @@
             {#if query}<button class="clear" onclick={() => (query = "")} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
           </label>
         {/if}
-        {#if skin.has("lib-add") || !app.library.tracks.length}
+        {#if skin.has("lib-add") || (!app.library.tracks.length && !standalone)}
         <button class="btn tonal" onclick={addFolder} disabled={app.libraryBusy}>
           <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : phone ? "Add songs" : "Add folder"}
         </button>
@@ -174,7 +175,13 @@
           <p class="muted">Reading tags and covers. Big folders take a minute.</p>
         {:else}
           <h2>Your library is empty</h2>
-          {#if phone}
+          {#if phone && standalone}
+            <p class="muted">Sono can show all the music on this phone, sorted into albums. It plays your songs where they are and only changes them when you edit their info. Android will ask if that's OK.</p>
+            <div class="ebtns">
+              <button class="btn" onclick={addFolder}><Icon name="music" size={18} />Show my music</button>
+              <button class="btn tonal" onclick={() => app.addMusic(true)}><Icon name="plus" size={18} />Pick songs</button>
+            </div>
+          {:else if phone}
             <p class="muted">Add songs from your phone and Sono will sort them into albums.{skin.bar.tabs.includes("discover") ? " Or find free music in Discover." : ""}</p>
             <button class="btn" onclick={addFolder}><Icon name="plus" size={18} />Add songs</button>
           {:else}
@@ -314,6 +321,7 @@
 
   .empty { padding: 40px 36px; max-width: 520px; }
   .empty h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  .ebtns { display: flex; flex-wrap: wrap; gap: 10px; }
   .empty p { margin: 0 0 22px; font-size: 15px; }
 
   .back { margin: -8px 0 8px -10px; }

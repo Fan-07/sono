@@ -17,7 +17,8 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - The bar along the bottom replaces the sidebar. **Themes** is in Settings.
 - **Library → Add songs** picks songs from your phone. Phones don't let apps read whole folders, so Sono keeps its own copy of each song you add (that's also why uninstalling leaves nothing behind).
 - **Themes → Just my library → Use it** turns Sono into only your music: it opens on your library with no bar along the bottom, stays offline, and has Spotify-like play buttons. The status bar and the bottom of the screen are the same colour as the page.
-- **Edit info** (long-press a song, or **Select** a few) changes the names inside Sono's copy of the songs. The originals in your Files app stay as they were.
+- Want that and nothing else? **[Sono Offline](offline-app.md)** is an app of its own that comes that way and can't go online at all.
+- **Edit info** (long-press a song, or **Select** a few) changes the names inside Sono's copy of the songs. The originals in your Files app stay as they were. (Want the originals changed? [Sono Offline](offline-app.md) does that.)
 - **Discover** downloads go into Sono, ready to play offline.
 - **Cipher** works the same: pick a song to look inside, or to hide a message in, and save the result wherever you like.
 - **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.

@@ -264,6 +264,27 @@ jobs:
             echo "::notice::The Android app built fine but isn't attached: add the signing key to the repository's secrets first (docs/phone.md)."
           fi
 
+      # The same app again as Sono Offline (docs/offline-app.md): its own app on the phone, and
+      # it must not be able to go online, so it's only attached when Android agrees it can't.
+      - name: Build and attach Sono Offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SONO_OFFLINE: "1"
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          (cd app && npx tauri android build --apk --target aarch64)
+          cp "$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)" Sono-Offline-android.apk
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)
+          "$aapt2" dump permissions Sono-Offline-android.apk | tee permissions.txt
+          grep -q "package: io.github.fan07.sono.offline" permissions.txt
+          if grep -q "android.permission.INTERNET" permissions.txt; then
+            echo "::error::Sono Offline asks for the internet, so it isn't attached"
+            exit 1
+          fi
+          if [ "$HAS_KEY" = true ]; then
+            gh release upload "$TAG" Sono-Offline-android.apk --clobber -R "$GITHUB_REPOSITORY"
+          fi
+
   # Only now, with every installer attached, does the release go public (and get offered).
   publish:
     needs: [version, build, arch, android]
