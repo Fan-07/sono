@@ -5,9 +5,11 @@
 # Each check prints PASS or FAIL (and a note on the GitHub run); any FAIL fails the job.
 #
 # usage: android-smoke.sh path/to/Sono.apk
+#   PKG=io.github.fan07.sono.offline tries Sono Offline instead, and that it can't go online
 set -u
 APK="$1"
-PKG=io.github.fan07.sono
+PKG=${PKG:-io.github.fan07.sono}
+MAIN="$PKG/io.github.fan07.sono.MainActivity" # (the class keeps its name in every version of the app)
 OUT=${OUT:-out/phone-test}
 mkdir -p "$OUT"
 fails=0
@@ -39,8 +41,14 @@ adb logcat -c
 adb install -r "$APK" || { fail "the app installs"; exit 1; }
 pass "the app installs ($(du -h "$APK" | cut -f1))"
 
+# Sono Offline: Android itself won't let it online, and it sits next to normal Sono
+if [ "$PKG" = io.github.fan07.sono.offline ]; then
+  if adb shell dumpsys package "$PKG" | grep -q "android.permission.INTERNET"; then fail "no permission to use the internet"; else pass "no permission to use the internet"; fi
+  if adb shell pm list packages | tr -d '\r' | grep -qx "package:io.github.fan07.sono"; then pass "normal Sono is still installed next to it"; else fail "normal Sono is still installed next to it"; fi
+fi
+
 # 1. it opens and stays open
-adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
+adb shell am start -W -n "$MAIN" > /dev/null
 sleep 20
 shot 1-opened
 if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
@@ -73,7 +81,7 @@ if [ -z "$id" ]; then
 else
   uri="content://media/external/audio/media/$id"
   echo "test song: $uri"
-  adb shell am start -W -a android.intent.action.VIEW -d "$uri" -t audio/x-wav --grant-read-uri-permission -n "$PKG/.MainActivity" > /dev/null
+  adb shell am start -W -a android.intent.action.VIEW -d "$uri" -t audio/x-wav --grant-read-uri-permission -n "$MAIN" > /dev/null
   if wait_state 3 30; then pass "a song opened with Sono from another app plays"; else fail "a song opened with Sono from another app plays (state: $(state))"; fi
   sleep 3
   shot 2-playing
@@ -139,5 +147,6 @@ if [ "$fails" -gt 0 ]; then
   echo "::warning title=Phone test log::$(sed -e 's/%/%25/g' "$OUT/summary.txt" | awk '{printf "%s%%0A", $0}')"
 fi
 
+adb shell am force-stop "$PKG" # so it isn't in the way of whatever gets tried next
 echo "$fails check(s) failed"
 exit $((fails > 0))
