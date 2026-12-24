@@ -8,6 +8,7 @@
   import { buzz, phone } from "./platform";
   import { swipe } from "./swipe";
   import { zoomTo } from "./zoom";
+  import { enter } from "./motion";
   import { skin } from "./skin.svelte";
   import { narrow } from "./narrow.svelte";
   import PlayIcon from "./PlayIcon.svelte";
@@ -58,7 +59,7 @@
 </script>
 
 {#if t}
-  <div class="mini" class:bare bind:this={box}>
+  <div class="mini" class:bare bind:this={box} data-zoom="mini" in:enter={{ y: 40 }}>
     <!-- phones: swipe the song sideways to skip, like on Listen -->
     <button class="who" onclick={() => zoomTo(box, "player", () => (app.screen = "listen"))} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
       <Cover id={t.album_id} size="44px" radius="12px" />

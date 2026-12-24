@@ -25,7 +25,9 @@
   import { web } from "./lib/web.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
-  import { zoomTo } from "./lib/zoom";
+  import { fade, fly } from "svelte/transition";
+  import { enter, out as gone, spring } from "./lib/motion";
+  import { leavePlayer, zoomTo } from "./lib/zoom";
   import { needsBack, TABS } from "./lib/layout";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -85,11 +87,24 @@
   });
 
   // phones: back closes menus first, then goes back to the start page, then leaves Sono
-  closeOnBack(() => app.screen !== skin.home, () => (app.screen = skin.home));
+  closeOnBack(() => app.screen !== skin.home, () => go(skin.home));
   closeOnBack(() => !!app.menu, () => (app.menu = null));
   closeOnBack(() => !!web.menu, () => (web.menu = null));
   closeOnBack(() => !!web.picker, () => (web.picker = null));
   closeOnBack(() => app.fullscreenVis, () => (app.fullscreenVis = false));
+
+  /** Open a screen. The player shrinks back into the song bar on the way. */
+  const go = (id: typeof app.screen) => leavePlayer(() => (app.screen = id));
+
+  // a new screen slides in from the side its tab is on; the player comes up from the bottom
+  const ORDER = ["listen", "library", "discover", "playlists", "cipher", "themes", "settings"];
+  let last = app.screen;
+  function cameFrom() {
+    const was = last;
+    last = app.screen;
+    if (last === "listen") return { y: 48 };
+    return { x: ORDER.indexOf(last) < ORDER.indexOf(was) ? -36 : 36 };
+  }
 
   const bar = $derived(skin.bar);
   const nav = $derived(TABS.filter((t) => bar.tabs.includes(t.id)));
@@ -183,7 +198,7 @@
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
     {#each nav as n (n.id)}
-      <button class="dest" aria-label={skin.tabName(n.id, n.label)} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : (app.screen = n.id))}>
+      <button class="dest" aria-label={skin.tabName(n.id, n.label)} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : go(n.id))}>
         <span class="pill"><Icon name={n.icon} /></span>
         <span class="label">{skin.tabName(n.id, n.label)}</span>
       </button>
@@ -191,13 +206,13 @@
     <div class="wide-only"><Widgets /></div>
     <div class="grow"></div>
     {#if bar.themes}
-    <button class="dest wide-only" aria-label={skin.tabName("themes", "Themes")} aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => app.openThemes()}>
+    <button class="dest wide-only" aria-label={skin.tabName("themes", "Themes")} aria-current={app.screen === "themes" ? "page" : undefined} onclick={() => leavePlayer(() => app.openThemes())}>
       <span class="pill"><Icon name="themes" /></span>
       <span class="label">{skin.tabName("themes", "Themes")}</span>
     </button>
     {/if}
     {#if bar.settings}
-    <button class="dest" aria-label={skin.tabName("settings", "Settings")} aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => (app.screen = "settings")}
+    <button class="dest" aria-label={skin.tabName("settings", "Settings")} aria-current={app.screen === "settings" ? "page" : undefined} onclick={() => go("settings")}
       title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : undefined}>
       <span class="pill">
         <Icon name="gear" />
@@ -216,6 +231,8 @@
       </div>
     {/if}
     <div class="view">
+      {#key app.screen}
+      <div class="screen" in:enter={cameFrom()}>
       {#if app.screen === "listen"}
         <Listen />
       {:else if app.screen === "library"}
@@ -231,6 +248,8 @@
       {:else}
         <Settings />
       {/if}
+      </div>
+      {/key}
     </div>
     {#if app.screen !== "listen" && app.status.track}
       <MiniPlayer />
@@ -258,7 +277,7 @@
 
 {#if app.toast}
   {#key app.toast.id}
-    <div class="toast" role="status">{app.toast.text}</div>
+    <div class="toast" role="status" in:fly={spring(36)} out:fade={gone()}>{app.toast.text}</div>
   {/key}
 {/if}
 
@@ -298,8 +317,16 @@
     width: 56px;
     height: 32px;
     border-radius: var(--pill);
-    transition: background 240ms var(--ease), color 240ms var(--ease), width 240ms var(--ease);
+    isolation: isolate;
+    transition: background 240ms var(--ease), color 200ms var(--ease), transform var(--spring-time) var(--spring);
   }
+  /* the pill behind the open tab grows out from its icon */
+  .pill::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--ink);
+    opacity: 0; transform: scaleX(0.35);
+    transition: transform var(--spring-time) var(--spring), opacity 140ms linear;
+  }
+  .dest:active .pill { transform: scale(0.88); }
   .label { font-size: 12px; font-weight: 500; }
   .pill { position: relative; }
   .badge {
@@ -314,7 +341,8 @@
   }
   .dest:hover .pill { background: var(--surface-2); }
   .dest[aria-current="page"] { color: var(--ink); }
-  .dest[aria-current="page"] .pill { background: var(--ink); color: var(--on-ink); }
+  .dest[aria-current="page"] .pill { background: none; color: var(--on-ink); }
+  .dest[aria-current="page"] .pill::before { opacity: 1; transform: none; }
 
   main {
     display: flex;
@@ -327,6 +355,7 @@
     overflow: hidden;
   }
   .view { flex: 1; min-height: 0; position: relative; }
+  .screen { position: absolute; inset: 0; }
 
   .drop { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; }
   .drop-card {
@@ -349,9 +378,7 @@
     font-weight: 500;
     max-width: min(560px, 80vw);
     z-index: 60;
-    animation: rise 260ms var(--ease-out);
   }
-  @keyframes rise { from { transform: translate(-50%, 12px); opacity: 0; } }
 
   /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
      phone apps. Themes moves into Settings. */

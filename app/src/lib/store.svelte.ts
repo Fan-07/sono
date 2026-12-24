@@ -286,8 +286,13 @@ class App {
   }
 
   /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */
+  /** Which way the last skip went, so the next song's name slides in from the right side. */
+  skipped: 1 | -1 = 1;
+
   skip(dir: 1 | -1) {
     if (!this.status.track) return;
+    this.skipped = dir;
+    setTimeout(() => (this.skipped = 1), 4000);
     if (dir === 1) this.status = { ...this.status, loading: true };
     return this.apply(dir === 1 ? api.next() : api.prev()).finally(() => {
       if (this.status.loading) this.run(api.status()).then((s) => s && (this.status = s));
