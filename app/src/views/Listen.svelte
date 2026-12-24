@@ -17,7 +17,9 @@
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
   import { skin } from "../lib/skin.svelte";
-  import { zoomTo } from "../lib/zoom";
+  import { leavePlayer, zoomTo } from "../lib/zoom";
+  import { fly } from "svelte/transition";
+  import { enter, leave, spring } from "../lib/motion";
 
   let queueOpen = $state(false);
   /** Lyrics in place of the visualizer (remembered). */
@@ -66,7 +68,7 @@
 <section class="listen" class:empty={!t} data-zoom="player">
   <div class="top">
     {#if away}
-      <button class="icon-btn down" onclick={() => app.back()} aria-label="Close player" title="Back"><Icon name="down" /></button>
+      <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
     {#if t && skin.has("lyrics")}
@@ -90,16 +92,21 @@
 
   <div class="stage">
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && showLyrics && skin.has("lyrics")}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover"><div><Cover id={t.album_id} radius="var(--r-m)" /></div></div>{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && showLyrics && skin.has("lyrics")}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
     <div class="now" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
+      <!-- the next song slides in from the side it was skipped to -->
+      {#key t.id}
+      <div class="song" in:enter={{ x: 48 * app.skipped }}>
       {#if skin.s.player.stage !== "cover" || (showLyrics && skin.has("lyrics"))}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
         <h1 class="title">{t.title}</h1>
         <div class="by">{t.artist}{#if t.album}<span class="sep"></span>{t.album}{/if}</div>
       </div>
+      </div>
+      {/key}
       {#if s.hidden && skin.has("menu-cipher")}
         <button
           class="secret"
@@ -130,7 +137,7 @@
   {/if}
 
   {#if queueOpen && t}
-    <aside class="queue">
+    <aside class="queue" in:fly={spring(0, 80)} out:leave>
       <div class="qhead">
         <span class="qtitle">Up next</span>
         <span class="qtools">
@@ -182,7 +189,10 @@
   .listen.empty .stage { flex: 1.2; opacity: 0.9; }
 
   .now { display: flex; align-items: center; gap: 20px; min-width: 0; }
+  .song { display: flex; align-items: center; gap: inherit; min-width: 0; }
   .meta { min-width: 0; }
+  /* swapping lyrics, cover and visualizer */
+  .stage > :global(*) { animation: fade-in 260ms var(--ease); }
   /* the whole name, however long: it wraps instead of being cut off */
   .title {
     font-size: clamp(28px, 3.6vw, 44px);
@@ -205,10 +215,9 @@
     border: 1px solid var(--line);
     border-radius: var(--r-l);
     display: flex; flex-direction: column;
-    animation: slide 280ms var(--ease-out);
+    transform-origin: top right;
     z-index: 5;
   }
-  @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
   .qhead { display: flex; justify-content: space-between; align-items: center; padding: 14px 12px 6px 22px; }
   .qtitle { font-weight: 600; font-size: 16px; }
   .qlist { padding: 0 8px 12px; flex: 1; }
@@ -236,7 +245,7 @@
     color: var(--ink);
     font-weight: 500;
     font-size: 14px;
-    animation: arrive 420ms var(--ease-out);
+    animation: arrive var(--spring-time) var(--spring);
   }
   .secret:hover { background: var(--line); }
   .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--red); animation: pulse 2.4s var(--ease) infinite; }
@@ -285,6 +294,6 @@
     .by { font-size: 13px; margin-top: 2px; }
   }
   /* phones: swipe the song sideways to skip; it springs back when let go */
-  .now { transition: translate 260ms var(--ease-out); }
+  .now { transition: translate var(--spring-time) var(--spring); }
   .now.pulling { transition: none; }
 </style>

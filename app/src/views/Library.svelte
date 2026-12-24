@@ -9,12 +9,40 @@
   import { selection } from "../lib/selection.svelte";
   import { fly } from "svelte/transition";
   import { spring } from "../lib/motion";
+  import { zoomTo } from "../lib/zoom";
   import { closeOnBack } from "../lib/back.svelte";
 
   let tab = $state<"albums" | "songs">(skin.s.layout.library);
   let query = $state("");
   let album = $state<Album | null>(null);
-  closeOnBack(() => !!album, () => (album = null));
+  closeOnBack(() => !!album, () => closeAlbum());
+
+  // The cover flies from the grid to the album's page, and back to where it was. The grid is
+  // left where it was scrolled to.
+  let albumsTop = 0;
+  function openAlbum(a: Album, e: MouseEvent) {
+    fresh = false;
+    zoomTo((e.currentTarget as HTMLElement).querySelector(".cover"), "album", () => (album = a), "cover");
+  }
+  function closeAlbum() {
+    if (!album) return;
+    fresh = false;
+    zoomTo(document.querySelector(`[data-zoom="album"]`), `album-${album.id}`, () => (album = null), "cover");
+  }
+  function keepScroll(node: HTMLElement) {
+    node.scrollTop = albumsTop;
+    const save = () => (albumsTop = node.scrollTop);
+    node.addEventListener("scroll", save, { passive: true });
+    return { destroy: () => node.removeEventListener("scroll", save) };
+  }
+
+  /** The covers land one after another when the grid first shows, not on every little change. */
+  let fresh = $state(true);
+  $effect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => (fresh = false), 900);
+    return () => clearTimeout(t);
+  });
   closeOnBack(() => selection.on, () => selection.stop());
   $effect(() => () => selection.stop()); // leaving Library
 
@@ -82,9 +110,9 @@
 <section class="lib" class:selecting={selection.on}>
   {#if album}
     <div class="scroll body">
-      <button class="icon-btn back" onclick={() => (album = null)} aria-label="Back to albums"><Icon name="back" /></button>
+      <button class="icon-btn back" onclick={closeAlbum} aria-label="Back to albums"><Icon name="back" /></button>
       <header class="ahead">
-        <Cover id={album.id} size="200px" radius="var(--r-l)" />
+        <span class="acover" data-zoom="album"><Cover id={album.id} size="200px" radius="var(--r-l)" /></span>
         <div class="ainfo">
           <h1>{album.title}</h1>
           <div class="aby">{album.artist}</div>
@@ -158,7 +186,7 @@
     {:else}
       <div class="tabrow">
       <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0))}>Albums</button>
+        <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0), (albumsTop = 0), (fresh = true))}>Albums</button>
         <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
         <!-- without a tab of its own, Playlists is found here -->
         {#if !skin.bar.tabs.includes("playlists")}
@@ -173,12 +201,12 @@
       </div>
 
       {#if tab === "albums"}
-        <div class="scroll body">
-          <div class="grid">
-            {#each albums as a (a.id)}
-              <button class="album" class:picked={picked(a.tracks)} aria-pressed={selection.on ? picked(a.tracks) : undefined}
-                onclick={() => (selection.on ? selection.toggleAll(a.tracks) : (album = a))} oncontextmenu={(e) => app.openMenu(e, a.tracks)}>
-                <span class="art"><Cover id={a.id} />{#if selection.on}<span class="tick big" class:on={picked(a.tracks)}><Icon name="check" size={16} /></span>{/if}</span>
+        <div class="scroll body" use:keepScroll>
+          <div class="grid" class:stagger={fresh}>
+            {#each albums as a, i (a.id)}
+              <button class="album" style="--i:{i}" class:picked={picked(a.tracks)} aria-pressed={selection.on ? picked(a.tracks) : undefined}
+                onclick={(e) => (selection.on ? selection.toggleAll(a.tracks) : openAlbum(a, e))} oncontextmenu={(e) => app.openMenu(e, a.tracks)}>
+                <span class="art" data-zoom="album-{a.id}"><Cover id={a.id} />{#if selection.on}<span class="tick big" class:on={picked(a.tracks)}><Icon name="check" size={16} /></span>{/if}</span>
                 <span class="aname">{a.title}</span>
                 <span class="aartist">{a.artist}</span>
               </button>
@@ -253,7 +281,9 @@
   .tabrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 36px 16px; }
   .sel.onn { background: var(--ink); color: var(--on-ink); }
   .art { position: relative; display: block; margin-bottom: 10px; transition: transform var(--spring-time) var(--spring); }
+  .album:active .art { transform: scale(0.95); }
   .album.picked .art { transform: scale(0.92); }
+  .acover { display: block; flex: none; }
   /* the round tick that shows what's picked */
   .tick {
     width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center;
@@ -277,7 +307,7 @@
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
   .album { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
-  .album :global(.cover) { transition: border-radius 260ms var(--ease); }
+  .album :global(.cover) { transition: border-radius var(--spring-time) var(--spring); }
   .album:hover :global(.cover) { border-radius: var(--r-l) !important; }
   .aname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .aartist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

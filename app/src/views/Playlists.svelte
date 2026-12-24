@@ -13,6 +13,7 @@
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
+  import { zoomTo } from "../lib/zoom";
 
   let editing = $state<Playlist | null>(null);
   let importOpen = $state(false);
@@ -27,7 +28,7 @@
     web.init();
   });
 
-  closeOnBack(() => !!web.openId, () => (web.openId = null));
+  closeOnBack(() => !!web.openId, () => closeList());
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
@@ -62,6 +63,22 @@
     const songs = p.items.flatMap((i) => (i.web && !i.local ? [i.web] : []));
     webapi.offlineReady(songs).then((ids) => live && (ready = new Set(ids)), () => {});
     return () => (live = false);
+  });
+
+  // the picture flies from the grid to the playlist's page and back, like albums in Library
+  function openList(id: string, e: MouseEvent) {
+    fresh = false;
+    zoomTo((e.currentTarget as HTMLElement).querySelector(".tile"), "playlist", () => (web.openId = id), "cover");
+  }
+  function closeList() {
+    fresh = false;
+    zoomTo(document.querySelector(`[data-zoom="playlist"]`), `playlist-${web.openId}`, () => (web.openId = null), "cover");
+  }
+  let fresh = $state(true);
+  $effect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => (fresh = false), 900);
+    return () => clearTimeout(t);
   });
 
   function blank(): Playlist {
@@ -129,10 +146,10 @@
 <section class="pls">
   {#if open}
     <div class="scroll body">
-      <button class="icon-btn back" onclick={() => (web.openId = null)} aria-label="Back to playlists"><Icon name="back" /></button>
+      <button class="icon-btn back" onclick={closeList} aria-label="Back to playlists"><Icon name="back" /></button>
       <header class="phead">
         <button class="artbtn" onclick={() => (editing = open)} title="Edit playlist">
-          <PlaylistArt playlist={open} size="200px" radius="var(--r-l)" />
+          <span class="acover" data-zoom="playlist"><PlaylistArt playlist={open} size="200px" radius="var(--r-l)" /></span>
         </button>
         <div class="pinfo">
           <h1>{open.name}</h1>
@@ -269,15 +286,15 @@
           <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
         </div>
       {/if}
-      <div class="grid">
-        {#each web.playlists as p (p.id)}
-          <button class="pl" onclick={() => (web.openId = p.id)}>
-            <PlaylistArt playlist={p} />
+      <div class="grid" class:stagger={fresh}>
+        {#each web.playlists as p, i (p.id)}
+          <button class="pl" style="--i:{i}" onclick={(e) => openList(p.id, e)}>
+            <span class="tile" data-zoom="playlist-{p.id}"><PlaylistArt playlist={p} /></span>
             <span class="pname">{p.name}</span>
             <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}</span>
           </button>
         {/each}
-        <button class="pl newtile" onclick={() => (editing = blank())}>
+        <button class="pl newtile" style="--i:{web.playlists.length}" onclick={() => (editing = blank())}>
           <span class="newart"><Icon name="plus" size={36} /></span>
           <span class="pname">New playlist</span>
         </button>
@@ -299,11 +316,15 @@
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
   .pl { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
-  .pl :global(.art) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
+  .tile { margin-bottom: 10px; }
+  .pl :global(.art) { transition: border-radius var(--spring-time) var(--spring); }
+  .tile, .acover { display: block; }
+  .tile { transition: transform var(--spring-time) var(--spring); }
+  .pl:active :is(.tile, .newart) { transform: scale(0.95); }
   .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
   .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pcount { color: var(--ink-2); font-size: 13px; }
-  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease); }
+  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring); }
   .newtile:hover .newart { border-color: var(--ink-3); color: var(--ink); }
 
   .card { background: var(--surface-2); border: 1px solid var(--line); }
@@ -369,6 +390,7 @@
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .phead > :first-child { width: min(200px, 56vw); }
     .phead > :first-child :global(> *) { width: 100% !important; }
+    .acover :global(.art) { width: 100% !important; }
     .pinfo { width: 100%; }
     .pinfo h1 { font-size: 28px; }
     .pbtns { flex-wrap: wrap; }
