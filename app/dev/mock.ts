@@ -20,11 +20,35 @@ const tracks = names.map((title, i) => {
   const a = albums[i % 4];
   return { id: `t${i}`, path: `${/Android/.test(navigator.userAgent) ? "/storage/emulated/0/Music" : "/music"}/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, album_artist: "", track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
 });
+// &many=300: that many more albums, to see how a big library holds up
+for (let i = 0; i < Number(q.get("many") ?? 0); i++) {
+  const a = { id: `m${i}`, title: `Album number ${i}`, artist: ["Mira Vale", "Ostrava", "Juno Park"][i % 3], year: 2000 + (i % 25) };
+  albums.push(a);
+  for (let k = 0; k < 8; k++) tracks.push({ ...tracks[0], id: `m${i}-${k}`, path: `/music/${i}/${k}.flac`, title: `Song ${k + 1}`, artist: k === 5 ? `${a.artist}, Salt Year` : a.artist, album: a.title, album_id: a.id, track_no: k + 1, year: a.year });
+}
 const library: LibraryView = {
   folders: ["/home/you/Music"],
   albums: albums.map((a) => ({ ...a, tracks: tracks.filter((t) => t.album_id === a.id).map((t) => t.id), duration: 600 })),
   tracks,
+  merges: [],
 };
+// the way the real one does it: albums are worked out again from the names
+const lead = (s: string) => s.split(/, | feat/)[0].toLowerCase();
+const idFor = (t: (typeof tracks)[number]) => albums.find((a) => a.title.toLowerCase() === t.album.toLowerCase() && lead(a.artist) === lead(t.album_artist || t.artist))?.id ?? "e" + [...`${t.album}|${lead(t.album_artist || t.artist)}`.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+function regroup(done: number, merged?: string) {
+  const by = new Map<string, LibraryView["albums"][number]>();
+  for (const t of library.tracks) {
+    t.album_id = idFor(t as (typeof tracks)[number]);
+    const al = by.get(t.album_id) ?? { id: t.album_id, title: t.album, artist: t.album_artist || t.artist, year: t.year, tracks: [], duration: 0 };
+    al.tracks.push(t.id);
+    al.duration += t.duration;
+    by.set(t.album_id, al);
+  }
+  library.albums = [...by.values()];
+  const failed = q.get("fail") ? [["Relay", "the file is read-only"]] : [];
+  return { library: structuredClone(library), done: done - failed.length, failed, merged };
+}
+const undo = new Map<string, typeof tracks>();
 let hidden = q.get("nosongs") === "1";
 const playing = q.get("screen") === "listen" || q.get("play") === "1"; // ?play=1: something playing on any screen
 // ?sleep=30 starts with the sleep timer set
@@ -148,7 +172,7 @@ mockIPC(
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "seek": case "set_visuals": return null;
-      case "lyrics_get": return {
+      case "lyrics_get": if (q.get("nolyrics")) return null; return {
         plain: "", instrumental: false, source: "LRCLIB",
         synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
           .map((text, i) => ({ at: 58 + i * 4, text })),
@@ -184,23 +208,27 @@ mockIPC(
       case "net_check": case "net_online": return !offline && !offlineMode;
       case "offline_mode_get": return offlineMode;
       case "offline_mode_set": offlineMode = a.on; return a.on;
-      case "library_edit_tags": {
-        // the way the real one does it: albums are worked out again from the new names
-        for (const t of library.tracks.filter((t) => a.ids.includes(t.id))) {
+      case "library_edit_tags":
+        for (const t of library.tracks.filter((t) => a.ids.includes(t.id)))
           for (const k of ["title", "artist", "album", "album_artist", "year"] as const) if (a.edit[k] != null) (t as any)[k] = a.edit[k];
-          t.album_id = "e" + [...`${t.album}|${t.album_artist || t.artist}`.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-        }
-        const by = new Map<string, LibraryView["albums"][number]>();
-        for (const t of library.tracks) {
-          const al = by.get(t.album_id) ?? { id: t.album_id, title: t.album, artist: t.artist, year: t.year, tracks: [], duration: 0 };
-          if (al.artist !== t.artist) al.artist = "Various artists";
-          al.tracks.push(t.id);
-          al.duration += t.duration;
-          by.set(t.album_id, al);
-        }
-        library.albums = [...by.values()];
-        const failed = q.get("fail") ? [["Relay", "the file is read-only"]] : [];
-        return { library: structuredClone(library), done: a.ids.length - failed.length, failed };
+        return regroup(a.ids.length);
+      case "library_rename_artist":
+        for (const t of library.tracks.filter((t) => a.ids.includes(t.id))) t.artist = t.artist.replace(a.from, a.to);
+        return regroup(a.ids.length);
+      case "library_merge_albums": {
+        const to = library.albums.find((x) => x.id === a.into)!;
+        const from = library.tracks.filter((t) => a.from.includes(t.album_id));
+        const id = String(Date.now());
+        undo.set(id, structuredClone(from) as typeof tracks);
+        library.merges!.push({ id, tracks: from.map((t) => t.id) });
+        for (const t of from) Object.assign(t, { album: to.title, album_artist: to.artist, year: to.year });
+        return regroup(from.length, id);
+      }
+      case "library_unmerge": {
+        const was = undo.get(a.id)!;
+        for (const w of was) Object.assign(library.tracks.find((t) => t.id === w.id)!, w);
+        library.merges = library.merges!.filter((m) => m.id !== a.id);
+        return regroup(was.length);
       }
       case "web_offline_ready": return (a.tracks as { id: string }[]).filter((_, i) => i % 2 === 0).map((t) => t.id);
       case "web_search": {

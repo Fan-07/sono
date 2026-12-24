@@ -7,7 +7,8 @@
   import { phone } from "../lib/platform";
   import { standalone } from "../lib/standalone";
   import { skin } from "../lib/skin.svelte";
-  import { selection } from "../lib/selection.svelte";
+  import { dialogs, selection } from "../lib/selection.svelte";
+  import { snug } from "../lib/fit";
   import { fly } from "svelte/transition";
   import { spring } from "../lib/motion";
   import { zoomTo } from "../lib/zoom";
@@ -18,24 +19,29 @@
   let album = $state<Album | null>(null);
   closeOnBack(() => !!album, () => closeAlbum());
 
-  // The cover flies from the grid to the album's page, and back to where it was. The grid is
-  // left where it was scrolled to.
+  // The cover flies from the grid to the album's page, and back to where it was. The grid stays
+  // there underneath the whole time, so going back is instant and nothing is drawn twice.
+  let albumsBox = $state<HTMLDivElement>();
   let albumsTop = 0;
   function openAlbum(a: Album, e: MouseEvent) {
     fresh = false;
+    albumsTop = albumsBox?.scrollTop ?? 0;
     zoomTo((e.currentTarget as HTMLElement).querySelector(".cover"), "album", () => (album = a), "cover");
   }
   function closeAlbum() {
     if (!album) return;
     fresh = false;
     zoomTo(document.querySelector(`[data-zoom="album"]`), `album-${album.id}`, () => (album = null), "cover");
+    if (albumsBox) albumsBox.scrollTop = albumsTop;
   }
-  function keepScroll(node: HTMLElement) {
-    node.scrollTop = albumsTop;
-    const save = () => (albumsTop = node.scrollTop);
-    node.addEventListener("scroll", save, { passive: true });
-    return { destroy: () => node.removeEventListener("scroll", save) };
-  }
+
+  // The first screenful of albums shows right away; the rest join in right after it.
+  let ready = $state(60);
+  $effect(() => {
+    if (ready >= albums.length) return;
+    const t = setTimeout(() => (ready += 120), 30);
+    return () => clearTimeout(t);
+  });
 
   /** The covers land one after another when the grid first shows, not on every little change. */
   let fresh = $state(true);
@@ -57,7 +63,7 @@
 
   const picked = (ids: string[]) => ids.length > 0 && ids.every((id) => selection.ids.has(id));
   function key(e: KeyboardEvent) {
-    if (!selection.on || selection.editing || (e.target as HTMLElement).closest("input")) return;
+    if (!selection.on || selection.editing || dialogs.rename || dialogs.merge || (e.target as HTMLElement).closest("input")) return;
     if (e.key === "Escape") selection.stop();
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") selection.ids = new Set(inView);
     else return;
@@ -72,15 +78,20 @@
   const albums = $derived(
     q ? app.library.albums.filter((a) => `${a.title} ${a.artist}`.toLowerCase().includes(q)) : app.library.albums,
   );
-  const songs = $derived.by(() => {
-    const all = [...app.library.tracks].sort(
+  // (one collator for all of it: asking each word to compare itself is many times slower)
+  const { compare } = new Intl.Collator();
+  const sorted = $derived(
+    [...app.library.tracks].sort(
       (a, b) =>
-        a.artist.localeCompare(b.artist) ||
-        a.album.localeCompare(b.album) ||
+        compare(a.artist, b.artist) ||
+        compare(a.album, b.album) ||
         (a.disc ?? 0) - (b.disc ?? 0) ||
         (a.track_no ?? 0) - (b.track_no ?? 0) ||
-        a.title.localeCompare(b.title),
-    );
+        compare(a.title, b.title),
+    ),
+  );
+  const songs = $derived.by(() => {
+    const all = sorted;
     return q ? all.filter((t) => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q)) : all;
   });
   const albumTracks = $derived(album ? album.tracks.map((id) => byId.get(id)).filter((t): t is Track => !!t) : []);
@@ -89,7 +100,9 @@
   const inView = $derived(album ? album.tracks : tab === "songs" ? songs.map((t) => t.id) : albums.flatMap((a) => a.tracks));
 
   // Songs can number in the thousands: only draw the rows on screen.
-  const ROW = 56;
+  // Two lines of text and some air, however big the phone's text setting makes them.
+  let lines = $state(42);
+  const ROW = $derived(Math.max(56, lines + 14));
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
   const visible = $derived(songs.slice(first, first + Math.ceil(viewH / ROW) + 16));
 
@@ -103,27 +116,41 @@
     playList(list, Math.floor(Math.random() * list.length));
   }
 
+  /** The whole albums that are picked, when there's nothing else picked: those can be merged. */
+  const pickedAlbums = $derived.by(() => {
+    if (!selection.on || selection.ids.size < 2) return [];
+    const whole = app.library.albums.filter((a) => picked(a.tracks));
+    return whole.length > 1 && whole.reduce((n, a) => n + a.tracks.length, 0) === selection.ids.size ? whole : [];
+  });
+
   const playingId = $derived(app.status.track?.id);
 </script>
 
 <svelte:window onkeydown={key} />
 
-<section class="lib" class:selecting={selection.on}>
+<section class="lib" class:selecting={selection.on} class:deep={!!album}>
+  <span class="probe" aria-hidden="true" bind:clientHeight={lines}><span class="st">A</span><span class="sa">A</span></span>
   {#if album}
-    <div class="scroll body">
+    <div class="scroll body page">
       <button class="icon-btn back" onclick={closeAlbum} aria-label="Back to albums"><Icon name="back" /></button>
       <header class="ahead">
         <span class="acover" data-zoom="album"><Cover id={album.id} size="200px" radius="var(--r-l)" /></span>
         <div class="ainfo">
-          <h1>{album.title}</h1>
-          <div class="aby">{album.artist}</div>
+          {#if skin.has("menu-edit")}
+            <!-- tap a name to change it, like a folder's -->
+            <h1><button class="name" onclick={() => (dialogs.rename = { kind: "album", album: album!.id })} title="Rename album">{album.title}<span class="pen"><Icon name="edit" size={20} /></span></button></h1>
+            <button class="name aby" onclick={() => (dialogs.rename = { kind: "artist", album: album!.id })} title="Rename artist">{album.artist}<span class="pen"><Icon name="edit" size={16} /></span></button>
+          {:else}
+            <h1>{album.title}</h1>
+            <div class="aby">{album.artist}</div>
+          {/if}
           <div class="faint">
             {album.tracks.length} {album.tracks.length === 1 ? "song" : "songs"}, {fmt.length(album.duration)}{album.year ? `, ${album.year}` : ""}
           </div>
           <div class="abtns">
             <button class="btn" onclick={() => playList(albumTracks, 0)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => shuffleAlbum(albumTracks)}><Icon name="shuffle" size={18} />Shuffle</button>
-            <button class="icon-btn tonal" onclick={(e) => app.openMenu(e, albumTracks.map((t) => t.id))} aria-label="Queue album" title="Play next or add to queue"><Icon name="more" /></button>
+            <button class="icon-btn tonal" onclick={(e) => app.openMenu(e, albumTracks.map((t) => t.id), album!.id)} aria-label="More for this album" title="Play next, merge and more"><Icon name="more" /></button>
           </div>
         </div>
       </header>
@@ -141,7 +168,8 @@
         {/each}
       </ol>
     </div>
-  {:else}
+  {/if}
+  <div class="home" inert={!!album}>
     <header class="bar">
       <h1>Library</h1>
       <div class="tools">
@@ -191,9 +219,9 @@
         {/if}
       </div>
     {:else}
-      <div class="tabrow">
+      <div class="tabrow" use:snug>
       <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0), (albumsTop = 0), (fresh = true))}>Albums</button>
+        <button aria-pressed={tab === "albums"} onclick={() => ((fresh = tab !== "albums"), (tab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
         <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
         <!-- without a tab of its own, Playlists is found here -->
         {#if !skin.bar.tabs.includes("playlists")}
@@ -201,18 +229,18 @@
         {/if}
       </div>
       {#if skin.has("lib-select")}
-        <button class="btn tonal small sel" class:onn={selection.on} onclick={() => (selection.on ? selection.stop() : selection.start())}>
-          <Icon name={selection.on ? "close" : "select"} size={16} />{selection.on ? "Cancel" : "Select"}
+        <button class="btn tonal small sel" aria-label={selection.on ? "Cancel" : "Select"} class:onn={selection.on} onclick={() => (selection.on ? selection.stop() : selection.start())}>
+          <Icon name={selection.on ? "close" : "select"} size={16} /><span class="word">{selection.on ? "Cancel" : "Select"}</span>
         </button>
       {/if}
       </div>
 
       {#if tab === "albums"}
-        <div class="scroll body" use:keepScroll>
+        <div class="scroll body" bind:this={albumsBox}>
           <div class="grid" class:stagger={fresh}>
-            {#each albums as a, i (a.id)}
+            {#each albums.slice(0, ready) as a, i (a.id)}
               <button class="album" style="--i:{i}" class:picked={picked(a.tracks)} aria-pressed={selection.on ? picked(a.tracks) : undefined}
-                onclick={(e) => (selection.on ? selection.toggleAll(a.tracks) : openAlbum(a, e))} oncontextmenu={(e) => app.openMenu(e, a.tracks)}>
+                onclick={(e) => (selection.on ? selection.toggleAll(a.tracks) : openAlbum(a, e))} oncontextmenu={(e) => app.openMenu(e, a.tracks, a.id)}>
                 <span class="art" data-zoom="album-{a.id}"><Cover id={a.id} />{#if selection.on}<span class="tick big" class:on={picked(a.tracks)}><Icon name="check" size={16} /></span>{/if}</span>
                 <span class="aname">{a.title}</span>
                 <span class="aartist">{a.artist}</span>
@@ -237,7 +265,7 @@
                 class:current={t.id === playingId}
                 class:picked={selection.ids.has(t.id)}
                 aria-pressed={selection.on ? selection.ids.has(t.id) : undefined}
-                style="top:{(first + i) * ROW}px"
+                style="top:{(first + i) * ROW}px; height:{ROW}px"
                 onclick={(e) => (selection.on ? selection.toggle(t.id, songs.map((x) => x.id), e.shiftKey) : playList(songs, first + i))}
                 oncontextmenu={(e) => app.openMenu(e, [t.id])}
               >
@@ -253,15 +281,19 @@
         </div>
       {/if}
     {/if}
-  {/if}
+  </div>
 
   {#if selection.on}
-    <div class="selbar" transition:fly={spring(60)}>
+    <div class="selbar" use:snug transition:fly={spring(60)}>
       <button class="icon-btn" onclick={() => selection.stop()} aria-label="Stop selecting"><Icon name="close" size={20} /></button>
-      <span class="count">{selection.ids.size ? `${selection.ids.size} selected` : "Tap songs"}</span>
+      <span class="count">{pickedAlbums.length ? `${pickedAlbums.length} albums` : selection.ids.size ? `${selection.ids.size} selected` : tab === "albums" && !album ? "Tap albums" : "Tap songs"}</span>
       <button class="btn tonal small" onclick={() => (selection.ids = picked(inView) ? new Set() : new Set(inView))}>{picked(inView) ? "None" : "All"}</button>
       <button class="icon-btn tonal" disabled={!selection.ids.size} onclick={(e) => app.openMenu(e, [...selection.ids])} aria-label="More for these songs"><Icon name="more" size={20} /></button>
-      <button class="btn small" disabled={!selection.ids.size} onclick={() => (selection.editing = [...selection.ids])}><Icon name="edit" size={16} />Edit info</button>
+      {#if pickedAlbums.length && skin.has("menu-merge")}
+        <button class="btn small" aria-label="Merge" onclick={() => (dialogs.merge = pickedAlbums.map((a) => a.id))}><Icon name="merge" size={16} /><span class="word">Merge</span></button>
+      {:else if skin.has("menu-edit")}
+        <button class="btn small" aria-label="Edit info" disabled={!selection.ids.size} onclick={() => (selection.editing = [...selection.ids])}><Icon name="edit" size={16} /><span class="word">Edit info</span></button>
+      {/if}
     </div>
   {/if}
 </section>
@@ -272,7 +304,12 @@
     position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%;
     background: var(--red); box-shadow: 0 0 0 2px var(--surface);
   }
-  .lib { position: relative; height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
+  .lib { --top: 28px; position: relative; height: 100%; display: flex; flex-direction: column; padding: var(--top) 0 0; }
+  .home { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* an open album lies over the grid, which keeps its place and its pictures */
+  .deep .home { visibility: hidden; }
+  .page { position: absolute !important; inset: var(--top) 0 0; z-index: 1; }
+  .probe { position: absolute; visibility: hidden; pointer-events: none; display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
   .tools { display: flex; gap: 10px; align-items: center; }
   .bar h1 { flex: 1; }
@@ -286,6 +323,17 @@
   .clear { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
   .clear:hover { background: var(--surface-3); }
   .tabrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 36px 16px; }
+  .tabs { flex: none; }
+  .tabs button { white-space: nowrap; }
+  .sel { flex: none; }
+  /* when the words don't fit (small phones, big text): Select keeps just its icon, and then the
+     tabs share what's left */
+  :global(.tight) .word { display: none; }
+  :global(.tight) .btn.small { width: 40px; height: 40px; padding: 0; justify-content: center; flex: none; }
+  .tabrow:global(.tight) .tabs button { padding: 0 12px; }
+  .tabrow:global(.tighter) { gap: 8px; }
+  .tabrow:global(.tighter) .tabs { flex: 1; min-width: 0; gap: 0; }
+  .tabrow:global(.tighter) .tabs button { flex: 1 1 auto; min-width: 0; padding: 0 5px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
   .sel.onn { background: var(--ink); color: var(--on-ink); }
   .art { position: relative; display: block; margin-bottom: 10px; transition: transform var(--spring-time) var(--spring); }
   .album:active .art { transform: scale(0.95); }
@@ -313,7 +361,8 @@
   .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
-  .album { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
+  /* (albums far off screen aren't drawn until they come near) */
+  .album { content-visibility: auto; contain-intrinsic-size: auto 180px auto 230px; display: flex; flex-direction: column; text-align: left; gap: 2px; }
   .album :global(.cover) { transition: border-radius var(--spring-time) var(--spring); }
   .album:hover :global(.cover) { border-radius: var(--r-l) !important; }
   .aname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -329,11 +378,15 @@
   .ainfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .ainfo h1 { font-size: 38px; }
   .aby { font-size: 17px; font-weight: 500; margin-top: 4px; }
+  .name { font: inherit; letter-spacing: inherit; color: inherit; text-align: left; max-width: 100%; overflow-wrap: anywhere; border-radius: 10px; }
+  .name.aby { font-size: 17px; font-weight: 500; min-height: 32px; align-self: flex-start; }
+  .pen { display: inline-grid; margin-left: 10px; color: var(--ink-3); vertical-align: middle; transition: color 120ms var(--ease); }
+  .name:hover .pen { color: var(--ink); }
   .abtns { display: flex; gap: 10px; margin-top: 16px; }
   .tracks { list-style: none; margin: 0; padding: 0; }
   .trow, .srow {
     display: flex; align-items: center; gap: 16px; width: 100%;
-    padding: 0 14px; height: 52px; border-radius: 14px; text-align: left;
+    padding: 0 14px; min-height: 52px; border-radius: 14px; text-align: left;
   }
   .trow:hover, .srow:hover { background: var(--surface-3); }
   .no { width: 24px; color: var(--ink-3); font-variant-numeric: tabular-nums; display: grid; place-items: center; }
@@ -359,10 +412,11 @@
   .more:hover { background: var(--surface-2); color: var(--ink); }
   .hasmore:hover .more, .srow:hover + .more, .more:hover, .more:focus-visible { opacity: 1; }
   @media (hover: none) { .more { opacity: 1; } }
-  .td { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  /* times end on one line down the list, right before the ⋯ */
+  .td { flex: none; min-width: 2.6em; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 
   .vlist { position: relative; }
-  .srow { position: absolute; left: 0; right: 0; height: 56px; }
+  .srow { position: absolute; left: 0; right: 0; }
   .stext { flex: 1.4; min-width: 0; display: flex; flex-direction: column; }
   .st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -372,8 +426,9 @@
     /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
     .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .ainfo h1 { font-size: 30px; }
-    .lib { padding-top: 18px; }
+    .lib { --top: 18px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
+    .gear { margin-right: -9px; } /* (the gear itself on the margin, not the space around it) */
     .tools { flex: 1 1 100%; order: 2; }
 
     .search { flex: 1 1 0; width: 0; min-width: 0; }
@@ -381,7 +436,7 @@
     .tabrow { margin: 0 16px 14px; }
     .tabrow .seg button { padding: 0 14px; }
     .selbar .count { font-size: 13px; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(min(140px, 50vw - 24px) * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .ahead > :first-child { width: min(200px, 56vw); }
@@ -392,6 +447,14 @@
     .empty { padding: 24px 16px; }
     /* songs: the name gets the room; the album column would squeeze it to a few letters */
     .salb { display: none; }
-    .srow, .trow { gap: 12px; padding-left: 8px; }
+    .srow, .trow { gap: 12px; padding-left: 0; padding-right: 34px; }
+    /* the last dot of the ⋯ sits right on the page's margin, under the search box's edge */
+    .more { right: -14px; }
+  }
+  /* phones on their side: the cover beside the name again, there's no height to spare */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 560px) {
+    .ahead { flex-direction: row; align-items: center; }
+    .ahead > :first-child { width: min(150px, 40vh); }
+    .ainfo { flex: 1; width: auto; }
   }
 </style>

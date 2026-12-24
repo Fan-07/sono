@@ -1,13 +1,14 @@
 // App-wide state, shared by every screen. Svelte 5 runes keep it reactive.
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
+import { api, asFail, type CipherInfo, type Edited, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
 import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
 import { standalone } from "./standalone";
 import { open } from "@tauri-apps/plugin-dialog";
 import { webapi, type WebTrack } from "./webapi";
 import { net } from "./net.svelte";
+import { forgetCovers, moveCover } from "./Cover.svelte";
 
 export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
@@ -29,9 +30,9 @@ class App {
   libraryBusy = $state(false);
   theme = $state<ThemeChoice>((localStorage.getItem("sono.theme") as ThemeChoice) ?? "system");
   systemDark = $state(true);
-  toast = $state<{ text: string; id: number } | null>(null);
+  toast = $state<{ text: string; id: number; act?: { label: string; run: () => void } } | null>(null);
   /** The "Play next / Add to queue" menu, when it's open. */
-  menu = $state<{ x: number; y: number; ids: string[] } | null>(null);
+  menu = $state<{ x: number; y: number; ids: string[]; album?: string } | null>(null);
   /** A file handed to the Cipher screen (from drag and drop, a menu, or after hiding). */
   cipherRequest = $state<{ path: string; mode: "reveal" | "hide" | "auto"; id: number } | null>(null);
   /** An online song being fetched for Cipher; then it's handed over like a file. */
@@ -324,7 +325,7 @@ class App {
     localStorage.setItem("sono.theme", t);
   }
 
-  openMenu(e: MouseEvent, ids: string[]) {
+  openMenu(e: MouseEvent, ids: string[], album?: string) {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === "contextmenu") buzz(); // a long-press on a phone
@@ -335,7 +336,7 @@ class App {
       x = r.right;
       y = r.bottom;
     }
-    this.menu = { x, y, ids };
+    this.menu = { x, y, ids, album };
   }
 
   async enqueue(ids: string[], next: boolean) {
@@ -348,12 +349,47 @@ class App {
     if (!wasEmpty) this.say(next ? (ids.length === 1 ? "Playing next" : `${ids.length} songs playing next`) : ids.length === 1 ? "Added to queue" : `${ids.length} songs added to queue`);
   }
 
-  say(text: string) {
+  /** Say something at the bottom of the screen, with a button if there's one thing to do. */
+  say(text: string, act?: { label: string; run: () => void }) {
     const id = Date.now();
-    this.toast = { text, id };
+    this.toast = { text, id, act };
     setTimeout(() => {
       if (this.toast?.id === id) this.toast = null;
-    }, 3200);
+    }, act ? 9000 : 3200);
+  }
+
+  /** Songs' files were changed: show it, and say so (or say what went wrong). */
+  edited(r: Edited, said: string, act?: { label: string; run: () => void }) {
+    // an album that only got another name keeps its picture on screen
+    const was = new Map(this.library.tracks.map((t) => [t.id, t.album_id]));
+    const before = new Set(this.library.albums.map((a) => a.id));
+    for (const a of r.library.albums) if (!before.has(a.id) && !r.merged && was.get(a.tracks[0])) moveCover(was.get(a.tracks[0])!, a.id);
+    this.library = r.library;
+    if (!r.failed.length) this.say(said, act);
+    else {
+      const [title, why] = r.failed[0];
+      this.say(r.failed.length === 1 ? `“${title}” couldn't be changed: ${why}` : `${r.failed.length} songs couldn't be changed. “${title}”: ${why}`, act);
+    }
+  }
+
+  /** Put these albums' songs into another one. */
+  async merge(from: string[], into: string): Promise<boolean> {
+    const to = this.library.albums.find((a) => a.id === into);
+    const r = await this.run(api.libraryMergeAlbums(from, into));
+    if (!r || !to) return false;
+    moveCover(from[0], into); // (if it had none)
+    forgetCovers(from);
+    this.edited(r, `${r.done} ${r.done === 1 ? "song" : "songs"} moved into “${to.title}”`, r.merged ? { label: "Undo", run: () => this.unmerge(r.merged!) } : undefined);
+    return true;
+  }
+
+  async unmerge(id: string) {
+    const r = await this.run(api.libraryUnmerge(id));
+    if (!r) return;
+    const now = new Set(this.library.albums.map((a) => a.id));
+    forgetCovers(r.library.albums.map((a) => a.id).filter((x) => !now.has(x)));
+    this.library = r.library;
+    this.say(r.failed.length ? `${r.failed.length} ${r.failed.length === 1 ? "song" : "songs"} couldn't be put back: ${r.failed[0][1]}` : "Undone: the albums are separate again");
   }
 
   /** Run a backend call; show its error as a toast instead of throwing. */
