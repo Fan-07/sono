@@ -292,7 +292,7 @@ class Skin {
     this.set((s) => (s.layout.hidden = on ? s.layout.hidden.filter((x) => x !== id) : [...s.layout.hidden.filter((x) => x !== id), id]));
   }
 
-  bar: Bar = $derived.by(() => bar(this.s.layout, net.offlineMode));
+  bar: Bar = $derived.by(() => bar(this.s.layout, net.offlineMode, narrow.on));
   home: TabId = $derived.by(() => home(this.s.layout, this.bar));
   gear: boolean = $derived.by(() => gearShown(this.s.layout, this.bar));
 

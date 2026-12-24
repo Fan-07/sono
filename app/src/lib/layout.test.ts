@@ -19,8 +19,8 @@ describe("buttons you take away", () => {
     const ids = [...TABS.map((t) => t.id), "themes", "settings", "lib-gear"];
     for (let n = 0; n < 1 << ids.length; n++) {
       const l = hide(...ids.filter((_, i) => n & (1 << i)));
-      for (const offline of [false, true]) {
-        const b = bar(l, offline);
+      for (const [offline, narrow] of [[false, false], [true, false], [false, true], [true, true]]) {
+        const b = bar(l, offline, narrow);
         const inBar = b.shown && b.settings;
         const libraryInReach = home(l, b) === "library" || (b.shown && b.tabs.includes("library"));
         expect(inBar || (libraryInReach && gearShown(l, b)), `${l.hidden} offline=${offline}`).toBe(true);

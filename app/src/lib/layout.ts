@@ -135,10 +135,10 @@ export type Bar = {
 
 /** What's in the bar. There is always a way to Settings: when both its tab and the gear in
  *  Library would be out of reach, the tab stays. */
-export function bar(l: Layout, offlineMode: boolean): Bar {
+export function bar(l: Layout, offlineMode: boolean, narrow = false): Bar {
   const has = (id: string) => !l.hidden.includes(id);
   const tabs = TABS.map((t) => t.id).filter((id) => has(id) && !(id === "discover" && offlineMode));
-  const themes = has("themes");
+  const themes = has("themes") && !narrow; // (phones find Themes in Settings)
   const libraryInReach = tabs.includes("library") || !tabs.length;
   const settings = has("settings") || !libraryInReach;
   return { tabs, themes, settings, shown: tabs.length + Number(themes) + Number(settings) > 1 };
