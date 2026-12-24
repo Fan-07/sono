@@ -312,6 +312,24 @@
     {@render slider("Cover size", s.layout.covers, 0.6, 1.8, 0.05, pct(s.layout.covers), (v) => setLayout("covers", v))}
   </div>
 
+  <!-- player -->
+  <div class="group" id="t-player">
+    {@render head("Player", "player", "How the Listen screen looks. This is the real thing, try it.")}
+    <div class="ppreview">
+      <Squiggle position={app.status.track ? app.frame.position || app.status.position : 71} duration={app.status.track ? app.status.duration : 160} playing={app.status.playing} look={s.player.progress} onseek={(x) => app.status.track && api.seek(x)} />
+      <PlayerButtons />
+    </div>
+    {@render choose("Buttons", [["round", "Sono"], ["spotify", "Like Spotify"], ["pill", "Wide"]], s.player.buttons, (v) => setPlayer("buttons", v as PlayerLook["buttons"]))}
+    {@render choose("Progress bar", [["wave", "Wiggly"], ["line", "Straight"]], s.player.progress, (v) => setPlayer("progress", v as PlayerLook["progress"]))}
+    {@render choose("Big picture", [["visualizer", "Visualizer"], ["cover", "Album cover"]], s.player.stage, (v) => setPlayer("stage", v as PlayerLook["stage"]), "what fills the Listen screen")}
+  </div>
+
+  <!-- animations -->
+  <div class="group" id="t-motion">
+    {@render head("Animations", "motion")}
+    {@render choose("Movement", [["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]], s.motion.style, (v) => skin.set((x) => (x.motion.style = v as typeof s.motion.style)), "off also saves a little battery")}
+  </div>
+
   <!-- background -->
   <div class="group" id="t-background">
     {@render head("Background picture", "background")}
