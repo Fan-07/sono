@@ -35,22 +35,17 @@ wait_state() {
   done
   return 1
 }
-# Whether Sono holds on to Google Play services' fonts, looked at all the time in the
-# background: when Play services restarts (to update itself), Android stops whoever does.
-watch_fonts() {
-  while true; do
-    adb shell 'date +%T; dumpsys activity providers' 2>/dev/null </dev/null | tr -d '\r' | awk -v pkg=":$PKG/" '
-      NR == 1 { now = $1 }
-      /ContentProviderRecord\{/ { mine = /FontsProvider/ }
-      mine && /->/ && index($0, pkg) { print now, $0 }'
-    sleep 1
-  done > "$OUT/fonts.txt"
+# Whether Sono holds on to Google Play services' fonts right now: when Play services restarts
+# (to update itself), Android stops whoever does, music and all.
+holds_fonts() {
+  adb shell dumpsys activity providers | tr -d '\r' | awk -v pkg=":$PKG/" '
+    /ContentProviderRecord\{/ { mine = /FontsProvider/ }
+    mine && /->/ && index($0, pkg) && !/ s0\// { print; found = 1 }
+    END { exit !found }'
 }
 alive() { [ -n "$(adb shell pidof "$PKG" | tr -d '\r')" ]; }
 
 adb logcat -c
-watch_fonts &
-watcher=$!
 adb install -r "$APK" || { fail "the app installs"; exit 1; }
 pass "the app installs ($(du -h "$APK" | cut -f1))"
 
@@ -65,6 +60,8 @@ adb shell am start -W -n "$MAIN" > /dev/null
 sleep 20
 shot 1-opened
 if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
+
+if held=$(holds_fonts); then fail "doesn't depend on Play services staying up ($held)"; else pass "doesn't depend on Play services staying up"; fi
 
 # 2. "Open with Sono" from another app: a song the phone's media library knows about
 python3 - "$OUT/sono-test.wav" <<'EOF'
@@ -143,9 +140,6 @@ if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time
 echo "== what Android did with Sono's process =="
 adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
 adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
-kill "$watcher" 2>/dev/null
-echo "== when Sono held on to Google's fonts (time, how tightly, since when) =="
-sort -u "$OUT/fonts.txt" | head -n 40
 echo "== fonts, emoji and Play services restarting =="
 adb logcat -d | grep -iE "FontsProvider|FontsContract|FontProvider|EmojiCompat|FontLookup|font.*(request|fetch|download)|com.google.android.gms.persistent.*(kill|died|proc)|(Killing|Force stopping).*gms" | cut -c1-260 | tail -n 50 || true
 echo "== who gets the media buttons =="

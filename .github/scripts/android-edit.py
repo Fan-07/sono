@@ -193,7 +193,7 @@ check("it has the other album's cover", cover("four.mp3") == was["five.mp3"][1] 
 check("the music in it is the same", tags("four.mp3")[1] == was["four.mp3"][0][1])
 check("the album that stayed wasn't touched", (tags("five.mp3"), cover("five.mp3")) == was["five.mp3"])
 shot("8-merged")
-tap(".*Side B.*", "open the merged album")
+tap("Side B Kite.*", "open the merged album")  # (not the note that says it's done, which names it too)
 tap("More for this album", "its menu")
 shot("9-menu")
 tap("Undo the merge", "Undo the merge")
