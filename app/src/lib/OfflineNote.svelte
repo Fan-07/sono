@@ -3,6 +3,7 @@
   // Sono keeps an eye on the connection and the screen comes back by itself.
   import { app } from "./store.svelte";
   import { net } from "./net.svelte";
+  import { standalone } from "./standalone";
   import Icon from "./Icon.svelte";
 
   let { what = "This" }: { what?: string } = $props();
@@ -23,7 +24,7 @@
   <p class="muted">{what} needs the internet. Your library, playlists and downloaded songs work as usual.</p>
   <div class="btns">
     <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
-    <button class="btn tonal" onclick={() => app.setOfflineMode(false)}><Icon name="globe" size={18} />Turn it off</button>
+    {#if !standalone}<button class="btn tonal" onclick={() => app.setOfflineMode(false)}><Icon name="globe" size={18} />Turn it off</button>{/if}
   </div>
   {:else}
   <h2>You're offline</h2>

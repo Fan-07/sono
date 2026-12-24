@@ -1,6 +1,8 @@
 // What's on screen and where: which buttons show, what the tabs are called, where Sono
 // opens. Plain functions, so they're easy to test; the settings themselves live in
 // skin.svelte.ts and the switches in Themes.
+import { phone } from "./platform";
+import { standalone } from "./standalone";
 
 export type TabId = "listen" | "library" | "discover" | "playlists" | "cipher";
 export type BarId = TabId | "themes" | "settings";
@@ -34,13 +36,18 @@ export type PlayerLook = {
   stage: "visualizer" | "cover";
 };
 
-export const TABS: { id: TabId; label: string; icon: string }[] = [
+/** What Sono Offline doesn't have at all: not hidden, gone. */
+const GONE = new Set<string>(standalone ? ["discover", "cipher", "menu-cipher"] : []);
+/** Whether this Sono has a button in the first place (ids below). */
+export const exists = (id: string) => !GONE.has(id);
+
+export const TABS: { id: TabId; label: string; icon: string }[] = ([
   { id: "listen", label: "Listen", icon: "listen" },
   { id: "library", label: "Library", icon: "library" },
   { id: "discover", label: "Discover", icon: "globe" },
   { id: "playlists", label: "Playlists", icon: "playlist" },
   { id: "cipher", label: "Cipher", icon: "cipher" },
-];
+] as { id: TabId; label: string; icon: string }[]).filter((t) => exists(t.id));
 
 export type Button = { id: string; label: string; icon: string };
 
@@ -92,18 +99,23 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
       { id: "menu-playlist", label: "Add to playlist", icon: "playlist-add" },
       { id: "menu-edit", label: "Edit info", icon: "edit" },
       { id: "menu-cipher", label: "Hidden messages", icon: "eye" },
-    ],
+    ].filter((b) => exists(b.id)),
   },
 ];
 
 const KNOWN = new Set(BUTTONS.flatMap((g) => g.items.map((b) => b.id)));
 
+/** How Sono comes. Sono Offline comes as "Just my library". */
 export function defaultLayout(): Layout {
+  return standalone ? justMyLibrary(phone).layout : plain();
+}
+
+function plain(): Layout {
   return { hidden: [], start: "listen", names: {}, labels: true, edges: "auto", corners: 1, covers: 1, library: "albums" };
 }
 
 export function defaultPlayer(): PlayerLook {
-  return { buttons: "round", progress: "wave", stage: "visualizer" };
+  return standalone ? justMyLibrary(phone).player : { buttons: "round", progress: "wave", stage: "visualizer" };
 }
 
 /** Saved settings, with anything missing or damaged put right. */
@@ -184,9 +196,9 @@ export function justMyLibrary(phone: boolean): Version {
     hint: "Opens straight on your music. No Cipher, no Discover, no internet.",
     points: ["Opens on Library", "No tabs", "Offline mode", "One smooth screen", "Spotify-style player"],
     layout: {
-      ...defaultLayout(),
+      ...plain(),
       // (a phone has its own volume buttons)
-      hidden: ["listen", "discover", "playlists", "cipher", "themes", "settings", ...(phone ? ["volume"] : []), "menu-cipher"],
+      hidden: ["listen", "discover", "playlists", "cipher", "themes", "settings", ...(phone ? ["volume"] : []), "menu-cipher"].filter(exists),
       start: "library",
       edges: "joined",
     },

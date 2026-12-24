@@ -13,11 +13,18 @@ use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
 /// Offline mode: while it's on, nothing in here (or the update check) opens a connection.
-static BLOCKED: AtomicBool = AtomicBool::new(false);
+static BLOCKED: AtomicBool = AtomicBool::new(ALWAYS_OFFLINE);
 
 pub fn set_blocked(on: bool) {
-    BLOCKED.store(on, Ordering::SeqCst);
+    BLOCKED.store(on || ALWAYS_OFFLINE, Ordering::SeqCst);
 }
+
+/// Built as "Sono Offline", the app that never goes online (docs/offline-app.md): offline
+/// mode is on from the very start and can't be turned off.
+pub const ALWAYS_OFFLINE: bool = match option_env!("TAURI_SONO_OFFLINE") {
+    Some(v) => matches!(v.as_bytes(), b"1"),
+    None => false,
+};
 
 /// Whether offline mode is on.
 pub fn blocked() -> bool {
@@ -218,6 +225,10 @@ mod tests {
         assert!(Stoppable(&b"halfway"[..]).read(&mut [0; 4]).is_err(), "a running download stops");
         assert!(l.accept().is_err(), "nobody knocked");
         set_blocked(false);
+        if ALWAYS_OFFLINE {
+            assert!(get(&url, &[], "t").is_err() && l.accept().is_err(), "Sono Offline can't be talked out of it");
+            return;
+        }
         assert!(Stoppable(&b"halfway"[..]).read(&mut [0; 4]).is_ok());
     }
 }
