@@ -63,7 +63,7 @@ Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/
 
 On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md).
 
-**Only want your own music?** **[Sono Offline](https://github.com/Fan-07/sono/releases/download/v1.4.14/Sono-Offline-android.apk)** is a separate app that opens straight on your library, has no Cipher or Discover, and can't go online at all. It shows the music that's already on your phone and can fix the artist or album of lots of those files at once. You can have both. How it works and how to update it: [docs/offline-app.md](docs/offline-app.md).
+**Only want your own music?** **[Sono Offline](https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk)** is a separate app that opens straight on your library, has no Cipher or Discover, and can't go online at all. It shows the music that's already on your phone and can fix the artist or album of lots of those files at once. You can have both. How it works and how to update it: [docs/offline-app.md](docs/offline-app.md).
 
 ### macOS 11 or newer
 
