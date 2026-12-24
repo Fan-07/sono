@@ -6,5 +6,9 @@ declare const __SONO_OFFLINE__: boolean;
 
 export const standalone: boolean = typeof __SONO_OFFLINE__ !== "undefined" && __SONO_OFFLINE__;
 
+/** A song that is the phone's own file, not a copy Sono keeps (Sono Offline plays and edits the
+ *  phone's music where it is). */
+export const isPhonesOwn = (path: string) => standalone && path.startsWith("/storage/");
+
 /** What the app calls itself. */
 export const appName = standalone ? "Sono Offline" : "Sono";

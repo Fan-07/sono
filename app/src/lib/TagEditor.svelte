@@ -9,6 +9,7 @@
   import { selection, changes, shared, wouldSplit, type Field } from "./selection.svelte";
   import { spring } from "./motion";
   import { closeOnBack } from "./back.svelte";
+  import { isPhonesOwn } from "./standalone";
 
   const ids = $derived(selection.editing);
   const songs = $derived.by(() => {
@@ -110,7 +111,7 @@
       {/if}
     </div>
     <footer>
-      <span class="faint small">Saved inside the music files. Empty boxes change nothing.</span>
+      <span class="faint small">Saved inside the music files{songs.some((s) => isPhonesOwn(s.path)) ? " on your phone. Android asks you to allow it" : ""}. Empty boxes change nothing.</span>
       <button class="btn" disabled={!any || busy}>{busy ? "Saving…" : "Save"}</button>
     </footer>
   </form>

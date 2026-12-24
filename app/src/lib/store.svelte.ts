@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, asFail, type CipherInfo, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
 import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
+import { standalone } from "./standalone";
 import { open } from "@tauri-apps/plugin-dialog";
 import { webapi, type WebTrack } from "./webapi";
 import { net } from "./net.svelte";
@@ -149,6 +150,12 @@ class App {
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
     this.library = await api.libraryGet();
+    if (phone && standalone) {
+      // songs put on the phone (or taken off it) since last time
+      const look = () => api.phoneMusic(false).then((v) => v && (this.library = v)).catch(() => {});
+      look();
+      document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && !this.libraryBusy && look());
+    }
     // look for a new version a little after start, so it never slows opening the window,
     // then every few hours while Sono stays open
     setTimeout(() => this.checkForUpdate(false), 4000);
@@ -217,7 +224,20 @@ class App {
 
   /** Add music to the library: a folder on computers, songs picked one by one on phones
    *  (they're copied into Sono, because phones don't let apps read folders). */
-  async addMusic() {
+  /** Sono Offline on a phone: show the music that's already on it, where it is. */
+  async showPhoneMusic() {
+    this.libraryBusy = true;
+    const v = await this.run(api.phoneMusic(true));
+    this.libraryBusy = false;
+    if (!v) return;
+    this.library = v;
+    const n = v.tracks.length;
+    this.say(n ? `${n} ${n === 1 ? "song" : "songs"} from your phone` : "There's no music on this phone yet");
+  }
+
+  /** Add to the library: the phone's own music, or files picked by hand (`pick`), or a folder. */
+  async addMusic(pick = false) {
+    if (phone && standalone && !pick) return this.showPhoneMusic();
     if (phone) {
       const picked = await open({ multiple: true, title: "Add songs", filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }] });
       if (picked && picked.length) {

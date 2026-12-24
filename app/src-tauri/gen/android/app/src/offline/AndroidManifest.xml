@@ -5,4 +5,12 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <!-- The phone's own music, played and edited where it is (PhoneMusic.kt). Android 13 and
+         newer have a permission for just music; before 11, changing files needs one too. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- (only Android 10 looks at this: it lets files be opened by their path there) -->
+    <application android:requestLegacyExternalStorage="true" />
 </manifest>

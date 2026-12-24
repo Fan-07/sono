@@ -16,7 +16,7 @@ describe("Sono Offline", () => {
 
   it("has no Cipher and no Discover to bring back", () => {
     const ids = [...TABS.map((t) => t.id as string), ...BUTTONS.flatMap((g) => g.items.map((x) => x.id))];
-    for (const id of ["cipher", "discover", "menu-cipher"]) {
+    for (const id of ["cipher", "discover", "menu-cipher", "lib-add"]) {
       expect(ids).not.toContain(id);
       expect(exists(id)).toBe(false);
     }

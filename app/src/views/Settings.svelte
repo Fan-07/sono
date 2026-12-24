@@ -9,7 +9,7 @@
   import { web } from "../lib/web.svelte";
   import { narrow } from "../lib/narrow.svelte";
   import { net } from "../lib/net.svelte";
-  import { appName, standalone } from "../lib/standalone";
+  import { appName, isPhonesOwn, standalone } from "../lib/standalone";
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
@@ -123,8 +123,8 @@
         <div class="row folder">
           <Icon name="music" size={20} />
           <span class="ftext">
-            <span class="fname">{app.library.tracks.length} {app.library.tracks.length === 1 ? "song" : "songs"} in Sono</span>
-            <span class="fpath">{standalone ? "Added from your phone" : net.offlineMode ? "Added from your phone, or downloaded" : "Added from your phone, or downloaded in Discover"}</span>
+            <span class="fname">{app.library.tracks.length} {app.library.tracks.length === 1 ? "song" : "songs"}{standalone ? "" : " in Sono"}</span>
+            <span class="fpath">{standalone ? "On this phone, played from where they are" : net.offlineMode ? "Added from your phone, or downloaded" : "Added from your phone, or downloaded in Discover"}</span>
           </span>
         </div>
       {/if}
@@ -144,8 +144,14 @@
       {#if !phone || !app.library.tracks.length}<p class="muted">{phone ? "No songs added yet." : "No folders yet. Sono plays them from where they are; nothing changes unless you edit a song's info."}</p>{/if}
     {/each}
     <div class="btns">
-      <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name="plus" size={16} />{phone ? "Add songs" : "Add folder"}</button>
-      {#if app.library.folders.length}
+      <!-- (Sono Offline finds new songs on the phone by itself once it may see them) -->
+      {#if !(standalone && app.library.tracks.some((t) => isPhonesOwn(t.path)))}
+      <button class="btn tonal small" onclick={addFolder} disabled={app.libraryBusy}><Icon name={standalone && phone ? "music" : "plus"} size={16} />{standalone && phone ? "Show my music" : phone ? "Add songs" : "Add folder"}</button>
+      {/if}
+      {#if standalone && phone}
+        <button class="btn tonal small" onclick={() => app.addMusic(true)} disabled={app.libraryBusy}><Icon name="plus" size={16} />Pick songs</button>
+      {/if}
+      {#if app.library.folders.length || (phone && app.library.tracks.length)}
         <button class="btn tonal small" onclick={rescan} disabled={app.libraryBusy}>
           <Icon name="refresh" size={16} />{app.libraryBusy ? "Scanning…" : "Scan again"}
         </button>
@@ -153,11 +159,11 @@
     </div>
   </div>
 
-  {#if phone && storage}
+  {#if phone && storage && (!standalone || storage.song_count)}
     <div class="group">
       <h2>Storage</h2>
       <div class="row">
-        <span>Songs ({storage.song_count})</span>
+        <span>{standalone ? "Songs you picked, kept in Sono" : "Songs"} ({storage.song_count})</span>
         <span class="muted">{fmt.bytes(storage.songs)}</span>
       </div>
       {#if !standalone}
@@ -263,7 +269,7 @@ sono graph song.sono.wav</code></pre>
   .ftext { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 0; }
   .fname { color: var(--ink); font-weight: 500; }
   .fpath { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .btns { display: flex; gap: 10px; margin-top: 8px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
   p { margin: 0 0 10px; max-width: 64ch; }
   .small { font-size: 13px; }
   .code { font-size: 15px; letter-spacing: 0.08em; user-select: all; -webkit-user-select: all; }

@@ -36,8 +36,9 @@ export type PlayerLook = {
   stage: "visualizer" | "cover";
 };
 
-/** What Sono Offline doesn't have at all: not hidden, gone. */
-const GONE = new Set<string>(standalone ? ["discover", "cipher", "menu-cipher"] : []);
+/** What Sono Offline doesn't have at all: not hidden, gone. (Songs show up in it by themselves,
+ *  so there's no Add button either.) */
+const GONE = new Set<string>(standalone ? ["discover", "cipher", "menu-cipher", "lib-add"] : []);
 /** Whether this Sono has a button in the first place (ids below). */
 export const exists = (id: string) => !GONE.has(id);
 
@@ -90,7 +91,7 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
       { id: "lib-add", label: "Add music", icon: "plus" },
       { id: "lib-select", label: "Select songs", icon: "select" },
       { id: "lib-gear", label: "Settings", icon: "gear" },
-    ],
+    ].filter((b) => exists(b.id)),
   },
   {
     where: "Song menu",

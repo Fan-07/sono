@@ -18,13 +18,14 @@ const albums = [
 const names = ["Paper Moons", "Static Bloom", "Low Tide Hours", "Relay", "Northern Lines", "Afterglow", "Harbour", "Weightless", "Sodium", "Kites", "Overpass", "Morning Light"];
 const tracks = names.map((title, i) => {
   const a = albums[i % 4];
-  return { id: `t${i}`, path: `/music/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, album_artist: "", track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
+  return { id: `t${i}`, path: `${/Android/.test(navigator.userAgent) ? "/storage/emulated/0/Music" : "/music"}/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, album_artist: "", track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
 });
 const library: LibraryView = {
   folders: ["/home/you/Music"],
   albums: albums.map((a) => ({ ...a, tracks: tracks.filter((t) => t.album_id === a.id).map((t) => t.id), duration: 600 })),
   tracks,
 };
+let hidden = q.get("nosongs") === "1";
 const playing = q.get("screen") === "listen" || q.get("play") === "1"; // ?play=1: something playing on any screen
 // ?sleep=30 starts with the sleep timer set
 let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60_000 : null, end_of_song: false };
@@ -136,7 +137,10 @@ mockIPC(
     const a = (args ?? {}) as Record<string, any>;
     switch (cmd) {
       case "status": return status;
-      case "library_get": case "library_import": return library;
+      case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
+      case "library_import": return library;
+      // &nosongs=1: a phone that hasn't shown its music yet
+      case "phone_music": if (!a.ask) return null; hidden = false; return library;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
       case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
