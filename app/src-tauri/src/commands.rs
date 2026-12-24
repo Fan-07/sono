@@ -67,11 +67,21 @@ pub struct LibraryView {
     folders: Vec<PathBuf>,
     albums: Vec<Album>,
     tracks: Vec<Track>,
+    /// Albums that were merged and can be taken apart again.
+    merges: Vec<MergeView>,
+}
+
+#[derive(Serialize)]
+pub struct MergeView {
+    id: String,
+    /// The songs that joined another album.
+    tracks: Vec<String>,
 }
 
 pub(crate) fn view(st: &AppState) -> LibraryView {
+    let merges = st.merges.lock().unwrap().iter().map(|m| MergeView { id: m.id.clone(), tracks: m.songs.iter().map(|s| library::id_of(&s.path.to_string_lossy())).collect() }).collect();
     let lib = st.library.lock().unwrap();
-    LibraryView { folders: lib.folders.clone(), albums: lib.albums(), tracks: lib.tracks.clone() }
+    LibraryView { folders: lib.folders.clone(), albums: lib.albums(), tracks: lib.tracks.clone(), merges }
 }
 
 #[tauri::command]
@@ -120,6 +130,8 @@ pub struct Edited {
     done: usize,
     /// The songs that couldn't be changed: title and why.
     failed: Vec<(String, String)>,
+    /// The merge this was, for [`library_unmerge`].
+    merged: Option<String>,
 }
 
 /// Change the album, artist, year... of many songs at once, inside the files themselves.
@@ -130,37 +142,170 @@ pub async fn library_edit_tags(app: AppHandle, ids: Vec<String>, edit: library::
     if ids.is_empty() || edit.is_empty() {
         return Err(fail("nothing to change yet: fill in at least one box"));
     }
+    let change = library::Change::edit(&edit);
+    blocking(move || write_songs(&app, &ids, |w, p| w.edit(p, &change))).await
+}
+
+/// Call an artist something else on these songs. Guests on them keep their names.
+#[tauri::command]
+pub async fn library_rename_artist(app: AppHandle, ids: Vec<String>, from: String, to: String) -> Res<Edited> {
+    if ids.is_empty() || to.trim().is_empty() {
+        return Err(fail("type the new name first"));
+    }
+    let change = library::Change::artist(&from, &to);
+    blocking(move || write_songs(&app, &ids, |w, p| w.edit(p, &change))).await
+}
+
+/// Make `from` (albums) part of the album `into`: their songs get its name, artist, year and
+/// cover, in the files. What they said before is kept, for [`library_unmerge`].
+#[tauri::command]
+pub async fn library_merge_albums(app: AppHandle, from: Vec<String>, into: String) -> Res<Edited> {
     blocking(move || {
         let st = app.state::<AppState>();
-        // the phone's own songs need an OK from the person first (Sono Offline)
-        let phones_own = {
-            let lib = st.library.lock().unwrap();
-            let own: std::collections::HashSet<&PathBuf> = lib.files.iter().collect();
-            lib.tracks_by_ids(&ids).into_iter().map(|t| t.path.clone()).filter(|p| own.contains(p)).collect()
-        };
-        let writer = crate::phone_music::Writer::new(&app, phones_own)?;
-        let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
-        // on a copy, so browsing and playing carry on while the files are written
-        let mut lib = st.library.lock().unwrap().clone();
-        let (done, failed) = lib.edit_tags_with(&ids, |p| writer.edit(p, &edit));
-        lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
-        let changed: Vec<Track> = lib.tracks_by_ids(&ids).into_iter().cloned().collect();
-        *st.library.lock().unwrap() = lib;
-        writer.done(changed.iter().map(|t| t.path.clone()).collect());
-        st.covers.lock().unwrap().clear();
-        {
-            let mut q = st.queue.lock().unwrap();
-            for item in &mut q.items {
-                if let Some(t) = changed.iter().find(|t| t.path == item.path) {
-                    *item = qitem(t);
+        let lib = st.library.lock().unwrap().clone();
+        let ids: Vec<String> = lib.tracks.iter().filter(|t| t.album_id != into && from.contains(&t.album_id)).map(|t| t.id.clone()).collect();
+        let (edit, cover) = lib.album_details(&into).ok_or_else(|| fail("that album isn't there any more"))?;
+        if ids.is_empty() {
+            return Err(fail("pick another album to merge with this one"));
+        }
+        let mut merge = library::Merge { id: now_ms().to_string(), into: edit.album.clone().unwrap_or_default(), songs: vec![] };
+        let kept = st.merges_dir.join(&merge.id);
+        // everything that's about to be replaced is put away before the first song changes
+        for t in lib.tracks_by_ids(&ids) {
+            let (mut was, pictures) = library::before(&t.path);
+            if cover.is_some() {
+                was.pictures_changed = true;
+                for (kind, bytes) in pictures {
+                    let name = library::hash_of(&bytes);
+                    if !kept.join(&name).exists() {
+                        std::fs::create_dir_all(&kept)
+                            .and_then(|_| library::write_replace(&kept.join(&name), &bytes))
+                            .map_err(|e| fail(format!("couldn't keep the old covers for Undo, so nothing was changed: {e}")))?;
+                    }
+                    was.pictures.push((kind, name));
                 }
             }
+            merge.songs.push(was);
         }
-        crate::web::rename_in_playlists(&app, &changed)?;
-        let _ = app.emit("sono://status", state::status(&st));
-        Ok(Edited { library: view(&st), done, failed })
+        st.merges.lock().unwrap().push(merge.clone());
+        let undone = |st: &AppState| {
+            st.merges.lock().unwrap().retain(|m| m.id != merge.id);
+            let _ = std::fs::remove_dir_all(&kept);
+            let _ = save_merges(st);
+        };
+        if let Err(e) = save_merges(&st) {
+            undone(&st);
+            return Err(fail(format!("couldn't keep what's needed for Undo, so nothing was changed: {e}")));
+        }
+        // (one of each: the picture is read once, not for every song)
+        let same = library::Change::into_album(edit.clone(), cover.clone());
+        let keep_year = library::Change::into_album(library::TagEdit { year: None, ..edit.clone() }, cover);
+        let year: std::collections::HashMap<&PathBuf, Option<u16>> = lib.tracks.iter().map(|t| (&t.path, t.year)).collect();
+        let mut moved = std::collections::HashSet::new();
+        let done = write_songs(&app, &ids, |w, p| {
+            // (a song that already says this year may know the day too: that stays)
+            w.edit(p, if year.get(&p.to_path_buf()).copied().flatten() == edit.year { &keep_year } else { &same })?;
+            moved.insert(p.to_path_buf());
+            Ok(())
+        });
+        match done {
+            Ok(mut d) if d.done > 0 => {
+                if let Some(m) = st.merges.lock().unwrap().iter_mut().find(|m| m.id == merge.id) {
+                    m.songs.retain(|s| moved.contains(&s.path));
+                }
+                let _ = save_merges(&st);
+                d.merged = Some(merge.id);
+                d.library = view(&st);
+                Ok(d)
+            }
+            other => {
+                undone(&st);
+                other
+            }
+        }
     })
     .await
+}
+
+/// Take a merge apart again: every song says what it said before.
+#[tauri::command]
+pub async fn library_unmerge(app: AppHandle, id: String) -> Res<Edited> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let merge = st.merges.lock().unwrap().iter().find(|m| m.id == id).cloned().ok_or_else(|| fail("that was undone already"))?;
+        let kept = st.merges_dir.join(&id);
+        let ids: Vec<String> = merge.songs.iter().map(|s| library::id_of(&s.path.to_string_lossy())).collect();
+        let mut missing = vec![];
+        let mut done = write_songs(&app, &ids, |w, p| {
+            let was = merge.songs.iter().find(|s| s.path == p).ok_or("Sono doesn't know what it said before")?;
+            let mut pictures = vec![];
+            for (kind, name) in &was.pictures {
+                pictures.push((*kind, std::fs::read(kept.join(name)).map_err(|_| "its old cover is gone")?));
+            }
+            let r = w.edit(p, &library::Change::back(was.clone(), pictures));
+            if r.is_err() {
+                missing.push(was.clone());
+            }
+            r
+        })?;
+        // songs it couldn't reach this time can still be tried again
+        {
+            let mut all = st.merges.lock().unwrap();
+            if missing.is_empty() {
+                all.retain(|m| m.id != id);
+                let _ = std::fs::remove_dir_all(&kept);
+            } else if let Some(m) = all.iter_mut().find(|m| m.id == id) {
+                m.songs = missing;
+            }
+        }
+        save_merges(&st).map_err(|e| fail(format!("couldn't save: {e}")))?;
+        done.library = view(&st);
+        Ok(done)
+    })
+    .await
+}
+
+fn save_merges(st: &AppState) -> std::io::Result<()> {
+    let json = serde_json::to_vec(&*st.merges.lock().unwrap()).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(&st.merges_dir)?;
+    library::write_replace(&st.merges_dir.join("merges.json"), &json)
+}
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
+}
+
+/// Write these songs' files with `write`, then bring the library, the queue, the playlists and
+/// (on a phone) the phone's own music list up to date.
+fn write_songs(app: &AppHandle, ids: &[String], mut write: impl FnMut(&crate::phone_music::Writer, &std::path::Path) -> Result<(), String>) -> Res<Edited> {
+    let st = app.state::<AppState>();
+    // the phone's own songs need an OK from the person first (Sono Offline)
+    let phones_own = {
+        let lib = st.library.lock().unwrap();
+        let own: std::collections::HashSet<&PathBuf> = lib.files.iter().collect();
+        lib.tracks_by_ids(ids).into_iter().map(|t| t.path.clone()).filter(|p| own.contains(p)).collect()
+    };
+    let writer = crate::phone_music::Writer::new(app, phones_own)?;
+    let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+    // on a copy, so browsing and playing carry on while the files are written
+    let mut lib = st.library.lock().unwrap().clone();
+    let (done, failed) = lib.edit_tags_with(ids, |p| write(&writer, p));
+    lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
+    let changed: Vec<Track> = lib.tracks_by_ids(ids).into_iter().cloned().collect();
+    *st.library.lock().unwrap() = lib;
+    writer.done(changed.iter().map(|t| t.path.clone()).collect());
+    st.covers.lock().unwrap().clear();
+    {
+        let mut q = st.queue.lock().unwrap();
+        for item in &mut q.items {
+            if let Some(t) = changed.iter().find(|t| t.path == item.path) {
+                *item = qitem(t);
+            }
+        }
+    }
+    crate::web::rename_in_playlists(app, &changed)?;
+    let _ = app.emit("sono://status", state::status(&st));
+    Ok(Edited { library: view(&st), done, failed, merged: None })
 }
 
 /// Cover art for an album (or a single track) as a `data:` URL, or null when there is none.
@@ -174,16 +319,14 @@ pub async fn cover(app: AppHandle, album_id: String) -> Res<Option<String>> {
         if let Some(hit) = st.covers.lock().unwrap().get(&album_id) {
             return Ok(hit.clone());
         }
-        let path = {
-            let lib = st.library.lock().unwrap();
-            lib.tracks.iter().find(|t| t.album_id == album_id || t.id == album_id).map(|t| t.path.clone())
-        }
-        .or_else(|| {
+        let mut paths = st.library.lock().unwrap().cover_files(&album_id);
+        if paths.is_empty() {
             let q = st.queue.lock().unwrap();
-            q.items.iter().find(|t| t.album_id == album_id || t.id == album_id).map(|t| t.path.clone())
-        });
-        let url = path
-            .and_then(|p| library::cover_thumb(&p, 640))
+            paths.extend(q.items.iter().find(|t| t.album_id == album_id || t.id == album_id).map(|t| t.path.clone()));
+        }
+        let url = paths
+            .iter()
+            .find_map(|p| library::cover_thumb_kept(p, 512, &st.covers_dir))
             .map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)));
         st.covers.lock().unwrap().insert(album_id, url.clone());
         Ok(url)

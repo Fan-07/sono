@@ -17,6 +17,7 @@
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
   import { skin } from "../lib/skin.svelte";
+  import { net } from "../lib/net.svelte";
   import { leavePlayer, zoomTo } from "../lib/zoom";
   import { fly } from "svelte/transition";
   import { enter, leave, spring } from "../lib/motion";
@@ -25,6 +26,19 @@
   /** Lyrics in place of the visualizer (remembered). */
   let showLyrics = $state(localStorage.getItem("sono.lyrics") === "on");
   $effect(() => localStorage.setItem("sono.lyrics", showLyrics ? "on" : "off"));
+  /** Offline, only words that are already here count (in the song or beside it). A song without
+   *  any has no Lyrics button, instead of one that can only say no. */
+  let words = $state(!net.offlineMode);
+  $effect(() => {
+    const song = t;
+    if (!net.offlineMode) return void (words = true);
+    if (!song) return;
+    let live = true;
+    api.lyricsGet(song).then((l) => live && (words = !!l), () => live && (words = false));
+    return () => (live = false);
+  });
+  const canLyrics = $derived(skin.has("lyrics") && words);
+  const lyricsOn = $derived(showLyrics && canLyrics);
   let fullBtn = $state<HTMLButtonElement>();
   const openFull = () => zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
   /** Phones: how far the song's name is being swiped (to skip). */
@@ -71,7 +85,7 @@
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
-    {#if t && skin.has("lyrics")}
+    {#if t && canLyrics}
       <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
         <Icon name="lyrics" />
       </button>
@@ -92,7 +106,7 @@
 
   <div class="stage">
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && showLyrics && skin.has("lyrics")}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && lyricsOn}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
@@ -100,10 +114,10 @@
       <!-- the next song slides in from the side it was skipped to -->
       {#key t.id}
       <div class="song" in:enter={{ x: 48 * app.skipped }}>
-      {#if skin.s.player.stage !== "cover" || (showLyrics && skin.has("lyrics"))}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
+      {#if skin.s.player.stage !== "cover" || lyricsOn}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
         <h1 class="title">{t.title}</h1>
-        <div class="by">{t.artist}{#if t.album}<span class="sep"></span>{t.album}{/if}</div>
+        <div class="by"><span>{t.artist}</span>{#if t.album}<span class="alb">{t.album}</span>{/if}</div>
       </div>
       </div>
       {/key}
@@ -200,8 +214,11 @@
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
-  .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; overflow-wrap: anywhere; }
-  .sep { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); margin: 0 10px 3px; }
+  /* artist · album. When the album goes on a line of its own, its dot is cut off with the
+     overhang instead of starting the line */
+  .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; margin-left: -24px; overflow: hidden; clip-path: inset(0 0 0 24px); }
+  .by > span { position: relative; padding-left: 24px; min-width: 0; }
+  .alb::before { content: ""; position: absolute; left: 10px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
 
   .idle { padding: 0 8px 24px; max-width: 520px; }
   .idle p { margin: 10px 0 22px; font-size: 15px; }
@@ -253,29 +270,29 @@
   @keyframes arrive { from { opacity: 0; translate: 8px 0; } }
   @media (prefers-reduced-motion: reduce) { .secret, .pulse { animation: none; } }
   .qtools { display: flex; align-items: center; gap: 4px; }
-  .qitem { position: relative; }
+  /* the ✕ has a place of its own after the time, so neither ever covers the other */
+  .qitem { display: flex; align-items: center; padding-right: 4px; border-radius: 14px; }
+  .qitem:hover { background: var(--surface-3); }
   .qx {
-    position: absolute; right: 6px; top: 50%; translate: 0 -50%;
-    width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
-    background: var(--surface-3); color: var(--ink-2); opacity: 0; transition: opacity 120ms var(--ease);
+    width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%;
+    color: var(--ink-2); opacity: 0; transition: opacity 120ms var(--ease);
   }
-  .qx:hover { color: var(--ink); }
+  .qx:hover { color: var(--ink); background: var(--line); }
   .qitem:hover .qx, .qx:focus-visible { opacity: 1; }
-  .qitem:hover .qd { visibility: hidden; }
   @media (hover: none) { .qx { opacity: 1; } }
-  .qrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 14px; text-align: left; }
-  .qrow:hover { background: var(--surface-3); }
+  .qrow { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 8px 6px 8px 10px; border-radius: 14px; text-align: left; }
   .qtext { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .qt { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .qd { color: var(--ink-3); font-size: 13px; }
+  .qd { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
   .qempty { padding: 8px 14px; }
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
     .now { gap: 14px; }
-    .queue { width: auto; left: 8px; right: 8px; }
+    /* over the whole player: the buttons at the top would peek out above it */
+    .queue { width: auto; left: 8px; right: 8px; top: 8px; bottom: 8px; }
     .actions { flex-wrap: wrap; }
   }
 
@@ -287,6 +304,7 @@
       column-gap: 28px; row-gap: 10px; padding: 8px 20px 10px; overflow-y: auto;
     }
     .listen > :global(*) { grid-column: 2; }
+    .queue { grid-column: 1 / -1; left: auto; width: min(420px, 55%); }
     .stage { grid-column: 1; grid-row: 1 / span 4; height: 100%; min-height: 0; padding: 0; }
     .top { min-height: 0; margin-bottom: -6px; }
     .now :global(.cover) { width: 52px !important; height: 52px !important; border-radius: 14px !important; }

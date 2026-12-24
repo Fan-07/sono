@@ -6,6 +6,8 @@
   import TrackMenu from "./lib/TrackMenu.svelte";
   import MiniPlayer from "./lib/MiniPlayer.svelte";
   import TagEditor from "./lib/TagEditor.svelte";
+  import RenameDialog from "./lib/RenameDialog.svelte";
+  import MergeDialog from "./lib/MergeDialog.svelte";
   import UpdateCard from "./lib/UpdateCard.svelte";
   import Listen from "./views/Listen.svelte";
   import Library from "./views/Library.svelte";
@@ -273,11 +275,16 @@
 <WebMenu />
 <PlaylistPicker />
 <TagEditor />
+<RenameDialog />
+<MergeDialog />
 <UpdateCard />
 
 {#if app.toast}
   {#key app.toast.id}
-    <div class="toast" role="status" in:fly={spring(36)} out:fade={gone()}>{app.toast.text}</div>
+    <div class="toast" role="status" in:fly={spring(36)} out:fade={gone()}>
+      <span>{app.toast.text}</span>
+      {#if app.toast.act}{@const act = app.toast.act}<button onclick={() => { app.toast = null; act.run(); }}>{act.label}</button>{/if}
+    </div>
   {/key}
 {/if}
 
@@ -378,7 +385,11 @@
     font-weight: 500;
     max-width: min(560px, 80vw);
     z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 16px;
   }
+  .toast button { flex: none; margin: -8px -10px -8px 0; padding: 8px 12px; border-radius: var(--r-s); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 
   /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
      phone apps. Themes moves into Settings. */

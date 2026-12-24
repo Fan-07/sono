@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- keep playing with the screen off, with a "now playing" notification -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -58,6 +59,17 @@
           <meta-data
             android:name="android.support.FILE_PROVIDER_PATHS"
             android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- A library wants to fetch emoji from Google Play services as Sono starts. Sono doesn't
+             need them, and it ties the two together: when Play services restarts (it does to
+             update itself), Android stops Sono with it, in the middle of a song. -->
+        <provider
+          android:name="androidx.startup.InitializationProvider"
+          android:authorities="${applicationId}.androidx-startup"
+          android:exported="false"
+          tools:node="merge">
+          <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
         </provider>
     </application>
 </manifest>

@@ -167,7 +167,7 @@ pub fn explain(app: &AppHandle, message: impl Into<String>) -> Fail {
 
 pub const OFFLINE_MODE: &str = "Offline mode is on, so Sono stays off the internet. You can turn it off in Settings.";
 
-pub const NEVER_ONLINE: &str = "Sono Offline never goes online, so it can't do that.";
+pub const NEVER_ONLINE: &str = "This Sono never goes online, so it can't do that.";
 
 pub fn offline() -> Fail {
     if sono_core::net::ALWAYS_OFFLINE {

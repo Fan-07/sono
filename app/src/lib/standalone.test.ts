@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./standalone", () => ({ standalone: true, appName: "Sono Offline" }));
+vi.mock("./standalone", () => ({ standalone: true }));
 const { bar, BUTTONS, defaultLayout, defaultPlayer, exists, gearShown, home, readLayout, TABS } = await import("./layout");
 
 describe("Sono Offline", () => {

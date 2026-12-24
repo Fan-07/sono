@@ -61,7 +61,7 @@
     <p class="plain">{lyrics.plain}</p>
   {/if}
   {#if lyrics && phase === "ready"}
-    <p class="credit">{lyrics.source === "file" ? "Lyrics from the file beside this song" : "Lyrics from LRCLIB (lrclib.net)"}</p>
+    <p class="credit">{lyrics.source === "file" ? "Lyrics from the file beside this song" : lyrics.source === "song" ? "Lyrics from inside this song's file" : "Lyrics from LRCLIB (lrclib.net)"}</p>
   {/if}
 </div>
 

@@ -98,7 +98,8 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
     hint: "The ⋯ next to a song",
     items: [
       { id: "menu-playlist", label: "Add to playlist", icon: "playlist-add" },
-      { id: "menu-edit", label: "Edit info", icon: "edit" },
+      { id: "menu-edit", label: "Rename and edit info", icon: "edit" },
+      { id: "menu-merge", label: "Merge albums", icon: "merge" },
       { id: "menu-cipher", label: "Hidden messages", icon: "eye" },
     ].filter((b) => exists(b.id)),
   },

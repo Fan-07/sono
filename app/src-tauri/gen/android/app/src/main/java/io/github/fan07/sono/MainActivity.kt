@@ -26,5 +26,18 @@ class MainActivity : TauriActivity() {
       v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
+    for (wait in longArrayOf(6_000, 15_000)) root.postDelayed({ letGo() }, wait)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    letGo()
+  }
+
+  // As it starts, Android's web view looks up fonts in Google Play services and leaves those
+  // files open until the next memory clean-up. Until then, Play services restarting (it does,
+  // to update itself) makes Android stop Sono too, in the middle of a song. So clean up soon.
+  private fun letGo() {
+    Thread { Runtime.getRuntime().gc() }.start()
   }
 }

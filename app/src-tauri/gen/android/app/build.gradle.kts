@@ -26,9 +26,13 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-// "Sono Offline" (docs/offline-app.md): the same app with its own name, icon and app id, so it
+// "Sono Offline" (docs/offline-app.md): the same app (same name and icon) with its own app id, so it
 // sits next to normal Sono, and without permission to use the internet at all.
 val offlineApp = System.getenv("TAURI_SONO_OFFLINE") == "1"
+
+// A copy to try out: it installs next to the Sono that's already on the phone instead of
+// replacing it (it isn't signed with the real key, so Android wouldn't let it replace that one).
+val testCopy = System.getenv("TAURI_SONO_TEST") == "1"
 
 android {
     compileSdk = 37
@@ -36,6 +40,7 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = if (offlineApp) "io.github.fan07.sono.offline" else "io.github.fan07.sono"
+        if (testCopy) applicationIdSuffix = ".test"
         minSdk = 26 // Android 8: the audio engine (AAudio) needs it
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

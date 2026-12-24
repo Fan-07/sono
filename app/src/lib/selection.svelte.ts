@@ -1,5 +1,5 @@
-// Picking many songs in Library, and the "Edit info" sheet that changes them all at once.
-import type { TagEdit, Track } from "./api";
+// Picking many songs in Library, and what can be done to them: rename, merge, "Edit info".
+import type { Album, TagEdit, Track } from "./api";
 
 class Selection {
   /** Selecting right now: taps pick songs instead of playing them. */
@@ -46,6 +46,10 @@ export const selection = new Selection();
 
 export type Field = "title" | "artist" | "album" | "album_artist" | "genre" | "year";
 
+/** What the Rename box is renaming, or null when it's closed. */
+export type Renaming = { kind: "song"; id: string } | { kind: "album" | "artist"; album: string };
+export const dialogs = $state<{ rename: Renaming | null; merge: string[] | null }>({ rename: null, merge: null });
+
 /** What all these songs share for a field, or null when they differ. */
 export function shared(tracks: Track[], f: Exclude<Field, "genre">): string | null {
   const all = new Set(tracks.map((t) => String(t[f] ?? "")));
@@ -64,15 +68,42 @@ export function changes(form: Partial<Record<Field, string>>, tracks: Track[]): 
   return out;
 }
 
-/** Whether these songs, given one album name, would still show up as several albums because
- *  they belong to different artists. Then the album needs an artist of its own. */
-export function wouldSplit(tracks: Track[], edit: TagEdit): boolean {
-  if (!edit.album || edit.album_artist) return false;
+/** Between the names in "A, B feat. C" (the same as `name_ends` in the backend). */
+const BETWEEN = /, |; | [([](?:feat|ft\.)| feat\.? | ft\.? | featuring /i;
+
+/** Whose song it is: the first name, without the guests. Songs with the same album name and
+ *  the same lead are one album. */
+export function lead(artist: string): string {
+  return artist.split(BETWEEN)[0].trim() || artist;
+}
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether an artist is one of the names on a song. */
+export function sings(artists: string, name: string): boolean {
+  const all = artists.toLowerCase(), one = name.trim().toLowerCase();
+  if (!one) return false;
+  if (all === one) return true;
+  const safe = one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|${BETWEEN.source}|\\. )${safe}($|[)\\]]|${BETWEEN.source})`).test(all);
+}
+
+/** When songs by different artists get one album name, they'd still show up as several albums.
+ *  This is the album artist that keeps them together: the owner of the album that already has
+ *  that name, or "Various Artists". Undefined when there's nothing to keep together. */
+export function ownerFor(tracks: Track[], edit: TagEdit, albums: Album[]): string | undefined {
+  if (!edit.album || edit.album_artist) return undefined;
   const owners = new Set(tracks.map((t) => {
     const was = t.album_artist || "";
     // (the same rule as the backend: an album artist that repeats the artist follows it)
-    const follows = was.toLowerCase() === t.artist.toLowerCase();
-    return ((edit.artist && (!was || follows) ? edit.artist : was || t.artist) ?? "").toLowerCase();
+    const follows = same(was, t.artist);
+    return lead((edit.artist && (!was || follows) ? edit.artist : was || t.artist) ?? "").toLowerCase();
   }));
-  return owners.size > 1;
+  if (owners.size < 2) return undefined;
+  const there = albums.filter((a) => same(a.title, edit.album!));
+  return there.length === 1 && !same(there[0].artist, "Various artists") ? there[0].artist : "Various Artists";
+}
+
+/** The album that already has this name, by the same artist: renaming to it means merging. */
+export function twin(album: Album, name: string, albums: Album[]): Album | undefined {
+  return albums.find((a) => a.id !== album.id && same(a.title, name) && same(lead(a.artist), lead(album.artist)));
 }

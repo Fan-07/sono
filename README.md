@@ -2,7 +2,9 @@
 
 Everything Sono Offline is made of, so you can change it and build your own version. It's an Android music player that plays the songs already on your phone and never goes online.
 
-These are the files of version **1.4.14**. They come from [github.com/Fan-07/sono](https://github.com/Fan-07/sono) and are under the [MIT license](LICENSE): use them, change them and share your version, as long as the `LICENSE` file stays in.
+On the phone the app is simply called **Sono**. "Sono Offline" is the name of this version of it, to tell it apart from regular Sono, which can go online.
+
+These are the files of version **1.4.15**. They come from [github.com/Fan-07/sono](https://github.com/Fan-07/sono) and are under the [MIT license](LICENSE): use them, change them and share your version, as long as the `LICENSE` file stays in.
 
 What the app does: [docs/offline-app.md](docs/offline-app.md).
 
@@ -77,8 +79,8 @@ Change the app id first. It's how Android tells apps apart, and with the origina
 |---|---|
 | **the app id** | the `applicationId` line in `app/src-tauri/gen/android/app/build.gradle.kts` (change `io.github.fan07.sono.offline`, leave `namespace` alone) |
 | the name under the icon | `app/src-tauri/gen/android/app/src/offline/res/values/strings.xml` |
-| the name inside the app | `appName` in `app/src/lib/standalone.ts` |
-| the icon | the `ic_launcher` pictures in `app/src-tauri/gen/android/app/src/main/res/mipmap-*`, and the background colour in `app/src-tauri/gen/android/app/src/offline/res/values/ic_launcher_background.xml` |
+| the name inside the app | search for `Sono` in `app/src` and `app/src-tauri/src`; it's written into the texts. The About line is at the bottom of `app/src/views/Settings.svelte` |
+| the icon | the `ic_launcher` pictures in `app/src-tauri/gen/android/app/src/main/res/mipmap-*`, and the background colour in `app/src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml` |
 | the "Get the newest" link and the address in About | `app/src/views/Settings.svelte` (they point at the original Sono) |
 | the version number | `version` in `Cargo.toml`, `app/package.json` and `app/src-tauri/tauri.conf.json`. Raise it for every update |
 
