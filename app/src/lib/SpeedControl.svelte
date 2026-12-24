@@ -4,6 +4,7 @@
   import { leave } from "./motion";
   import { app } from "./store.svelte";
   import * as sp from "./speed";
+  import { onscreen } from "./fit";
 
   /** Which side the panel lines up with (right when the pill sits at the right edge). */
   let { align = "left" }: { align?: "left" | "right" } = $props();
@@ -44,7 +45,7 @@
     {sp.label(speed)}
   </button>
   {#if open}
-    <div class="bubble" out:leave class:right={align === "right"} role="group" aria-label="Playback speed">
+    <div class="bubble" use:onscreen out:leave class:right={align === "right"} role="group" aria-label="Playback speed">
       <div class="head">
         <span class="big">{sp.label(speed)}</span>
         <button class="btn tonal small" onclick={() => app.setSpeed(1)} disabled={speed === 1}>Normal</button>
@@ -83,7 +84,7 @@
   .pill:hover, .pill.on { background: var(--surface-3); color: var(--ink); }
   .pill.changed { color: var(--on-ink); background: var(--ink); border-color: var(--ink); }
   .bubble {
-    position: absolute; bottom: calc(100% + 12px); left: -8px; width: 300px;
+    position: absolute; bottom: calc(100% + 12px); left: -8px; width: min(300px, calc(100vw - 20px));
     padding: 16px 18px 14px;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-m);
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
@@ -92,7 +93,7 @@
     transform-origin: bottom left;
     z-index: 20;
   }
-  .bubble.right { transform-origin: bottom right; left: auto; right: -8px; width: min(300px, calc(100vw - 40px)); }
+  .bubble.right { transform-origin: bottom right; left: auto; right: -8px; }
   .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
   .big { font-family: var(--dot); font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   .slider {
@@ -105,7 +106,7 @@
   .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); margin-top: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .chip {
-    height: 30px; padding: 0 11px; border-radius: var(--pill); font-size: 13px; font-weight: 500;
+    min-height: 32px; padding: 4px 12px; border-radius: var(--pill); font-size: 13px; font-weight: 500;
     background: var(--surface-3); color: var(--ink-2);
   }
   .chip:hover { color: var(--ink); }
