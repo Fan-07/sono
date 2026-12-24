@@ -297,7 +297,7 @@
   .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
   h2 { margin: 0; font-size: 20px; font-weight: 600; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
   .pl { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
   .pl :global(.art) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
   .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
@@ -364,7 +364,7 @@
     .pinfo h1 { font-size: 30px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .phead > :first-child { width: min(200px, 56vw); }

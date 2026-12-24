@@ -6,12 +6,34 @@
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
   import { skin } from "../lib/skin.svelte";
+  import { selection } from "../lib/selection.svelte";
+  import { fly } from "svelte/transition";
+  import { spring } from "../lib/motion";
   import { closeOnBack } from "../lib/back.svelte";
 
-  let tab = $state<"albums" | "songs">("albums");
+  let tab = $state<"albums" | "songs">(skin.s.layout.library);
   let query = $state("");
   let album = $state<Album | null>(null);
   closeOnBack(() => !!album, () => (album = null));
+  closeOnBack(() => selection.on, () => selection.stop());
+  $effect(() => () => selection.stop()); // leaving Library
+
+  // an open album follows its songs when their info is edited (its id comes from its name)
+  $effect(() => {
+    const now = app.library.albums;
+    if (!album || now.includes(album)) return;
+    const first = album.tracks[0];
+    album = now.find((a) => a.id === album!.id) ?? now.find((a) => a.tracks.includes(first)) ?? null;
+  });
+
+  const picked = (ids: string[]) => ids.length > 0 && ids.every((id) => selection.ids.has(id));
+  function key(e: KeyboardEvent) {
+    if (!selection.on || selection.editing || (e.target as HTMLElement).closest("input")) return;
+    if (e.key === "Escape") selection.stop();
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") selection.ids = new Set(inView);
+    else return;
+    e.preventDefault();
+  }
   let songsBox = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let viewH = $state(600);
@@ -34,6 +56,9 @@
   });
   const albumTracks = $derived(album ? album.tracks.map((id) => byId.get(id)).filter((t): t is Track => !!t) : []);
 
+  /** Everything Select all would take: what's on screen now. */
+  const inView = $derived(album ? album.tracks : tab === "songs" ? songs.map((t) => t.id) : albums.flatMap((a) => a.tracks));
+
   // Songs can number in the thousands: only draw the rows on screen.
   const ROW = 56;
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
@@ -52,7 +77,9 @@
   const playingId = $derived(app.status.track?.id);
 </script>
 
-<section class="lib">
+<svelte:window onkeydown={key} />
+
+<section class="lib" class:selecting={selection.on}>
   {#if album}
     <div class="scroll body">
       <button class="icon-btn back" onclick={() => (album = null)} aria-label="Back to albums"><Icon name="back" /></button>
@@ -74,8 +101,9 @@
       <ol class="tracks">
         {#each albumTracks as t, i (t.id)}
           <li class="hasmore">
-            <button class="trow" class:current={t.id === playingId} onclick={() => playList(albumTracks, i)} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
-              <span class="no">{#if t.id === playingId}<span class="live"></span>{:else}{t.track_no ?? i + 1}{/if}</span>
+            <button class="trow" class:current={t.id === playingId} class:picked={selection.ids.has(t.id)} aria-pressed={selection.on ? selection.ids.has(t.id) : undefined}
+              onclick={(e) => (selection.on ? selection.toggle(t.id, albumTracks.map((x) => x.id), e.shiftKey) : playList(albumTracks, i))} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
+              <span class="no">{#if selection.on}<span class="tick" class:on={selection.ids.has(t.id)}><Icon name="check" size={14} /></span>{:else if t.id === playingId}<span class="live"></span>{:else}{t.track_no ?? i + 1}{/if}</span>
               <span class="tt">{t.title}</span>
               <span class="td">{fmt.time(t.duration)}</span>
             </button>
@@ -88,23 +116,27 @@
     <header class="bar">
       <h1>Library</h1>
       <div class="tools">
-        {#if app.library.tracks.length}
+        {#if app.library.tracks.length && skin.has("lib-search")}
           <label class="search">
             <Icon name="search" size={18} />
             <input placeholder="Search your music" bind:value={query} spellcheck="false" />
             {#if query}<button class="clear" onclick={() => (query = "")} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
           </label>
         {/if}
+        {#if skin.has("lib-add") || !app.library.tracks.length}
         <button class="btn tonal" onclick={addFolder} disabled={app.libraryBusy}>
           <Icon name="plus" size={18} />{app.libraryBusy ? "Scanning…" : phone ? "Add songs" : "Add folder"}
         </button>
+        {/if}
       </div>
       <!-- settings live here, top right of Library -->
+      {#if skin.gear}
       <button class="icon-btn gear" onclick={() => (app.screen = "settings")} aria-label="Settings"
         title={app.update ? `Sono ${app.update.latest} is out: update in Settings` : "Settings"}>
         <Icon name="gear" />
         {#if app.update || app.updated}<span class="badge" aria-label="Update available"></span>{/if}
       </button>
+      {/if}
     </header>
 
     {#if !app.library.tracks.length}
@@ -124,17 +156,29 @@
         {/if}
       </div>
     {:else}
+      <div class="tabrow">
       <div class="seg tabs" role="group" aria-label="Show">
         <button aria-pressed={tab === "albums"} onclick={() => ((tab = "albums"), (scrollTop = 0))}>Albums</button>
         <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
+        <!-- without a tab of its own, Playlists is found here -->
+        {#if !skin.bar.tabs.includes("playlists")}
+          <button aria-pressed={false} onclick={() => (app.screen = "playlists")}>{skin.tabName("playlists", "Playlists")}</button>
+        {/if}
+      </div>
+      {#if skin.has("lib-select")}
+        <button class="btn tonal small sel" class:onn={selection.on} onclick={() => (selection.on ? selection.stop() : selection.start())}>
+          <Icon name={selection.on ? "close" : "select"} size={16} />{selection.on ? "Cancel" : "Select"}
+        </button>
+      {/if}
       </div>
 
       {#if tab === "albums"}
         <div class="scroll body">
           <div class="grid">
             {#each albums as a (a.id)}
-              <button class="album" onclick={() => (album = a)}>
-                <Cover id={a.id} />
+              <button class="album" class:picked={picked(a.tracks)} aria-pressed={selection.on ? picked(a.tracks) : undefined}
+                onclick={() => (selection.on ? selection.toggleAll(a.tracks) : (album = a))} oncontextmenu={(e) => app.openMenu(e, a.tracks)}>
+                <span class="art"><Cover id={a.id} />{#if selection.on}<span class="tick big" class:on={picked(a.tracks)}><Icon name="check" size={16} /></span>{/if}</span>
                 <span class="aname">{a.title}</span>
                 <span class="aartist">{a.artist}</span>
               </button>
@@ -156,10 +200,13 @@
               <button
                 class="srow"
                 class:current={t.id === playingId}
+                class:picked={selection.ids.has(t.id)}
+                aria-pressed={selection.on ? selection.ids.has(t.id) : undefined}
                 style="top:{(first + i) * ROW}px"
-                onclick={() => playList(songs, first + i)}
+                onclick={(e) => (selection.on ? selection.toggle(t.id, songs.map((x) => x.id), e.shiftKey) : playList(songs, first + i))}
                 oncontextmenu={(e) => app.openMenu(e, [t.id])}
               >
+                {#if selection.on}<span class="tick" class:on={selection.ids.has(t.id)}><Icon name="check" size={14} /></span>{/if}
                 <Cover id={t.album_id} size="40px" radius="10px" />
                 <span class="stext"><span class="st">{t.title}</span><span class="sa">{t.artist}</span></span>
                 <span class="salb">{t.album}</span>
@@ -172,6 +219,16 @@
       {/if}
     {/if}
   {/if}
+
+  {#if selection.on}
+    <div class="selbar" transition:fly={spring(60)}>
+      <button class="icon-btn" onclick={() => selection.stop()} aria-label="Stop selecting"><Icon name="close" size={20} /></button>
+      <span class="count">{selection.ids.size ? `${selection.ids.size} selected` : "Tap songs"}</span>
+      <button class="btn tonal small" onclick={() => (selection.ids = picked(inView) ? new Set() : new Set(inView))}>{picked(inView) ? "None" : "All"}</button>
+      <button class="icon-btn tonal" disabled={!selection.ids.size} onclick={(e) => app.openMenu(e, [...selection.ids])} aria-label="More for these songs"><Icon name="more" size={20} /></button>
+      <button class="btn small" disabled={!selection.ids.size} onclick={() => (selection.editing = [...selection.ids])}><Icon name="edit" size={16} />Edit info</button>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -180,7 +237,7 @@
     position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%;
     background: var(--red); box-shadow: 0 0 0 2px var(--surface);
   }
-  .lib { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
+  .lib { position: relative; height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
   .tools { display: flex; gap: 10px; align-items: center; }
   .bar h1 { flex: 1; }
@@ -193,12 +250,34 @@
   .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); }
   .clear { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
   .clear:hover { background: var(--surface-3); }
-  .tabs { margin: 0 36px 16px; align-self: flex-start; }
+  .tabrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 36px 16px; }
+  .sel.onn { background: var(--ink); color: var(--on-ink); }
+  .art { position: relative; display: block; margin-bottom: 10px; transition: transform var(--spring-time) var(--spring); }
+  .album.picked .art { transform: scale(0.92); }
+  /* the round tick that shows what's picked */
+  .tick {
+    width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center;
+    border: 2px solid var(--ink-3); color: transparent;
+    transition: background 140ms var(--ease), transform var(--spring-time) var(--spring);
+  }
+  .tick.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); transform: scale(1.08); }
+  .tick.big { position: absolute; right: 10px; top: 10px; width: 28px; height: 28px; background: rgb(0 0 0 / 0.45); border-color: #fff; }
+  .tick.big.on { background: var(--ink); border-color: var(--ink); }
+  .picked.trow, .picked.srow { background: var(--surface-3); }
+  .selecting .more { display: none; }
+  .selbar {
+    position: absolute; left: 50%; bottom: 14px; margin-left: calc(min(520px, 100% - 24px) / -2); width: min(520px, 100% - 24px);
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 8px; z-index: 6;
+    background: var(--surface-2); border-radius: var(--r-m); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(0 0 0 / 0.35);
+  }
+  .count { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .selbar .icon-btn:disabled { opacity: 0.35; }
+  .selecting .body { padding-bottom: 90px; }
   .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
   .album { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
-  .album :global(.cover) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
+  .album :global(.cover) { transition: border-radius 260ms var(--ease); }
   .album:hover :global(.cover) { border-radius: var(--r-l) !important; }
   .aname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .aartist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -261,7 +340,10 @@
 
     .search { flex: 1 1 0; width: 0; min-width: 0; }
     .body { padding: 0 16px 18px; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    .tabrow { margin: 0 16px 14px; }
+    .tabrow .seg button { padding: 0 14px; }
+    .selbar .count { font-size: 13px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .ahead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .ahead > :first-child { width: min(200px, 56vw); }
