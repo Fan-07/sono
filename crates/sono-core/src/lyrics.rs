@@ -118,6 +118,23 @@ pub fn beside(song: &Path) -> Option<Lyrics> {
     (!plain.is_empty()).then(|| Lyrics { plain, source: "file".into(), ..Default::default() })
 }
 
+/// Lyrics written inside the song file itself, by whoever tagged it. Timed ones count too.
+pub fn inside(song: &Path) -> Option<Lyrics> {
+    use lofty::prelude::*;
+    let file = lofty::read_from_path(song).ok()?;
+    let text = file
+        .tags()
+        .iter()
+        .flat_map(|t| [lofty::tag::ItemKey::Lyrics, lofty::tag::ItemKey::UnsyncLyrics].map(|k| t.get_string(k)))
+        .flatten()
+        .find(|s| !s.trim().is_empty())?
+        .trim()
+        .to_string();
+    let synced = parse_lrc(&text);
+    let plain = if synced.is_empty() { text } else { synced.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n") };
+    Some(Lyrics { plain, synced, instrumental: false, source: "song".into() })
+}
+
 /// The line being sung at `t` seconds, by its place in `lines`.
 pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
     lines.iter().rposition(|l| l.at <= t + 0.05)

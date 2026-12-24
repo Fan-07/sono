@@ -10,7 +10,7 @@ use std::path::Path;
 #[cfg(target_os = "android")]
 use std::{collections::HashMap, path::PathBuf};
 
-use sono_core::library::{self, TagEdit};
+use sono_core::library::{self, Change};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Runtime};
 #[cfg(target_os = "android")]
@@ -71,13 +71,13 @@ impl Writer {
         Ok(Writer {})
     }
 
-    pub fn edit(&self, path: &Path, edit: &TagEdit) -> Result<(), String> {
+    pub fn edit(&self, path: &Path, change: &Change) -> Result<(), String> {
         #[cfg(target_os = "android")]
         if let Some(link) = self.links.get(path) {
             let link = link.as_deref().ok_or("the phone doesn't list this song any more")?;
-            return library::edit_tags_through(path, edit, &android::safe(&self.app), &mut |from| android::put(&self.app, from, link));
+            return library::edit_tags_through(path, change, &android::safe(&self.app), &mut |from| android::put(&self.app, from, link));
         }
-        library::edit_tags(path, edit)
+        library::edit_tags(path, change)
     }
 
     /// Tells the phone's music list about these, so other players show the new names too.
