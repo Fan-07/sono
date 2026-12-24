@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { web } from "./web.svelte";
   import { webapi, sourceNames } from "./webapi";
+  import { skin } from "./skin.svelte";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
 
@@ -74,7 +75,7 @@
       <button role="menuitem" onclick={() => then(() => app.enqueue(local, true))}><Icon name="play-next" size={20} />Play next</button>
       <button role="menuitem" onclick={() => then(() => app.enqueue(local, false))}><Icon name="queue" size={20} />Add to queue</button>
     {/if}
-    <button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>
+    {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if one}
       {#if one.downloadable || (one.preview && one.stream && !one.mine)}
         <button role="menuitem" disabled={web.saved.has(one.id)} onclick={() => then(() => web.download(one))}>
@@ -87,14 +88,16 @@
         </button>
       {/if}
       <div class="sep" role="separator"></div>
+      {#if skin.has("menu-cipher")}
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       {#if one.downloadable}
         <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
       {/if}
+      {/if}
       {#if one.page}
         <button role="menuitem" onclick={() => then(() => app.run(webapi.open(one.page!)))}><Icon name="link" size={20} />Open on {sourceNames[one.source] ?? one.source}</button>
       {/if}
-    {:else if oneFile}
+    {:else if oneFile && skin.has("menu-cipher")}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>

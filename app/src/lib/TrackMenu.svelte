@@ -3,6 +3,8 @@
   import { tick } from "svelte";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
+  import { skin } from "./skin.svelte";
+  import { selection } from "./selection.svelte";
   import { web } from "./web.svelte";
   import { api } from "./api";
   import { phone } from "./platform";
@@ -71,11 +73,19 @@
   <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
-    <button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>
+    {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
+    {#if skin.has("menu-edit") && ids.length}
+      <button role="menuitem" onclick={() => { close(); selection.editing = ids; }}><Icon name="edit" size={20} />Edit info…</button>
+    {/if}
+    {#if app.screen === "library" && !selection.on && skin.has("lib-select")}
+      <button role="menuitem" onclick={() => { close(); selection.start(ids); }}><Icon name="select" size={20} />Select</button>
+    {/if}
     {#if oneFile}
+      {#if skin.has("menu-cipher")}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
+      {/if}
       {#if phone}
         {@const title = app.library.tracks.find((t) => t.id === ids[0])?.title ?? "This song"}
         <div class="sep" role="separator"></div>
