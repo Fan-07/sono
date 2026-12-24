@@ -83,7 +83,7 @@ Someone else's re-upload of a famous song doesn't count, because the artist does
 
 `crates/sono-core/src/lyrics.rs`, about 150 lines with no new libraries:
 
-1. A `Song.lrc` (timed) or `Song.txt` file beside your own song file.
+1. A `Song.lrc` (timed) or `Song.txt` file beside your own song file, or words saved inside the song itself.
 2. Otherwise [LRCLIB](https://lrclib.net): first the exact song by name, artist, album and
    length (it matches within 2 seconds), then a search that keeps only the same song by
    the same artist.

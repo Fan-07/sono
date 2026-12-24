@@ -162,6 +162,8 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 In **Library**, tap **Select** and pick songs or whole albums (Shift-click takes everything in between, **All** takes the lot), then **Edit info**. Change the album, artist, album artist, year or genre for all of them together. Fields you don't touch stay how they were. For a single song you can change the title too: right-click it (or ⋯) → **Edit info**.
 
+Just a name? Open the album and click the album's or artist's name, type the new one, save. **Merge** (⋯ on an album, or Select a few) turns several albums into one: the songs take over the name, artist and cover of the one you keep, and you can undo it.
+
 It's written into the music files themselves (MP3, FLAC, M4A, OGG, Opus and WAV), so other apps see the new names too. Sono edits a copy first and swaps it in only when that worked, so a crash halfway can't wreck a song. On a phone, normal Sono changes its own copy of the song, not the original in your Files app; **[Sono Offline](docs/offline-app.md)** changes the originals.
 
 ### Make it yours

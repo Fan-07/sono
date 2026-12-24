@@ -5,9 +5,9 @@ A second Android app made from the same code: your music and nothing else.
 - It **opens straight on your library**. No tabs along the bottom, no Cipher, no Discover, nothing to set up.
 - It **can't go online**. It doesn't even ask Android for permission to use the internet, so Android itself keeps it off, whatever the app tries.
 - It shows **all the music on your phone**, where it is. Nothing is copied, and new songs show up by themselves.
-- It **edits the real files**: change the artist, album and more of many songs at once, and every other player on the phone sees the new names too.
+- It **edits the real files**: rename an artist or album like a folder, merge albums, or change many songs at once, and every other player on the phone sees the new names too.
 - Play buttons laid out like Spotify's, a straight progress bar, and one smooth screen from top to bottom.
-- Playlists, the queue, the sleep timer, `.lrc` lyrics and the visualizer all work. Themes is in Settings (the gear), where you can still take buttons away or change colours.
+- Playlists, the queue, the sleep timer, lyrics that are saved inside your songs and the visualizer all work. (A song without any has no lyrics button: nothing gets looked up online.) Themes is in Settings (the gear), where you can still take buttons away or change colours.
 
 ## Installing it (Android 8 or newer)
 
@@ -21,7 +21,22 @@ The first time, tap **Show my music**. Android asks if Sono may see your music a
 
 If a song is somewhere Android doesn't count as music, **Pick songs** (also in Settings) keeps a copy of it in Sono instead.
 
-## Changing the artist or album of many songs
+## Renaming an artist or album
+
+Open the album and tap its name, or the artist's name. Type the new one and tap **Save**. For an artist you can pick **This album** or **Everywhere**; guests on a song keep their names. (Also in the menu when you hold an album or a song.)
+
+## Merging albums
+
+Say some songs of one album ended up as an album of their own:
+
+1. Hold the album (or open it and tap ⋯), then **Merge with another album** and pick which one. Or tap **Select**, tap the albums, then **Merge**.
+2. Tap the album that should stay, then **Merge**.
+
+All the songs are in that album from then on, with its name, artist, year and cover, in the files too. Changed your mind? Tap **Undo** right after, or later ⋯ → **Undo the merge**: every song gets back what it said before, cover included.
+
+Songs of one album that only differ in their guests ("A", "A, B", "A feat. C") are one album without merging.
+
+## Changing many songs at once
 
 1. In Library, tap **Select** and tap the songs or albums. **All** takes everything on screen (search first to narrow it down).
 2. Tap **Edit info**, fill in what should change, and tap **Save**. Boxes you leave alone change nothing.

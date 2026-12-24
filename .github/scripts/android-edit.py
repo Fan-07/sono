@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sono Offline on the emulator, by tapping what a person would tap: show the phone's music,
-select it all, change the artist and album, say no to Android's question, then yes. Afterwards
+select it all, change the artist and album, say no to Android's question, then yes. Then two
+albums become one and come apart again, and an album is renamed like a folder. After each step
 the files on the phone are read back from outside Sono.
 
 usage: android-edit.py output-folder   (after android-smoke.sh has installed the app)"""
@@ -143,6 +144,76 @@ for _ in range(10):
         break
     time.sleep(1)
 check("other apps on the phone see the new artist too", rows.count("artist=Mira Vale") >= 3, rows)
+
+
+# ---- two albums become one, with the second one's name and cover, and come apart again
+def cover(name):
+    return run("ffmpeg", "-v", "error", "-i", f"{OUT}/back-{name}", "-map", "0:v", "-c", "copy", "-f", "md5", "-").strip()
+
+
+def settle(want, secs=25):
+    """Waits until the phone's own files say what they should."""
+    end = time.time() + secs
+    while True:
+        ok = want()
+        if ok or time.time() > end:
+            return ok
+        time.sleep(1)
+
+
+for name, album, artist, colour in [("four.mp3", "Side A", "Kite", "red"), ("five.mp3", "Side B", "Kite feat. Ash", "blue")]:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=8", "-f", "lavfi", "-i", f"color={colour}:s=300x300:d=0.1",
+                    "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-c:v", "mjpeg", "-disposition:v", "attached_pic", "-id3v2_version", "3", "-metadata", f"artist={artist}",
+                    "-metadata", f"album={album}", "-metadata", f"title={name[:-4]}", f"{OUT}/{name}"], check=True)
+    run("adb", "push", f"{OUT}/{name}", f"/sdcard/Music/{name}")
+adb("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+time.sleep(5)
+was = {n: (tags(n), cover(n)) for n in ["four.mp3", "five.mp3"]}
+print(was)
+adb("am", "force-stop", PKG)
+adb("am", "start", "-W", "-n", f"{PKG}/io.github.fan07.sono.MainActivity")
+tap("Albums", "Albums, after opening Sono again", 60)
+check("songs added meanwhile show up by themselves", find(".*Side A.*", 20) and find(".*Side B.*", 20))
+tap("Select", "Select albums")
+tap(".*Side A.*", "pick the first album")
+tap(".*Side B.*", "pick the second album")
+shot("6-two-albums")
+tap("Merge", "Merge")
+keep = find(".*Side B.*", 10, "RadioButton")
+check("Sono asks which album should stay", keep)
+if keep:
+    adb("input", "tap", str(keep[2]), str(keep[3]))
+    time.sleep(1)
+shot("7-which-stays")
+tap("Merge", "Merge for real")
+tap("Allow", "Android asks before the merge")
+one = settle(lambda: tags("four.mp3")[0] == ("kite", "side b", "four"))
+check("the song moved into the other album, and kept its artist and title", one, tags("four.mp3")[0])
+check("it has the other album's cover", cover("four.mp3") == was["five.mp3"][1] != was["four.mp3"][1], (cover("four.mp3"), was))
+check("the music in it is the same", tags("four.mp3")[1] == was["four.mp3"][0][1])
+check("the album that stayed wasn't touched", (tags("five.mp3"), cover("five.mp3")) == was["five.mp3"])
+shot("8-merged")
+tap(".*Side B.*", "open the merged album")
+tap("More for this album", "its menu")
+shot("9-menu")
+tap("Undo the merge", "Undo the merge")
+tap("Allow", "Android asks before undoing")
+back = settle(lambda: tags("four.mp3")[0] == was["four.mp3"][0][0])
+check("undoing puts the song back", back and cover("four.mp3") == was["four.mp3"][1], (tags("four.mp3")[0], cover("four.mp3")))
+
+# ---- renaming an album: tap its name, type, Save
+tap("Back to albums", "back to the albums")
+tap(".*Glass Rooms.*", "open an album")
+tap("Glass Rooms.*", "tap its name")
+check("the box with the name is there", find("Glass Rooms", 10, "EditText"))
+adb("input", "text", "Night%sCar")
+time.sleep(1)
+shot("10-rename")
+tap("Save", "Save the new name")
+tap("Allow", "Android asks before renaming")
+named = settle(lambda: all(tags(n)[0][1] == "night car" for n in SONGS))
+check("the album has its new name in every file", named, [tags(n)[0] for n in SONGS])
+shot("11-renamed")
 check("no crashes", PKG not in run("adb", "logcat", "-d", "-b", "crash"))
 adb("am", "force-stop", PKG)
 print(f"{fails} check(s) failed")
