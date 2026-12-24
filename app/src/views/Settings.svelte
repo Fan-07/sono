@@ -7,6 +7,7 @@
   import { phone } from "../lib/platform";
   import { webapi } from "../lib/webapi";
   import { web } from "../lib/web.svelte";
+  import { narrow } from "../lib/narrow.svelte";
   import { net } from "../lib/net.svelte";
   import { skin } from "../lib/skin.svelte";
 
@@ -89,7 +90,7 @@
       <span>Themes<br /><span class="faint small">Colours, buttons, tabs, animations and ready-made versions</span></span>
       <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Open Themes</button>
     </div>
-    {#if !skin.has("themes")}
+    {#if !skin.has("themes") && !narrow.on}
       <div class="row">
         <span>The Themes tab is hidden</span>
         <button class="btn tonal small" onclick={() => skin.showButton("themes", true)}><Icon name="plus" size={16} />Bring it back</button>
