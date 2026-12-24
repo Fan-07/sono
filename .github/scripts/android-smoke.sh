@@ -35,6 +35,12 @@ wait_state() {
   done
   return 1
 }
+# Which apps hold on to Google Play services' fonts: when Play services restarts, Android stops
+# whoever does. Prints them, with how tightly they hold on.
+fonts() {
+  echo "== who holds Google's fonts, $1 (Sono is $(adb shell pidof "$PKG" | tr -d '\r')) =="
+  adb shell dumpsys activity providers com.google.android.gms/.fonts.provider.FontsProvider | tr -d '\r' | grep -E "ContentProviderRecord|proc=|->|Connections|stable|s[0-9]+/[0-9]+ u" | head -n 30
+}
 alive() { [ -n "$(adb shell pidof "$PKG" | tr -d '\r')" ]; }
 
 adb logcat -c
@@ -49,7 +55,7 @@ fi
 
 # 1. it opens and stays open
 adb shell am start -W -n "$MAIN" > /dev/null
-sleep 20
+for n in 2 6 12; do sleep "$n"; fonts "a bit after opening"; done
 shot 1-opened
 if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
 
@@ -85,6 +91,7 @@ else
   if wait_state 3 30; then pass "a song opened with Sono from another app plays"; else fail "a song opened with Sono from another app plays (state: $(state))"; fi
   sleep 3
   shot 2-playing
+  fonts "while playing"
 
   # 3. the "now playing" notification, and the service that keeps the music going
   if adb shell dumpsys notification --noredact | grep -q "pkg=$PKG"; then pass "the now-playing notification shows"; else fail "the now-playing notification shows"; fi
@@ -130,6 +137,8 @@ if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time
 echo "== what Android did with Sono's process =="
 adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
 adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
+echo "== fonts, emoji and Play services restarting =="
+adb logcat -d | grep -iE "FontsProvider|FontsContract|FontProvider|EmojiCompat|FontLookup|font.*(request|fetch|download)|com.google.android.gms.persistent.*(kill|died|proc)|(Killing|Force stopping).*gms" | cut -c1-260 | tail -n 50 || true
 echo "== who gets the media buttons =="
 adb logcat -d | grep -E "Media button session|MediaSessionService|MediaSessionStack|PhoneWindowManager.*(MEDIA|media)" | tail -n 30 || true
 echo "== Sono's own lines =="

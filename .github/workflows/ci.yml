@@ -250,6 +250,8 @@ jobs:
           npx tauri android build --apk --target x86_64
           mkdir -p ../out
           cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n1)" ../out/Sono-x86_64.apk
+          # what starts together with Sono
+          "$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)" dump xmltree --file AndroidManifest.xml ../out/Sono-x86_64.apk | grep -iE "Initializer|androidx.startup|fontProvider|gms" || true
 
       # the other app built from the same code (docs/offline-app.md)
       - name: Build Sono Offline for the emulator
