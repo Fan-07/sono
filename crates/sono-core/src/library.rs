@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use lofty::config::WriteOptions;
 use lofty::prelude::*;
-use lofty::tag::{ItemKey, Tag};
+use lofty::picture::{Picture, PictureType};
+use lofty::tag::{ItemKey, Tag, TagType};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::is_audio_path;
@@ -62,9 +63,14 @@ pub fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Short stable id from a string (FNV-1a).
 pub fn id_of(s: &str) -> String {
+    hash_of(s.as_bytes())
+}
+
+/// The same for any bytes.
+pub fn hash_of(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes() {
-        h ^= b as u64;
+    for b in bytes {
+        h ^= *b as u64;
         h = h.wrapping_mul(0x100_0000_01b3);
     }
     format!("{h:016x}")
@@ -72,6 +78,72 @@ pub fn id_of(s: &str) -> String {
 
 fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_default()
+}
+
+/// Where each name in "A, B feat. C" ends. "A & B" and "A x B" stay whole: they're often a
+/// band's own name.
+fn name_ends(artist: &str) -> Vec<(usize, usize)> {
+    // (ascii only, so the places found are the same in the original)
+    let low = artist.to_ascii_lowercase();
+    let seps = [", ", "; ", " (feat", " [feat", " (ft.", " [ft.", " feat. ", " feat ", " ft. ", " ft ", " featuring "];
+    let (mut out, mut from) = (vec![], 0);
+    while let Some((at, len)) = seps.iter().filter_map(|s| low[from..].find(s).map(|i| (from + i, s.len()))).min() {
+        out.push((at, at + len));
+        from = at + len;
+    }
+    out.push((artist.len(), artist.len()));
+    out
+}
+
+/// The first name of "A, B feat. C": whose song it is, without the guests. Only for telling
+/// albums apart ("Tyler, The Creator" is cut short here too, but the same way every time).
+fn lead(artist: &str) -> &str {
+    let end = name_ends(artist)[0].0;
+    let l = artist[..end].trim();
+    if l.is_empty() { artist } else { l }
+}
+
+/// The names two artists' lines start with in common: "A, B" and "A, C" give "A".
+fn common_names<'a>(a: &'a str, b: &str) -> &'a str {
+    if a.eq_ignore_ascii_case(b) {
+        return a;
+    }
+    let (ea, eb) = (name_ends(a), name_ends(b));
+    let n = ea.iter().zip(&eb).take_while(|(x, y)| a[..x.0].eq_ignore_ascii_case(&b[..y.0])).count();
+    if n == 0 { "" } else { a[..ea[n - 1].0].trim() }
+}
+
+/// `names` with one artist called something else, guests and all: renaming A to Z turns
+/// "A, B" into "Z, B". None when that artist isn't in it.
+pub fn rename_in(names: &str, from: &str, to: &str) -> Option<String> {
+    let is = |s: &str| s.trim().to_lowercase() == from.trim().to_lowercase();
+    if from.trim().is_empty() {
+        return None;
+    }
+    if is(names) {
+        return Some(to.to_string());
+    }
+    let ends = name_ends(names);
+    // every run of names, longest first, since a name can have a comma of its own
+    let starts: Vec<usize> = std::iter::once(0).chain(ends.iter().map(|e| e.1)).take(ends.len()).collect();
+    for (i, &start) in starts.iter().enumerate() {
+        for &(end, _) in ends[i..].iter().rev() {
+            let bit = &names[start..end];
+            let core = bit.trim_start_matches(['.', ' ']).trim_end_matches([')', ']', ' ']);
+            if is(core) {
+                let at = start + bit.find(core).unwrap_or(0);
+                return Some(format!("{}{to}{}", &names[..at], &names[at + core.len()..]));
+            }
+        }
+    }
+    None
+}
+
+/// Songs with the same album name whose main artist is the same are one album, whoever the
+/// guests on each song are.
+fn album_id_of(album: &str, artist: &str, album_artist: &str) -> String {
+    let owner = if album_artist.is_empty() { artist } else { album_artist };
+    id_of(&format!("{}\u{1}{}", album.to_lowercase(), lead(owner).to_lowercase()))
 }
 
 /// Read one file's tags. Files without tags still get sensible names from the path.
@@ -86,8 +158,7 @@ pub fn read_track(path: &Path) -> Track {
     let artist = get(|t| t.artist()).unwrap_or_else(|| "Unknown artist".into());
     let album = get(|t| t.album()).or(folder).unwrap_or_else(|| "Unknown album".into());
     let album_artist = tag.and_then(|t| t.get_string(ItemKey::AlbumArtist)).map(|s| s.trim().to_string()).unwrap_or_default();
-    let owner = if album_artist.is_empty() { &artist } else { &album_artist };
-    let album_id = id_of(&format!("{}\u{1}{}", album.to_lowercase(), owner.to_lowercase()));
+    let album_id = album_id_of(&album, &artist, &album_artist);
     Track {
         id: id_of(&path.to_string_lossy()),
         path: path.to_path_buf(),
@@ -168,10 +239,131 @@ impl TagEdit {
     }
 }
 
+/// What gets done to a song's tags. The writing around it is the same whatever it is.
+pub struct Change(Box<dyn Fn(&mut Tag) + Send>);
+
+impl Change {
+    pub fn edit(edit: &TagEdit) -> Change {
+        let edit = edit.clone();
+        Change(Box::new(move |t| edit.apply(t)))
+    }
+
+    /// One artist gets another name; the others on the song stay.
+    pub fn artist(from: &str, to: &str) -> Change {
+        let (from, to) = (from.to_string(), to.trim().to_string());
+        Change(Box::new(move |t| {
+            if let Some(v) = t.artist().and_then(|a| rename_in(&a, &from, &to)) {
+                t.set_artist(v);
+                t.remove_key(ItemKey::TrackArtists);
+            }
+            if let Some(v) = t.get_string(ItemKey::AlbumArtist).and_then(|a| rename_in(a, &from, &to)) {
+                t.insert_text(ItemKey::AlbumArtist, v);
+                t.remove_key(ItemKey::AlbumArtists);
+            }
+        }))
+    }
+
+    /// Make the song part of another album: its name, whose it is, its year and its cover
+    /// (None: the other album has none, so the song keeps its own).
+    pub fn into_album(edit: TagEdit, cover: Option<Vec<u8>>) -> Change {
+        let front = cover.and_then(|b| Picture::from_reader(&mut &b[..]).ok()).map(|mut p| {
+            p.set_pic_type(PictureType::CoverFront);
+            p
+        });
+        Change(Box::new(move |t| {
+            edit.apply(t);
+            if let Some(p) = &front {
+                set_front(t, vec![p.clone()]);
+            }
+        }))
+    }
+
+    /// Back to how [`before`] found it.
+    pub fn back(was: Before, pictures: Vec<(u8, Vec<u8>)>) -> Change {
+        let pictures: Vec<Picture> = pictures
+            .into_iter()
+            .filter_map(|(kind, b)| {
+                let mut p = Picture::from_reader(&mut &b[..]).ok()?;
+                p.set_pic_type(PictureType::from_u8(kind));
+                Some(p)
+            })
+            .collect();
+        Change(Box::new(move |t| {
+            for (key, v) in [(ItemKey::AlbumTitle, &was.album), (ItemKey::AlbumArtist, &was.album_artist)] {
+                match v {
+                    Some(v) => drop(t.insert_text(key, v.clone())),
+                    None => t.remove_key(key),
+                }
+            }
+            t.remove_key(ItemKey::Year);
+            match was.date.as_deref().and_then(|d| d.parse().ok()) {
+                Some(d) => t.set_date(d),
+                None => t.remove_date(),
+            }
+            if was.pictures_changed {
+                set_front(t, pictures.clone());
+            }
+        }))
+    }
+}
+
+/// Is this the picture shown as the cover? M4A files don't say what a picture is of.
+fn is_front(p: &Picture) -> bool {
+    matches!(p.pic_type(), PictureType::CoverFront | PictureType::Other)
+}
+
+/// Put these in place of the cover, before any other pictures the song has.
+fn set_front(tag: &mut Tag, front: Vec<Picture>) {
+    if matches!(tag.tag_type(), TagType::Id3v1 | TagType::RiffInfo | TagType::AiffText) {
+        return; // these can't hold pictures
+    }
+    let mut rest = vec![];
+    while tag.picture_count() > 0 {
+        let p = tag.remove_picture(0);
+        if !is_front(&p) {
+            rest.push(p);
+        }
+    }
+    front.into_iter().chain(rest).for_each(|p| tag.push_picture(p));
+}
+
+/// What a song said before it joined another album, to undo that later.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Before {
+    pub path: PathBuf,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub date: Option<String>,
+    /// Whether the cover was replaced too; then `pictures` has the old ones: what kind, and
+    /// the name they're kept under.
+    pub pictures_changed: bool,
+    pub pictures: Vec<(u8, String)>,
+}
+
+/// Read what [`Change::into_album`] is about to replace. The cover pictures come along whole.
+pub fn before(path: &Path) -> (Before, Vec<(u8, Vec<u8>)>) {
+    let mut out = Before { path: path.to_path_buf(), ..Default::default() };
+    let Ok(file) = lofty::read_from_path(path) else { return (out, vec![]) };
+    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else { return (out, vec![]) };
+    out.album = tag.album().map(|a| a.into_owned());
+    out.album_artist = tag.get_string(ItemKey::AlbumArtist).map(str::to_string);
+    out.date = tag.date().map(|d| d.to_string());
+    (out, tag.pictures().iter().filter(|p| is_front(p)).map(|p| (p.pic_type().as_u8(), p.data().to_vec())).collect())
+}
+
+/// Albums that became one: enough to take them apart again.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Merge {
+    pub id: String,
+    /// The album the songs went into, as it was called then.
+    pub into: String,
+    pub songs: Vec<Before>,
+}
+
 /// Write new tags into a song's own file. The change is made on a copy beside it, checked,
 /// and then swapped in, so a full disk or a crash halfway never leaves a broken song.
 /// The music itself isn't touched.
-pub fn edit_tags(path: &Path, edit: &TagEdit) -> Result<(), String> {
+pub fn edit_tags(path: &Path, change: &Change) -> Result<(), String> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // (a link stays a link: the song it points to changes)
     let real = std::fs::canonicalize(path).map_err(|_| "the file isn't there any more".to_string())?;
@@ -192,7 +384,7 @@ pub fn edit_tags(path: &Path, edit: &TagEdit) -> Result<(), String> {
     let kinds: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
     for kind in kinds {
         if let Some(tag) = file.tag_mut(kind) {
-            edit.apply(tag);
+            (change.0)(tag);
         }
     }
 
@@ -224,7 +416,7 @@ pub fn edit_tags(path: &Path, edit: &TagEdit) -> Result<(), String> {
 /// The new version is finished and checked first, in `safe` (a folder of Sono's own), next to a
 /// copy of the song as it was. If the writing goes wrong the copy goes back in. If Sono gets
 /// stopped halfway, the copy is still there, and [`put_back`] mends the song next time.
-pub fn edit_tags_through(path: &Path, edit: &TagEdit, safe: &Path, put: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+pub fn edit_tags_through(path: &Path, change: &Change, safe: &Path, put: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
     let dir = safe.join(id_of(&path.to_string_lossy()));
     if dir.join(WAS).exists() {
         // stopped halfway the last time: start from the whole song, not the broken one
@@ -238,7 +430,7 @@ pub fn edit_tags_through(path: &Path, edit: &TagEdit, safe: &Path, put: &mut dyn
         std::fs::copy(path, &new).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "the file isn't there any more".into() } else { room(e) })?;
         let old = dir.join("old.part");
         std::fs::copy(&new, &old).and_then(|_| std::fs::OpenOptions::new().write(true).open(&old)?.sync_all()).map_err(room)?;
-        edit_tags(&new, edit)?;
+        edit_tags(&new, change)?;
         std::fs::write(dir.join(WHERE), path.to_string_lossy().as_bytes()).map_err(room)?;
         // (its final name last: when it's there, it's whole)
         std::fs::rename(&old, dir.join(WAS)).map_err(room)
@@ -368,7 +560,8 @@ impl Library {
     /// Change the tags of these songs, in their files and here. Returns how many changed, and
     /// (title, why) for each one that couldn't be.
     pub fn edit_tags(&mut self, ids: &[String], edit: &TagEdit) -> (usize, Vec<(String, String)>) {
-        self.edit_tags_with(ids, |p| edit_tags(p, edit))
+        let change = Change::edit(edit);
+        self.edit_tags_with(ids, |p| edit_tags(p, &change))
     }
 
     /// [`Library::edit_tags`], with `write` changing each file.
@@ -422,33 +615,45 @@ impl Library {
     }
 
     pub fn albums(&self) -> Vec<Album> {
-        let mut map: BTreeMap<String, Album> = BTreeMap::new();
+        let mut map: BTreeMap<&str, Vec<&Track>> = BTreeMap::new();
         for t in &self.tracks {
-            let a = map.entry(t.album_id.clone()).or_insert_with(|| Album {
-                id: t.album_id.clone(),
-                title: t.album.clone(),
-                artist: t.artist.clone(),
-                year: t.year,
-                tracks: vec![],
-                duration: 0.0,
-            });
-            a.tracks.push(t.id.clone());
-            a.duration += t.duration;
-            if a.artist != t.artist && a.tracks.len() > 1 {
-                a.artist = "Various artists".into();
-            }
+            map.entry(&t.album_id).or_default().push(t);
         }
-        let mut v: Vec<Album> = map.into_values().collect();
+        let mut v: Vec<Album> = map.into_iter().map(|(id, songs)| album(id, songs)).collect();
         v.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase()));
         v
+    }
+
+    /// Everything needed to put songs into this album: its name, owner and year, and its cover
+    /// (from the first of its songs that has one, like the picture Sono shows for it).
+    pub fn album_details(&self, id: &str) -> Option<(TagEdit, Option<Vec<u8>>)> {
+        let a = self.albums().into_iter().find(|a| a.id == id)?;
+        let songs = self.tracks_by_ids(&a.tracks);
+        let owner = songs.iter().map(|t| &t.album_artist).find(|x| !x.is_empty()).cloned().unwrap_or(a.artist);
+        let edit = TagEdit { album: Some(a.title), album_artist: Some(owner), year: a.year, ..Default::default() };
+        Some((edit, self.cover_files(id).iter().find_map(|p| cover(p)).map(|c| c.0)))
+    }
+
+    /// The files to look in for an album's cover (or a single song's, by its id), best first.
+    pub fn cover_files(&self, id: &str) -> Vec<PathBuf> {
+        let mut songs: Vec<&Track> = self.tracks.iter().filter(|t| t.album_id == id || t.id == id).collect();
+        songs.sort_by_cached_key(|t| in_album(t));
+        songs.into_iter().take(COVER_TRIES).map(|t| t.path.clone()).collect()
     }
 
     /// Read library.json. A damaged one is put aside as library.json.broken (instead of being
     /// written over the next time the library saves), and Sono starts with an empty library.
     pub fn load(path: &Path) -> Library {
         let Ok(bytes) = std::fs::read(path) else { return Library::default() };
-        match serde_json::from_slice(&bytes) {
-            Ok(lib) => lib,
+        match serde_json::from_slice::<Library>(&bytes) {
+            Ok(mut lib) => {
+                // which songs make an album is worked out again, so a newer Sono's better way
+                // of telling counts without reading every file again
+                for t in &mut lib.tracks {
+                    t.album_id = album_id_of(&t.album, &t.artist, &t.album_artist);
+                }
+                lib
+            }
             Err(_) => {
                 let _ = std::fs::rename(path, path.with_extension("json.broken"));
                 Library::default()
@@ -464,6 +669,34 @@ impl Library {
         }
         let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
         write_replace(path, &json)
+    }
+}
+
+/// How many of an album's songs to look at for a cover before deciding it has none.
+pub const COVER_TRIES: usize = 4;
+
+/// Where a song comes in its album.
+fn in_album(t: &Track) -> (u32, u32, String) {
+    (t.disc.unwrap_or(1), t.track_no.unwrap_or(u32::MAX), t.title.to_lowercase())
+}
+
+/// One album out of its songs, in the order they play.
+fn album(id: &str, mut songs: Vec<&Track>) -> Album {
+    let first = songs[0];
+    let owner = |t: &Track| if t.album_artist.is_empty() { t.artist.clone() } else { t.album_artist.clone() };
+    let mut artist = owner(first);
+    for t in &songs[1..] {
+        artist = common_names(&artist, &owner(t)).to_string();
+    }
+    let year = songs.iter().find_map(|t| t.year);
+    songs.sort_by_cached_key(|t| in_album(t));
+    Album {
+        id: id.to_string(),
+        title: first.album.clone(),
+        artist: if artist.is_empty() { "Various artists".into() } else { artist },
+        year,
+        duration: songs.iter().map(|t| t.duration).sum(),
+        tracks: songs.iter().map(|t| t.id.clone()).collect(),
     }
 }
 
@@ -498,6 +731,31 @@ pub fn cover_thumb(path: &Path, px: u32) -> Option<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
     img.to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
     Some(out.into_inner())
+}
+
+/// [`cover_thumb`], remembered in `dir` between starts: getting the picture out of a song and
+/// making it small is what takes the time. A changed file gets a fresh one.
+pub fn cover_thumb_kept(path: &Path, px: u32, dir: &Path) -> Option<Vec<u8>> {
+    let Ok(meta) = std::fs::metadata(path) else { return cover_thumb(path, px) };
+    let when = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    let kept = dir.join(format!("{}.jpg", id_of(&format!("{}\u{1}{}\u{1}{when}\u{1}{px}", path.to_string_lossy(), meta.len()))));
+    match std::fs::read(&kept) {
+        Ok(b) if !b.is_empty() => return Some(b),
+        _ => {}
+    }
+    let made = cover_thumb(path, px)?;
+    let _ = std::fs::create_dir_all(dir).and_then(|_| write_replace(&kept, &made));
+    Some(made)
+}
+
+/// Keeps the folder of small covers from growing forever: past `most`, the oldest half goes.
+pub fn trim_covers(dir: &Path, most: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut all: Vec<_> = rd.flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+    if all.len() > most {
+        all.sort();
+        all.iter().take(all.len() - most / 2).for_each(|f| drop(std::fs::remove_file(&f.1)));
+    }
 }
 
 #[cfg(test)]
@@ -591,6 +849,41 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn guests_dont_split_an_album() {
+        let t = |id: &str, artist: &str, album: &str, owner: &str, no: u32| Track {
+            id: id.into(), path: format!("/m/{id}.mp3").into(), title: id.into(), artist: artist.into(), album: album.into(),
+            album_id: album_id_of(album, artist, owner), album_artist: owner.into(), track_no: Some(no), disc: None, year: None, duration: 1.0,
+        };
+        let lib = Library { folders: vec![], files: vec![], tracks: vec![
+            t("two", "A$AP Rocky, Skepta", "TESTING", "", 2),
+            t("one", "A$AP Rocky", "Testing", "", 1),
+            t("three", "A$AP Rocky feat. FKA twigs", "TESTING", "A$AP Rocky", 3),
+            t("igor", "Tyler, The Creator", "IGOR", "", 1),
+            t("igor2", "Tyler, The Creator, Kali Uchis", "IGOR", "", 2),
+            t("x", "One", "Hits", "", 1),
+            t("y", "Two", "Hits", "", 1),
+            t("m1", "One", "Mix", "Various Artists", 1),
+            t("m2", "Two", "Mix", "Various Artists", 2),
+        ] };
+        let all: Vec<(String, String, usize)> = lib.albums().into_iter().map(|a| (a.title, a.artist, a.tracks.len())).collect();
+        let is = |t: &str, a: &str, n: usize| (t.to_string(), a.to_string(), n);
+        assert_eq!(all, [is("TESTING", "A$AP Rocky", 3), is("Hits", "One", 1), is("Hits", "Two", 1), is("IGOR", "Tyler, The Creator", 2), is("Mix", "Various Artists", 2)]);
+        assert_eq!(lib.albums()[0].tracks, ["one", "two", "three"], "in track order, whoever sings");
+    }
+
+    #[test]
+    fn renaming_an_artist_leaves_the_guests() {
+        let to = |names: &str, from: &str| rename_in(names, from, "Zed");
+        assert_eq!(to("A$AP Rocky, Skepta", "a$ap rocky").as_deref(), Some("Zed, Skepta"));
+        assert_eq!(to("A$AP Rocky, Skepta", "Skepta").as_deref(), Some("A$AP Rocky, Zed"));
+        assert_eq!(to("Mira (feat. Skepta)", "Skepta").as_deref(), Some("Mira (feat. Zed)"));
+        assert_eq!(to("Tyler, The Creator, Kali Uchis", "Tyler, The Creator").as_deref(), Some("Zed, Kali Uchis"));
+        assert_eq!(to("Beyoncé feat. Ünal", "ünal").as_deref(), Some("Beyoncé feat. Zed"));
+        assert_eq!(to("Skeptabot", "Skepta"), None);
+        assert_eq!(to("Anyone", " "), None);
+    }
+
     /// A phone's song: writing over it is the only way to change it.
     #[test]
     fn a_phones_own_song_is_written_over_or_left_whole() {
@@ -600,7 +893,7 @@ mod tests {
         let (p, safe) = (song(&dir, "a.wav"), dir.join("safe"));
         let was = std::fs::read(&p).unwrap();
         let sound = crate::audio::decode(&p).unwrap().samples;
-        let edit = TagEdit { artist: Some("Mira Vale".into()), ..Default::default() };
+        let edit = Change::edit(&TagEdit { artist: Some("Mira Vale".into()), ..Default::default() });
         let empty = |d: &Path| std::fs::read_dir(d).map_or(0, |r| r.count()) == 0;
 
         // the writing stops halfway once: the song goes back to how it was
@@ -680,10 +973,38 @@ mod tests {
             }
             // (formats this build can't play are still checked for their tags)
             let sound = crate::audio::decode(&p).ok().map(|a| a.samples.len());
-            edit_tags(&p, &TagEdit { album: Some("New album".into()), year: Some(2020), ..Default::default() }).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            edit_tags(&p, &Change::edit(&TagEdit { album: Some("New album".into()), year: Some(2020), ..Default::default() })).unwrap_or_else(|e| panic!("{ext}: {e}"));
             let t = read_track(&p);
             assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.year, t.track_no), ("Old title", "Old artist", "New album", Some(2020), Some(3)), "{ext}");
             assert_eq!(crate::audio::decode(&p).ok().map(|a| a.samples.len()), sound, "{ext} plays the same");
+
+            // into another album with its cover, twice, and all the way back
+            let small = |c: u8| {
+                let mut b = std::io::Cursor::new(vec![]);
+                image::RgbImage::from_pixel(8, 8, image::Rgb([c, 0, 0])).write_to(&mut b, image::ImageFormat::Png).unwrap();
+                b.into_inner()
+            };
+            let into = |album: &str, pic: u8| {
+                let edit = TagEdit { album: Some(album.into()), album_artist: Some("Owner".into()), year: Some(2001), ..Default::default() };
+                edit_tags(&p, &Change::into_album(edit, Some(small(pic)))).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            };
+            into("First", 10);
+            assert_eq!(cover(&p).unwrap().0, small(10), "{ext}");
+            let (mut was, pics) = before(&p);
+            was.pictures_changed = true;
+            into("Second", 200);
+            let t = read_track(&p);
+            assert_eq!((t.album.as_str(), t.album_artist.as_str(), t.title.as_str()), ("Second", "Owner", "Old title"), "{ext}");
+            assert_eq!(cover(&p).unwrap().0, small(200), "{ext}");
+            edit_tags(&p, &Change::back(was, pics)).unwrap();
+            assert_eq!((read_track(&p).album.as_str(), read_track(&p).year), ("First", Some(2001)), "{ext}");
+            assert_eq!(cover(&p).unwrap().0, small(10), "{ext}");
+            // back to nothing at all
+            edit_tags(&p, &Change::back(Before { pictures_changed: true, ..Default::default() }, vec![])).unwrap();
+            let t = read_track(&p);
+            assert_eq!((t.album_artist.as_str(), t.year, t.title.as_str()), ("", None, "Old title"), "{ext}");
+            assert!(cover(&p).is_none(), "{ext}");
+            assert_eq!(crate::audio::decode(&p).ok().map(|a| a.samples.len()), sound, "{ext} still plays the same");
         }
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -54,6 +54,8 @@ pub fn run() {
             app.manage(history::History::new(&data));
             app.manage(lyrics::LyricsCache::new(&data));
             let st = state::AppState::new(data);
+            let covers = st.covers_dir.clone();
+            std::thread::spawn(move || sono_core::library::trim_covers(&covers, 4000));
             app.manage(st);
             state::spawn_ticker(app.handle().clone());
             #[cfg(desktop)]
@@ -76,6 +78,9 @@ pub fn run() {
             commands::library_remove_folder,
             commands::library_rescan,
             commands::library_edit_tags,
+            commands::library_rename_artist,
+            commands::library_merge_albums,
+            commands::library_unmerge,
             commands::cover,
             commands::play_tracks,
             commands::play_files,

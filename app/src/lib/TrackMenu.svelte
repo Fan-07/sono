@@ -7,7 +7,7 @@
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
   import { skin } from "./skin.svelte";
-  import { selection } from "./selection.svelte";
+  import { dialogs, selection } from "./selection.svelte";
   import { web } from "./web.svelte";
   import { api } from "./api";
   import { phone } from "./platform";
@@ -71,6 +71,8 @@
 
 {#if app.menu}
   {@const ids = app.menu?.ids ?? []}
+  {@const album = app.menu?.album ? app.library.albums.find((a) => a.id === app.menu?.album) : undefined}
+  {@const merged = album && [...(app.library.merges ?? [])].reverse().find((m) => m.tracks.some((t) => album.tracks.includes(t)))}
   {@const oneFile = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" out:fade={gone()} onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
@@ -78,8 +80,18 @@
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
     {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
+    {#if skin.has("menu-edit") && album}
+      <button role="menuitem" onclick={() => { dialogs.rename = { kind: "album", album: album.id }; close(); }}><Icon name="edit" size={20} />Rename album</button>
+      <button role="menuitem" onclick={() => { dialogs.rename = { kind: "artist", album: album.id }; close(); }}><Icon name="person" size={20} />Rename artist</button>
+    {:else if skin.has("menu-edit") && ids.length === 1}
+      <button role="menuitem" onclick={() => { dialogs.rename = { kind: "song", id: ids[0] }; close(); }}><Icon name="edit" size={20} />Rename song</button>
+    {/if}
+    {#if skin.has("menu-merge") && album}
+      {#if app.library.albums.length > 1}<button role="menuitem" onclick={() => { dialogs.merge = [album.id]; close(); }}><Icon name="merge" size={20} />Merge with another album</button>{/if}
+      {#if merged}<button role="menuitem" onclick={() => { app.unmerge(merged.id); close(); }}><Icon name="reset" size={20} />Undo the merge</button>{/if}
+    {/if}
     {#if skin.has("menu-edit") && ids.length}
-      <button role="menuitem" onclick={() => { close(); selection.editing = ids; }}><Icon name="edit" size={20} />Edit info…</button>
+      <button role="menuitem" onclick={() => { close(); selection.editing = ids; }}><Icon name="sliders" size={20} />Edit info</button>
     {/if}
     {#if app.screen === "library" && !selection.on && skin.has("lib-select")}
       <button role="menuitem" onclick={() => { close(); selection.start(ids); }}><Icon name="select" size={20} />Select</button>
@@ -105,6 +117,8 @@
     position: fixed;
     z-index: 61;
     min-width: 240px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     padding: 6px;
     border-radius: var(--r-m);
     background: var(--surface-2);

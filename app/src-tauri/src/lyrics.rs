@@ -1,4 +1,4 @@
-//! Lyrics for the song playing: a `.lrc` file beside your song first, else LRCLIB, kept
+//! Lyrics for the song playing: a `.lrc` file beside your song or words inside it first, else LRCLIB, kept
 //! on disk so a song's lyrics are only asked for once (and show offline after that).
 
 use std::path::{Path, PathBuf};
@@ -51,13 +51,15 @@ fn key(t: &QItem) -> String {
 /// Look up a song's lyrics: a file beside it, what was found before, or LRCLIB.
 fn find(dir: &Path, t: &QItem, ask: impl Fn(&str, &str, &str, f64) -> Result<Option<Lyrics>, String>) -> Result<Option<Lyrics>, String> {
     if t.url.is_none()
-        && let Some(l) = lyrics::beside(&t.path)
+        && let Some(l) = lyrics::beside(&t.path).or_else(|| lyrics::inside(&t.path))
     {
         return Ok(Some(l));
     }
     let path = dir.join(format!("{}.json", key(t)));
     let kept: Option<Kept> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let found = match kept {
+        // offline on purpose: what's on this device is all there is, and that's no error
+        k if sono_core::net::blocked() => k.and_then(|k| k.lyrics),
         Some(k) if k.lyrics.is_some() || now().saturating_sub(k.at) < ASK_AGAIN.as_secs() => k.lyrics,
         _ => {
             let duration = if is_preview(t) { 0.0 } else { t.duration };

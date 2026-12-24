@@ -103,7 +103,7 @@ class MusicPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** "Allow Sono Offline to modify these 12 audio files?" */
+  /** "Allow Sono to modify these 12 audio files?" */
   @Command
   fun allowChanges(invoke: Invoke) {
     if (Build.VERSION.SDK_INT < 30) return answer(invoke, isAllowed())

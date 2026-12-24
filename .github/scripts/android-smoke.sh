@@ -35,6 +35,14 @@ wait_state() {
   done
   return 1
 }
+# Whether Sono holds on to Google Play services' fonts right now: when Play services restarts
+# (to update itself), Android stops whoever does, music and all.
+holds_fonts() {
+  adb shell dumpsys activity providers | tr -d '\r' | awk -v pkg=":$PKG/" '
+    /ContentProviderRecord\{/ { mine = /FontsProvider/ }
+    mine && /->/ && index($0, pkg) && !/ s0\// { print; found = 1 }
+    END { exit !found }'
+}
 alive() { [ -n "$(adb shell pidof "$PKG" | tr -d '\r')" ]; }
 
 adb logcat -c
@@ -52,6 +60,8 @@ adb shell am start -W -n "$MAIN" > /dev/null
 sleep 20
 shot 1-opened
 if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
+
+if held=$(holds_fonts); then fail "doesn't depend on Play services staying up ($held)"; else pass "doesn't depend on Play services staying up"; fi
 
 # 2. "Open with Sono" from another app: a song the phone's media library knows about
 python3 - "$OUT/sono-test.wav" <<'EOF'
@@ -130,6 +140,8 @@ if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time
 echo "== what Android did with Sono's process =="
 adb logcat -d -b events | grep -iE "fan07" | grep -E "am_proc|am_kill|am_anr|am_crash|am_freeze|am_unfreeze|am_low|am_stop|am_finish|am_pause|am_destroy|am_foreground" | tail -n 40 || true
 adb logcat -d | grep -iE "fan07" | grep -iE "ActivityManager|ActivityTaskManager|libprocessgroup|lowmemorykiller|Freezer|has died|Killing|ForegroundService" | tail -n 40 || true
+echo "== fonts, emoji and Play services restarting =="
+adb logcat -d | grep -iE "FontsProvider|FontsContract|FontProvider|EmojiCompat|FontLookup|font.*(request|fetch|download)|com.google.android.gms.persistent.*(kill|died|proc)|(Killing|Force stopping).*gms" | cut -c1-260 | tail -n 50 || true
 echo "== who gets the media buttons =="
 adb logcat -d | grep -E "Media button session|MediaSessionService|MediaSessionStack|PhoneWindowManager.*(MEDIA|media)" | tail -n 30 || true
 echo "== Sono's own lines =="

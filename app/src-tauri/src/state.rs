@@ -154,6 +154,12 @@ pub struct AppState {
     pub lib_path: PathBuf,
     pub session_path: PathBuf,
     pub covers: Mutex<HashMap<String, Option<String>>>,
+    /// Small covers made before, so the library's pictures are there right away next time.
+    pub covers_dir: PathBuf,
+    /// Albums that were merged, and what's needed to take them apart again.
+    pub merges: Mutex<Vec<sono_core::library::Merge>>,
+    /// merges.json, with the covers that were replaced beside it.
+    pub merges_dir: PathBuf,
     pub cipher: Mutex<Option<Loaded>>,
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
     pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
@@ -182,6 +188,9 @@ impl AppState {
             lib_path,
             session_path: data_dir.join("session.json"),
             covers: Mutex::new(HashMap::new()),
+            covers_dir: data_dir.join("covers"),
+            merges: Mutex::new(std::fs::read(data_dir.join("merges").join("merges.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            merges_dir: data_dir.join("merges"),
             cipher: Mutex::new(None),
             carrier: Mutex::new(None),
             revealed_file: Mutex::new(None),

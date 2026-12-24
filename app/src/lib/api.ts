@@ -10,7 +10,13 @@ export type Track = {
 /** What to change in songs' tags; anything left out stays as it is. */
 export type TagEdit = { title?: string; artist?: string; album?: string; album_artist?: string; genre?: string; year?: number };
 export type Album = { id: string; title: string; artist: string; year: number | null; tracks: string[]; duration: number };
-export type LibraryView = { folders: string[]; albums: Album[]; tracks: Track[] };
+export type LibraryView = {
+  folders: string[]; albums: Album[]; tracks: Track[];
+  /** Merges that can be undone: the songs that joined another album. */
+  merges?: { id: string; tracks: string[] }[];
+};
+/** After changing songs' files: how many worked, and which didn't (title, why). */
+export type Edited = { library: LibraryView; done: number; failed: [string, string][]; merged?: string | null };
 export type Storage = { songs: number; song_count: number; cache: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string; art?: string };
 /** A song's words: plain, and timed lines (seconds) when known. */
@@ -64,7 +70,12 @@ export const api = {
   libraryRemoveFolder: (path: string) => invoke<LibraryView>("library_remove_folder", { path }),
   libraryRescan: () => invoke<LibraryView>("library_rescan"),
   /** Change the tags of many songs, inside their files. */
-  libraryEditTags: (ids: string[], edit: TagEdit) => invoke<{ library: LibraryView; done: number; failed: [string, string][] }>("library_edit_tags", { ids, edit }),
+  libraryEditTags: (ids: string[], edit: TagEdit) => invoke<Edited>("library_edit_tags", { ids, edit }),
+  /** One artist gets another name on these songs; guests keep theirs. */
+  libraryRenameArtist: (ids: string[], from: string, to: string) => invoke<Edited>("library_rename_artist", { ids, from, to }),
+  /** These albums' songs join another album: its name, artist, year and cover. */
+  libraryMergeAlbums: (from: string[], into: string) => invoke<Edited>("library_merge_albums", { from, into }),
+  libraryUnmerge: (id: string) => invoke<Edited>("library_unmerge", { id }),
   cover: (albumId: string) => invoke<string | null>("cover", { albumId }),
   playTracks: (ids: string[], start: number) => invoke<Status>("play_tracks", { ids, start }),
   playFiles: (paths: string[]) => invoke<Status>("play_files", { paths }),

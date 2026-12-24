@@ -9,7 +9,7 @@
   import { web } from "../lib/web.svelte";
   import { narrow } from "../lib/narrow.svelte";
   import { net } from "../lib/net.svelte";
-  import { appName, isPhonesOwn, standalone } from "../lib/standalone";
+  import { isPhonesOwn, standalone } from "../lib/standalone";
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
@@ -194,7 +194,7 @@
   <div class="group" id="updates">
     <h2>Updates</h2>
     {#if standalone}
-      <p class="muted">You have {appName} {cli?.version ?? ""}. This app can't go online, so it can't tell you when there's a new one. To update, get the newest one with your browser and install it over this one. Your songs and settings stay.</p>
+      <p class="muted">You have Sono {cli?.version ?? ""}. This app can't go online, so it can't tell you when there's a new one. To update, get the newest one with your browser and install it over this one. Your songs and settings stay.</p>
       <div class="btns"><button class="btn tonal small" onclick={() => app.run(api.openGithub(NEWEST))}><Icon name="link" size={16} />Get the newest in my browser</button></div>
     {:else if net.offlineMode && !app.updated}
       <p class="muted">You have Sono {cli?.version ?? ""}. Sono can't look for new versions in offline mode, so turn it off now and then if you want them.</p>
@@ -253,7 +253,7 @@ sono graph song.sono.wav</code></pre>
 
   <div class="group">
     <h2>About</h2>
-    <p>{appName} {cli?.version ?? ""}. Free and open source under the MIT license.</p>
+    <p>Sono {cli?.version ?? ""}{standalone ? " (the offline app)" : ""}. Free and open source under the MIT license.</p>
     <p class="faint small">github.com/Fan-07/sono</p>
   </div>
 </section>

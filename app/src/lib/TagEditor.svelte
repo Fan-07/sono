@@ -4,9 +4,8 @@
   import { fly, fade } from "svelte/transition";
   import { app } from "./store.svelte";
   import { api, type Track } from "./api";
-  import { forgetCovers } from "./Cover.svelte";
   import Icon from "./Icon.svelte";
-  import { selection, changes, shared, wouldSplit, type Field } from "./selection.svelte";
+  import { selection, changes, shared, ownerFor, type Field } from "./selection.svelte";
   import { spring } from "./motion";
   import { closeOnBack } from "./back.svelte";
   import { isPhonesOwn } from "./standalone";
@@ -19,7 +18,8 @@
   });
 
   let form = $state<Partial<Record<Field, string>>>({});
-  let together = $state(true);
+  /** The rarer boxes, behind "Album artist, year and genre". */
+  let more = $state(false);
   let busy = $state(false);
   let failed = $state<[string, string][]>([]);
 
@@ -28,7 +28,7 @@
     if (!ids) return;
     form = Object.fromEntries((["title", "artist", "album", "album_artist", "year"] as const).map((f) => [f, shared(songsNow(ids), f) ?? ""]));
     failed = [];
-    together = true;
+    more = false;
   });
   function songsNow(ids: string[]): Track[] {
     const want = new Set(ids);
@@ -36,16 +36,17 @@
   }
 
   const edit = $derived(changes(form, songs));
-  const split = $derived(wouldSplit(songs, edit));
   const any = $derived(Object.keys(edit).length > 0);
 
   const rows = $derived<{ f: Field; label: string; numeric?: boolean }[]>([
     ...(songs.length === 1 ? [{ f: "title" as const, label: "Title" }] : []),
     { f: "artist", label: "Artist" },
     { f: "album", label: "Album" },
-    { f: "album_artist", label: "Album artist" },
-    { f: "year", label: "Year", numeric: true },
-    { f: "genre", label: "Genre" },
+    ...(more ? [
+      { f: "album_artist" as const, label: "Album artist" },
+      { f: "year" as const, label: "Year", numeric: true },
+      { f: "genre" as const, label: "Genre" },
+    ] : []),
   ]);
   const hint = (f: Field) => (f === "genre" ? "Leave as it is" : shared(songs, f) === null ? "Different on each song" : "Empty");
 
@@ -55,13 +56,13 @@
   async function save() {
     if (!any || busy || !ids) return;
     busy = true;
-    const full = split && together ? { ...edit, album_artist: "Various Artists" } : edit;
+    // one album name means one album, also when the songs have different artists
+    const owner = ownerFor(songs, edit, app.library.albums);
+    const full = owner ? { ...edit, album_artist: owner } : edit;
     const r = await app.run(api.libraryEditTags(ids, full));
     busy = false;
     if (!r) return;
-    forgetCovers();
-    app.library = r.library;
-    if (r.done) app.say(r.done === 1 ? "Saved in the song's file" : `Saved in ${r.done} songs' files`);
+    app.edited(r, r.done === 1 ? "Saved" : `Saved on ${r.done} songs`);
     if (r.failed.length) failed = r.failed;
     else {
       selection.editing = null;
@@ -96,12 +97,7 @@
           <input class="field" bind:value={form[r.f]} placeholder={hint(r.f)} inputmode={r.numeric ? "numeric" : undefined} maxlength={r.numeric ? 4 : 300} spellcheck="false" autocomplete="off" disabled={busy} />
         </label>
       {/each}
-      {#if split}
-        <label class="check">
-          <input type="checkbox" bind:checked={together} />
-          <span>Keep them together as one album<br /><span class="faint small">These songs have different artists, so the album artist becomes “Various Artists”.</span></span>
-        </label>
-      {/if}
+      {#if !more}<button type="button" class="more" onclick={() => (more = true)}><Icon name="plus" size={16} />Album artist, year and genre</button>{/if}
       {#if failed.length}
         <div class="failed">
           <strong>{failed.length === 1 ? "1 song couldn't be changed" : `${failed.length} songs couldn't be changed`}</strong>
@@ -111,7 +107,7 @@
       {/if}
     </div>
     <footer>
-      <span class="faint small">Saved inside the music files{songs.some((s) => isPhonesOwn(s.path)) ? " on your phone. Android asks you to allow it" : ""}. Empty boxes change nothing.</span>
+      <span class="faint small">{songs.some((s) => isPhonesOwn(s.path)) ? "Your phone will ask if that's OK. Tap Allow." : songs.length > 1 ? "Changes all of these songs. Empty boxes stay as they are." : ""}</span>
       <button class="btn" disabled={!any || busy}>{busy ? "Saving…" : "Save"}</button>
     </footer>
   </form>
@@ -133,9 +129,7 @@
   label > span:first-child { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 4px; }
   .field { background: var(--surface); height: 44px; border-radius: var(--r-s); padding: 0 14px; }
   .small { font-size: 13px; }
-  .check { display: flex; gap: 12px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
-  .check input { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); flex: none; }
-  .check > span { color: var(--ink) !important; font-size: 14px !important; margin: 0 !important; }
+  .more { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 40px; color: var(--ink-2); font-weight: 500; }
   .failed { border: 1px solid var(--line); border-radius: var(--r-s); padding: 12px 14px; }
   footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px 20px; }
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {

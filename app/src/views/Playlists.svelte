@@ -360,7 +360,7 @@
   li.over { box-shadow: inset 0 2px 0 var(--ink); }
   li.under { box-shadow: inset 0 -2px 0 var(--ink); }
   li.dragging { opacity: 0.4; }
-  .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; height: 56px; text-align: left; border-radius: 14px; }
+  .trow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px; min-height: 56px; text-align: left; border-radius: 14px; }
   .trow.missing { cursor: default; }
   .trow.missing .stext, .trow.missing .td { opacity: 0.45; }
   .grip { position: absolute; left: -14px; color: var(--ink-3); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; }
@@ -372,7 +372,7 @@
   .sa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .where { flex: 0.7; min-width: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kept { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
-  .td { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .td { flex: none; min-width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
   .acts { display: flex; justify-content: flex-end; width: 84px; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 120ms var(--ease); }
   li:hover .acts, .acts:focus-within { opacity: 1; }
   .acts .icon-btn { width: 36px; height: 36px; }
@@ -385,7 +385,7 @@
     .pinfo h1 { font-size: 30px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(min(140px, 50vw - 24px) * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .phead > :first-child { width: min(200px, 56vw); }

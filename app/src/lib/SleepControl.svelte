@@ -6,6 +6,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { api, type SleepView } from "./api";
   import Icon from "./Icon.svelte";
+  import { onscreen } from "./fit";
   import { CHOICES, left } from "./sleep";
 
   /** Which way the panel opens: up (from a bar at the bottom) or down (from the top of a screen). */
@@ -59,7 +60,7 @@
     {#if on}<span class="left">{view.end_of_song ? "Song" : label}</span>{/if}
   </button>
   {#if open}
-    <div class="bubble" out:leave class:down={drop === "down"} role="group" aria-label="Sleep timer">
+    <div class="bubble" use:onscreen out:leave class:down={drop === "down"} role="group" aria-label="Sleep timer">
       <div class="head">
         <span class="title">Sleep timer</span>
         {#if on}<button class="btn tonal small" onclick={() => set(null)}>Turn off</button>{/if}
@@ -92,7 +93,7 @@
   .moon.set { color: var(--on-ink); background: var(--ink); border-color: var(--ink); padding: 0 12px 0 10px; }
   .left { white-space: nowrap; }
   .bubble {
-    position: absolute; bottom: calc(100% + 12px); left: 50%; translate: -50% 0; width: min(300px, 90vw);
+    position: absolute; bottom: calc(100% + 12px); left: 50%; translate: -50% 0; width: min(300px, calc(100vw - 20px));
     padding: 16px 18px 14px;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-m);
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
@@ -102,12 +103,12 @@
     z-index: 20;
   }
   .bubble.down { transform-origin: top right; --from-y: -8px; bottom: auto; top: calc(100% + 10px); left: auto; right: -8px; translate: none; }
-  .head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 32px; }
   .title { font-weight: 600; font-size: 15px; }
   .note { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); line-height: 1.4; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .chip {
-    height: 30px; padding: 0 11px; border-radius: var(--pill); font-size: 13px; font-weight: 500;
+    min-height: 32px; padding: 4px 12px; border-radius: var(--pill); font-size: 13px; font-weight: 500;
     background: var(--surface-3); color: var(--ink-2);
   }
   .chip:hover { color: var(--ink); }
