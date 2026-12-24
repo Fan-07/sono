@@ -133,7 +133,7 @@ mod android {
     pub fn catch_up(app: &AppHandle, ask: bool) -> Result<Option<LibraryView>, Fail> {
         if !call::<Answer>(app, if ask { "allow" } else { "allowed" }, ())?.allowed {
             return if ask {
-                Err(fail("Sono can't see your music without your OK. If Android doesn't ask again: phone Settings → Apps → Sono Offline → Permissions → Music and audio → Allow"))
+                Err(fail("Sono can't see your music without your OK. If Android doesn't ask again: phone Settings → Apps → Sono → Permissions → Music and audio → Allow"))
             } else {
                 Ok(None)
             };

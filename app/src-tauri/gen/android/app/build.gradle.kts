@@ -26,7 +26,7 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-// "Sono Offline" (docs/offline-app.md): the same app with its own name, icon and app id, so it
+// "Sono Offline" (docs/offline-app.md): the same app (same name and icon) with its own app id, so it
 // sits next to normal Sono, and without permission to use the internet at all.
 val offlineApp = System.getenv("TAURI_SONO_OFFLINE") == "1"
 
