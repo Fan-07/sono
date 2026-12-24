@@ -2,6 +2,9 @@
   // The ⋯ menu on an online song: play next, add to queue, add to a playlist, download,
   // look inside it or hide a message in it (Cipher), and a link to the song's page (who
   // made it, and its license).
+  import { fade } from "svelte/transition";
+  import { leave, out as gone } from "./motion";
+  import { narrow } from "./narrow.svelte";
   import { tick } from "svelte";
   import { web } from "./web.svelte";
   import { webapi, sourceNames } from "./webapi";
@@ -21,7 +24,7 @@
     pos = { left: m.x, top: m.y };
     tick().then(() => {
       if (!el) return;
-      const r = el.getBoundingClientRect();
+      const r = { width: el.offsetWidth, height: el.offsetHeight }; // (its real size: it is still springing open)
       pos = {
         left: Math.min(m.x, window.innerWidth - r.width - 8),
         top: m.y + r.height > window.innerHeight - 8 ? Math.max(8, m.y - r.height) : m.y,
@@ -66,8 +69,8 @@
   {@const one = tracks.length === 1 && !local.length ? tracks[0] : null}
   {@const oneFile = local.length === 1 && !tracks.length ? app.library.tracks.find((t) => t.id === local[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="catcher" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
-  <div class="menu" role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
+  <div class="catcher" out:fade={gone()} onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
+  <div class="menu" out:leave={{ sheet: narrow.on }} role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     {#if tracks.length}
       <button role="menuitem" onclick={() => then(() => web.queue(tracks, true))}><Icon name="play-next" size={20} />Play next</button>
       <button role="menuitem" onclick={() => then(() => web.queue(tracks, false))}><Icon name="queue" size={20} />Add to queue</button>
@@ -115,7 +118,8 @@
     border-radius: var(--r-m);
     background: var(--surface-2);
     box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(0 0 0 / 0.28);
-    animation: pop 160ms var(--ease);
+    animation: pop-in var(--spring-time) var(--spring);
+    transform-origin: top left;
   }
   .menu button {
     display: flex;
@@ -131,20 +135,17 @@
   .menu button:disabled { color: var(--ink-3); cursor: default; }
   .menu button:hover:not(:disabled),
   .menu button:focus-visible { background: var(--surface-3); outline: none; }
-  @keyframes pop { from { opacity: 0; transform: scale(0.94); } }
-  @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
 
   /* phones: a sheet along the bottom, easy to reach with a thumb */
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-    .catcher { background: var(--scrim); }
+    .catcher { background: var(--scrim); animation: fade-in 200ms var(--ease); }
     .menu {
       left: 8px !important; right: 8px; top: auto !important; bottom: 8px;
       min-width: 0; padding: 10px 8px calc(10px + env(safe-area-inset-bottom, 0px));
       border-radius: var(--r-l);
       transform-origin: bottom center;
-      animation: sheet 220ms var(--ease-out);
+      animation: sheet-in var(--glide-time) var(--glide);
     }
     .menu button { padding: 14px 16px; font-size: 16px; }
-    @keyframes sheet { from { transform: translateY(24px); opacity: 0; } }
   }
 </style>
