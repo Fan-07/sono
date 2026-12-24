@@ -20,7 +20,7 @@ const emptyStatus: Status = {
 const UPDATE_EVERY = 3 * 60 * 60 * 1000;
 
 class App {
-  screen = $state<Screen>("listen");
+  screen = $state<Screen>(skin.home);
   status = $state<Status>(emptyStatus);
   /** Spectrum and position, updated ~60 times a second while playing. */
   frame = $state.raw<Frame>({ bands: [], peaks: [], position: 0, playing: false });
@@ -95,6 +95,26 @@ class App {
     return m ? m === "dark" : this.settingsDark;
   }
 
+  /** The way back from a screen that isn't in the bar. */
+  back() {
+    const b = skin.bar;
+    if (this.screen === "themes" && !(b.shown && b.themes)) this.screen = "settings";
+    else this.screen = skin.home;
+  }
+
+  /** Jump to search: Discover's, or Library's own when Discover isn't there. */
+  search() {
+    const online = skin.bar.tabs.includes("discover");
+    this.screen = online ? "discover" : "library";
+    setTimeout(() => document.querySelector<HTMLInputElement>(online ? "form[role=search] input" : ".lib .search input")?.focus(), 60);
+  }
+
+  /** Offline mode, from Settings. */
+  async setOfflineMode(on: boolean) {
+    const ok = await this.run(net.setOfflineMode(on).then(() => true));
+    if (ok) this.say(on ? "Offline mode is on. Sono won't touch the internet." : "Sono can use the internet again");
+  }
+
   /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */
   openThemes(section?: string) {
     this.fullscreenVis = false;
@@ -141,7 +161,7 @@ class App {
    */
   async checkForUpdate(manual: boolean): Promise<UpdateInfo | null> {
     if (!manual) {
-      if (!this.autoUpdateCheck || !net.online) return null;
+      if (!this.autoUpdateCheck || !net.online || net.offlineMode) return null;
       const last = Number(localStorage.getItem("sono.updates.checkedAt") ?? 0);
       if (Date.now() - last < UPDATE_EVERY - 60_000) return null;
     }
@@ -262,15 +282,17 @@ class App {
       const next = { off: "all", all: "one", one: "off" } as const;
       this.apply(api.setRepeat(next[this.status.repeat]));
     } else if (action === "nowplaying") this.screen = "listen";
-    else if (action === "search") {
-      this.screen = "discover";
-      setTimeout(() => document.querySelector<HTMLInputElement>("form[role=search] input")?.focus(), 30);
-    }
+    else if (action === "search") this.search();
   }
 
   /** Next / previous song. Shows "loading" straight away, since opening a song can take a moment. */
+  /** Which way the last skip went, so the next song's name slides in from the right side. */
+  skipped: 1 | -1 = 1;
+
   skip(dir: 1 | -1) {
     if (!this.status.track) return;
+    this.skipped = dir;
+    setTimeout(() => (this.skipped = 1), 4000);
     if (dir === 1) this.status = { ...this.status, loading: true };
     return this.apply(dir === 1 ? api.next() : api.prev()).finally(() => {
       if (this.status.loading) this.run(api.status()).then((s) => s && (this.status = s));
@@ -327,6 +349,9 @@ class App {
         if (this.screen === "discover" || Date.now() - this.saidOffline < 30_000) return undefined;
         this.saidOffline = Date.now();
       }
+      // offline mode was picked on purpose: nothing Sono does by itself needs to bring it up
+      if (f.code === "offline-mode" && Date.now() - this.saidOffline < 5_000) return undefined;
+      if (f.code === "offline-mode") this.saidOffline = Date.now();
       this.say(f.message);
       return undefined;
     }

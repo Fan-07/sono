@@ -1145,6 +1145,24 @@ pub fn web_download_all(app: AppHandle, tracks: Vec<WebTrack>) -> Res<String> {
     Ok(job)
 }
 
+/// Songs whose tags were edited show their new names in playlists too.
+pub fn rename_in_playlists(app: &AppHandle, changed: &[library::Track]) -> Res<()> {
+    let web = app.state::<WebState>();
+    let mut any = false;
+    {
+        let mut all = web.playlists.lock().unwrap();
+        for item in all.iter_mut().flat_map(|p| &mut p.items) {
+            if let Some(t) = item.local.as_ref().and_then(|p| changed.iter().find(|t| &t.path == p)) {
+                item.title = t.title.clone();
+                item.artist = t.artist.clone();
+                item.album = t.album.clone();
+                any = true;
+            }
+        }
+    }
+    if any { web.save_playlists() } else { Ok(()) }
+}
+
 /// Put one new file into the library (and its folder into the library's folders), without
 /// rescanning everything.
 fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
@@ -2066,6 +2084,7 @@ mod tests {
             artist: artist.into(),
             album: String::new(),
             album_id: String::new(),
+            album_artist: String::new(),
             track_no: None,
             disc: None,
             year: None,

@@ -6,6 +6,7 @@
   import Icon from "../lib/Icon.svelte";
   import Graph from "../lib/Graph.svelte";
   import WebPick from "../lib/WebPick.svelte";
+  import { net } from "../lib/net.svelte";
   import * as fmt from "../lib/format";
 
   let { incoming = $bindable(null) }: { incoming?: string | null } = $props();
@@ -134,7 +135,7 @@
     {/if}
   </button>
   {#if error}<p class="err">{error}</p>{/if}
-  <div class="online"><WebPick mode="reveal" /></div>
+  {#if !net.offlineMode}<div class="online"><WebPick mode="reveal" /></div>{/if}
 {:else}
   <div class="bar">
     <div class="file">

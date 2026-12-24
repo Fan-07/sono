@@ -8,8 +8,40 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, OnceLock};
 use std::time::Duration;
+
+/// Offline mode: while it's on, nothing in here (or the update check) opens a connection.
+static BLOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_blocked(on: bool) {
+    BLOCKED.store(on, Ordering::SeqCst);
+}
+
+/// Whether offline mode is on.
+pub fn blocked() -> bool {
+    BLOCKED.load(Ordering::SeqCst)
+}
+
+/// What a request says instead of connecting while offline mode is on.
+pub const BLOCKED_WHY: &str = "offline mode is on";
+
+fn allowed() -> Result<(), String> {
+    if blocked() { Err(BLOCKED_WHY.into()) } else { Ok(()) }
+}
+
+/// A download already on its way when offline mode is switched on stops too.
+struct Stoppable<R>(R);
+
+impl<R: Read> Read for Stoppable<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if blocked() {
+            return Err(std::io::Error::other(BLOCKED_WHY));
+        }
+        self.0.read(buf)
+    }
+}
 
 /// Pick the TLS crypto once, before the first connection.
 fn tls() {
@@ -60,6 +92,7 @@ pub fn get(url: &str, headers: &[&str], user_agent: &str) -> Result<Vec<u8>, Str
 /// `get`, giving up after `timeout` (searches use a short one, so one slow library
 /// doesn't hold up the rest).
 pub fn get_within(url: &str, headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    allowed()?;
     let mut res = request(url, headers, user_agent, timeout).call().map_err(|e| why(url, &e))?;
     res.body_mut()
         .with_config()
@@ -79,9 +112,10 @@ fn why(url: &str, e: &ureq::Error) -> String {
 /// Start downloading `url` and hand back the body as it arrives, with its size when the
 /// server says. Reading it reads the network: the player starts on the first bytes.
 pub fn open(url: &str, user_agent: &str) -> Result<(Box<dyn Read + Send>, Option<u64>), String> {
+    allowed()?;
     let res = request(url, &[], user_agent, Duration::from_secs(900)).call().map_err(|e| why(url, &e))?;
     let len = res.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-    Ok((Box::new(res.into_body().into_reader()), len))
+    Ok((Box::new(Stoppable(res.into_body().into_reader())), len))
 }
 
 /// POST a JSON body and read the answer.
@@ -91,6 +125,7 @@ pub fn post_json(url: &str, body: &[u8], user_agent: &str, timeout: Duration) ->
 
 /// `post_json` with extra "Name: value" headers.
 pub fn post_json_with(url: &str, body: &[u8], headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    allowed()?;
     let mut req = agent().post(url).header("User-Agent", user_agent).header("Content-Type", "application/json").header("Accept", "application/json");
     for h in headers {
         if let Some((k, v)) = h.split_once(':') {
@@ -128,6 +163,7 @@ fn download_once(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
 /// Where `url` ends up after following its redirects.
 pub fn final_url(url: &str, user_agent: &str) -> Result<String, String> {
     use ureq::ResponseExt;
+    allowed()?;
     let res = agent()
         .head(url)
         .header("User-Agent", user_agent)
@@ -142,6 +178,9 @@ pub fn final_url(url: &str, user_agent: &str) -> Result<String, String> {
 /// Whether `url` is there, without downloading it. Redirects aren't followed: GitHub answers
 /// a release download with a redirect when the file exists, and "not found" when it doesn't.
 pub fn exists(url: &str, user_agent: &str) -> bool {
+    if blocked() {
+        return false;
+    }
     tls();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
@@ -154,4 +193,31 @@ pub fn exists(url: &str, user_agent: &str) -> bool {
         .header("User-Agent", user_agent)
         .call()
         .is_ok_and(|r| r.status().is_success() || r.status().is_redirection())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    // one test, because the switch is shared by the whole program
+    #[test]
+    fn offline_mode_never_opens_a_connection() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/song.mp3", l.local_addr().unwrap());
+        let quick = Duration::from_millis(500);
+        set_blocked(true);
+        assert_eq!(get(&url, &[], "t"), Err(BLOCKED_WHY.to_string()));
+        assert_eq!(post_json(&url, b"{}", "t", quick), Err(BLOCKED_WHY.to_string()));
+        assert_eq!(final_url(&url, "t"), Err(BLOCKED_WHY.to_string()));
+        assert!(open(&url, "t").is_err());
+        assert!(!exists(&url, "t"));
+        assert!(!crate::reach::online(quick));
+        assert!(crate::update::latest_version().is_err());
+        assert!(Stoppable(&b"halfway"[..]).read(&mut [0; 4]).is_err(), "a running download stops");
+        assert!(l.accept().is_err(), "nobody knocked");
+        set_blocked(false);
+        assert!(Stoppable(&b"halfway"[..]).read(&mut [0; 4]).is_ok());
+    }
 }

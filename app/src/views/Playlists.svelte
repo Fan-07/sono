@@ -6,12 +6,14 @@
   import { api } from "../lib/api";
   import { web } from "../lib/web.svelte";
   import { webapi, itemKind, importSummary, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { skin } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
+  import { zoomTo } from "../lib/zoom";
 
   let editing = $state<Playlist | null>(null);
   let importOpen = $state(false);
@@ -26,7 +28,7 @@
     web.init();
   });
 
-  closeOnBack(() => !!web.openId, () => (web.openId = null));
+  closeOnBack(() => !!web.openId, () => closeList());
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
@@ -61,6 +63,22 @@
     const songs = p.items.flatMap((i) => (i.web && !i.local ? [i.web] : []));
     webapi.offlineReady(songs).then((ids) => live && (ready = new Set(ids)), () => {});
     return () => (live = false);
+  });
+
+  // the picture flies from the grid to the playlist's page and back, like albums in Library
+  function openList(id: string, e: MouseEvent) {
+    fresh = false;
+    zoomTo((e.currentTarget as HTMLElement).querySelector(".tile"), "playlist", () => (web.openId = id), "cover");
+  }
+  function closeList() {
+    fresh = false;
+    zoomTo(document.querySelector(`[data-zoom="playlist"]`), `playlist-${web.openId}`, () => (web.openId = null), "cover");
+  }
+  let fresh = $state(true);
+  $effect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => (fresh = false), 900);
+    return () => clearTimeout(t);
   });
 
   function blank(): Playlist {
@@ -128,10 +146,10 @@
 <section class="pls">
   {#if open}
     <div class="scroll body">
-      <button class="icon-btn back" onclick={() => (web.openId = null)} aria-label="Back to playlists"><Icon name="back" /></button>
+      <button class="icon-btn back" onclick={closeList} aria-label="Back to playlists"><Icon name="back" /></button>
       <header class="phead">
         <button class="artbtn" onclick={() => (editing = open)} title="Edit playlist">
-          <PlaylistArt playlist={open} size="200px" radius="var(--r-l)" />
+          <span class="acover" data-zoom="playlist"><PlaylistArt playlist={open} size="200px" radius="var(--r-l)" /></span>
         </button>
         <div class="pinfo">
           <h1>{open.name}</h1>
@@ -144,13 +162,13 @@
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
-            {#if stats.online}
+            {#if stats.online && (open.offline || !net.offlineMode)}
               <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
                 <Icon name={dlDone ? "check" : "save"} size={18} />
                 {#if !open.offline}Download{:else if dl && dl.done < dl.total - dl.none}{dl.running ? `Downloading ${dl.done} of ${dl.total - dl.none}` : `Downloaded ${dl.done} of ${dl.total - dl.none}`}{:else}Downloaded{/if}
               </button>
             {/if}
-            {#if stats.missing || stats.previews}
+            {#if (stats.missing || stats.previews) && !net.offlineMode}
               <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
             {/if}
           </div>
@@ -166,8 +184,13 @@
 
       {#if !open.items.length}
         <div class="empty">
-          <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
-          <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+          {#if skin.bar.tabs.includes("discover")}
+            <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
+          {:else}
+            <p class="muted">This playlist is empty. Add songs from the ⋯ menu on any song in your library.</p>
+            <button class="btn tonal" onclick={() => (app.screen = "library")}><Icon name="library" size={18} />Go to library</button>
+          {/if}
         </div>
       {:else}
         <ol class="tracks">
@@ -186,7 +209,7 @@
               ondrop={(e) => { e.preventDefault(); drop(n); }}
               ondragend={reset}
             >
-              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
                 <span class="grip" aria-hidden="true">⋮⋮</span>
                 {#if kind === "web" || kind === "preview"}
                   <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
@@ -219,13 +242,13 @@
     <header class="bar">
       <h1>Playlists</h1>
       <div class="tools">
-        <button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>
+        {#if !net.offlineMode}<button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>{/if}
         <button class="btn" onclick={() => (editing = blank())}><Icon name="plus" size={18} />New playlist</button>
       </div>
     </header>
 
     <div class="scroll body">
-      {#if importOpen}
+      {#if importOpen && !net.offlineMode}
         <div class="import card">
           <h2>Bring a playlist over</h2>
           <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
@@ -260,18 +283,18 @@
       {#if !web.playlists.length && !importOpen}
         <div class="empty">
           <h2>No playlists yet</h2>
-          <p class="muted">Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music.</p>
+          <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
         </div>
       {/if}
-      <div class="grid">
-        {#each web.playlists as p (p.id)}
-          <button class="pl" onclick={() => (web.openId = p.id)}>
-            <PlaylistArt playlist={p} />
+      <div class="grid" class:stagger={fresh}>
+        {#each web.playlists as p, i (p.id)}
+          <button class="pl" style="--i:{i}" onclick={(e) => openList(p.id, e)}>
+            <span class="tile" data-zoom="playlist-{p.id}"><PlaylistArt playlist={p} /></span>
             <span class="pname">{p.name}</span>
             <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}</span>
           </button>
         {/each}
-        <button class="pl newtile" onclick={() => (editing = blank())}>
+        <button class="pl newtile" style="--i:{web.playlists.length}" onclick={() => (editing = blank())}>
           <span class="newart"><Icon name="plus" size={36} /></span>
           <span class="pname">New playlist</span>
         </button>
@@ -291,13 +314,17 @@
   .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
   h2 { margin: 0; font-size: 20px; font-weight: 600; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(168px * var(--covers, 1)), 1fr)); gap: 26px 20px; }
   .pl { display: flex; flex-direction: column; text-align: left; gap: 2px; border-radius: var(--r-m); }
-  .pl :global(.art) { margin-bottom: 10px; transition: border-radius 260ms var(--ease); }
+  .tile { margin-bottom: 10px; }
+  .pl :global(.art) { transition: border-radius var(--spring-time) var(--spring); }
+  .tile, .acover { display: block; }
+  .tile { transition: transform var(--spring-time) var(--spring); }
+  .pl:active :is(.tile, .newart) { transform: scale(0.95); }
   .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
   .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pcount { color: var(--ink-2); font-size: 13px; }
-  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease); }
+  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring); }
   .newtile:hover .newart { border-color: var(--ink-3); color: var(--ink); }
 
   .card { background: var(--surface-2); border: 1px solid var(--line); }
@@ -358,11 +385,12 @@
     .pinfo h1 { font-size: 30px; }
     .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px 14px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(calc(140px * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .phead > :first-child { width: min(200px, 56vw); }
     .phead > :first-child :global(> *) { width: 100% !important; }
+    .acover :global(.art) { width: 100% !important; }
     .pinfo { width: 100%; }
     .pinfo h1 { font-size: 28px; }
     .pbtns { flex-wrap: wrap; }

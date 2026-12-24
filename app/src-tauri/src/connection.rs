@@ -6,11 +6,12 @@
 //! one, and keeps a quiet eye on the connection in the background until it's back
 //! (`sono://online` = true), so screens like Discover can pick up where they left off.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::{blocking, Fail};
 
@@ -29,11 +30,69 @@ const WATCH_EVERY: Duration = Duration::from_secs(8);
 
 /// What Sono believes right now, without checking.
 pub fn is_online() -> bool {
-    ONLINE.load(Ordering::SeqCst)
+    ONLINE.load(Ordering::SeqCst) && !offline_mode()
+}
+
+// ---- offline mode (Settings): Sono never goes online, internet or not ----
+
+/// The note that offline mode is on. It's a file (not just the interface's own storage) so
+/// it already counts while Sono is starting, before the window is there.
+fn note(data: &Path) -> PathBuf {
+    data.join("offline-mode")
+}
+
+pub fn offline_mode() -> bool {
+    sono_core::net::blocked()
+}
+
+/// At start, before anything could go online.
+pub fn restore_offline_mode(data: &Path) {
+    sono_core::net::set_blocked(note(data).exists());
+}
+
+#[tauri::command]
+pub fn offline_mode_get() -> bool {
+    offline_mode()
+}
+
+/// Turn offline mode on or off, and remember it.
+#[tauri::command]
+pub async fn offline_mode_set(app: AppHandle, on: bool) -> Result<bool, Fail> {
+    blocking(move || {
+        let data = app.path().app_data_dir().map_err(|e| crate::commands::fail(e.to_string()))?;
+        let file = note(&data);
+        let saved = if on {
+            std::fs::create_dir_all(&data).and_then(|_| std::fs::write(&file, b"on"))
+        } else {
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            }
+        };
+        // going offline counts even if it couldn't be remembered; going online waits until
+        // it is, or the next start would surprise you
+        if on || saved.is_ok() {
+            sono_core::net::set_blocked(on);
+        }
+        saved.map_err(|e| crate::commands::fail(format!("couldn't remember that for next time ({e})")))?;
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if !on {
+            // tell every screen straight away; if there's no internet, the first thing that
+            // needs it finds out
+            ONLINE.store(true, Ordering::SeqCst);
+            check(&app);
+        }
+        let _ = app.emit("sono://online", is_online());
+        Ok(offline_mode())
+    })
+    .await
 }
 
 /// Check the connection now (or use an answer from the last few seconds).
 pub fn check(app: &AppHandle) -> bool {
+    if offline_mode() {
+        return false;
+    }
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, ok)) = *last
         && at.elapsed() < FRESH
@@ -49,7 +108,7 @@ pub fn check(app: &AppHandle) -> bool {
 
 /// Something that needed the web just worked: the connection is fine.
 pub fn worked(app: &AppHandle) {
-    if !is_online() {
+    if !is_online() && !offline_mode() {
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), true));
         set(app, true);
     }
@@ -73,8 +132,8 @@ fn watch(app: &AppHandle) {
     let spawned = std::thread::Builder::new().name("sono-online-watch".into()).spawn(move || {
         loop {
             std::thread::sleep(WATCH_EVERY);
-            if is_online() {
-                break; // something else already saw it come back
+            if is_online() || offline_mode() {
+                break; // something else already saw it come back, or nobody's asking any more
             }
             if sono_core::reach::online(CHECK_TIMEOUT) {
                 *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), true));
@@ -84,7 +143,7 @@ fn watch(app: &AppHandle) {
         }
         WATCHING.store(false, Ordering::SeqCst);
         // it may have dropped again in the moment between the last look and now
-        if !is_online() {
+        if !is_online() && !offline_mode() {
             watch(&app);
         }
     });
@@ -106,8 +165,10 @@ pub fn explain(app: &AppHandle, message: impl Into<String>) -> Fail {
     }
 }
 
+pub const OFFLINE_MODE: &str = "Offline mode is on, so Sono stays off the internet. You can turn it off in Settings.";
+
 pub fn offline() -> Fail {
-    Fail::new("offline", OFFLINE)
+    if offline_mode() { Fail::new("offline-mode", OFFLINE_MODE) } else { Fail::new("offline", OFFLINE) }
 }
 
 /// Whether the internet is there, checked now. For the interface: it asks when the

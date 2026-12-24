@@ -1,6 +1,7 @@
 <script lang="ts">
   // Playback speed: a small pill showing the speed ("1×"). Click it for a slider from 0.1x to
   // 10x plus a few quick picks; scroll over it to nudge; double-click to go back to normal.
+  import { leave } from "./motion";
   import { app } from "./store.svelte";
   import * as sp from "./speed";
 
@@ -43,7 +44,7 @@
     {sp.label(speed)}
   </button>
   {#if open}
-    <div class="bubble" class:right={align === "right"} role="group" aria-label="Playback speed">
+    <div class="bubble" out:leave class:right={align === "right"} role="group" aria-label="Playback speed">
       <div class="head">
         <span class="big">{sp.label(speed)}</span>
         <button class="btn tonal small" onclick={() => app.setSpeed(1)} disabled={speed === 1}>Normal</button>
@@ -86,12 +87,12 @@
     padding: 16px 18px 14px;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-m);
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
-    animation: pop 200ms var(--ease-out);
+    animation: pop-in var(--spring-time) var(--spring);
+    --from-y: 8px;
+    transform-origin: bottom left;
     z-index: 20;
   }
-  .bubble.right { left: auto; right: -8px; width: min(300px, calc(100vw - 40px)); }
-  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
-  @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
+  .bubble.right { transform-origin: bottom right; left: auto; right: -8px; width: min(300px, calc(100vw - 40px)); }
   .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
   .big { font-family: var(--dot); font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   .slider {

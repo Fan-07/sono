@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use lofty::config::WriteOptions;
 use lofty::prelude::*;
+use lofty::tag::{ItemKey, Tag};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::is_audio_path;
@@ -16,6 +18,9 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub album_id: String,
+    /// Who the album belongs to, when the file says so (empty: the same as the artist).
+    #[serde(default)]
+    pub album_artist: String,
     pub track_no: Option<u32>,
     pub disc: Option<u32>,
     pub year: Option<u16>,
@@ -77,11 +82,9 @@ pub fn read_track(path: &Path) -> Track {
     let title = get(|t| t.title()).unwrap_or_else(|| stem(path));
     let artist = get(|t| t.artist()).unwrap_or_else(|| "Unknown artist".into());
     let album = get(|t| t.album()).or(folder).unwrap_or_else(|| "Unknown album".into());
-    let album_artist = tag
-        .and_then(|t| t.get_string(lofty::tag::ItemKey::AlbumArtist))
-        .map(str::to_string)
-        .unwrap_or_else(|| artist.clone());
-    let album_id = id_of(&format!("{}\u{1}{}", album.to_lowercase(), album_artist.to_lowercase()));
+    let album_artist = tag.and_then(|t| t.get_string(ItemKey::AlbumArtist)).map(|s| s.trim().to_string()).unwrap_or_default();
+    let owner = if album_artist.is_empty() { &artist } else { &album_artist };
+    let album_id = id_of(&format!("{}\u{1}{}", album.to_lowercase(), owner.to_lowercase()));
     Track {
         id: id_of(&path.to_string_lossy()),
         path: path.to_path_buf(),
@@ -89,11 +92,127 @@ pub fn read_track(path: &Path) -> Track {
         artist,
         album,
         album_id,
+        album_artist,
         track_no: tag.and_then(|t| t.track()),
         disc: tag.and_then(|t| t.disk()),
         year: tag.and_then(|t| t.date()).map(|d| d.year),
         duration: tagged.map(|t| t.properties().duration().as_secs_f64()).unwrap_or(0.0),
     }
+}
+
+/// What to change in a song's tags. `None` leaves that one as it is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TagEdit {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u16>,
+}
+
+impl TagEdit {
+    /// Tidied up: spaces trimmed, and an empty box means "leave it alone", never "erase it".
+    pub fn cleaned(self) -> TagEdit {
+        let t = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        TagEdit {
+            title: t(self.title),
+            artist: t(self.artist),
+            album: t(self.album),
+            album_artist: t(self.album_artist),
+            genre: t(self.genre),
+            year: self.year.filter(|y| (1..=9999).contains(y)),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == TagEdit::default()
+    }
+
+    fn apply(&self, tag: &mut Tag) {
+        // an album artist that only repeats the artist follows it, or the song would stay
+        // filed under the old name
+        let follows = match (tag.get_string(ItemKey::AlbumArtist), tag.artist()) {
+            (Some(aa), Some(a)) => aa.trim().eq_ignore_ascii_case(a.trim()),
+            _ => false,
+        };
+        if let Some(v) = &self.artist {
+            tag.set_artist(v.clone());
+            // the separate list of artists some taggers add would still say the old one
+            tag.remove_key(ItemKey::TrackArtists);
+            if follows && self.album_artist.is_none() {
+                tag.insert_text(ItemKey::AlbumArtist, v.clone());
+            }
+        }
+        if let Some(v) = &self.title {
+            tag.set_title(v.clone());
+        }
+        if let Some(v) = &self.album {
+            tag.set_album(v.clone());
+        }
+        if let Some(v) = &self.album_artist {
+            tag.insert_text(ItemKey::AlbumArtist, v.clone());
+            tag.remove_key(ItemKey::AlbumArtists);
+        }
+        if let Some(v) = &self.genre {
+            tag.set_genre(v.clone());
+        }
+        if let Some(year) = self.year {
+            tag.remove_key(ItemKey::Year);
+            tag.set_date(lofty::tag::items::Timestamp { year, ..Default::default() });
+        }
+    }
+}
+
+/// Write new tags into a song's own file. The change is made on a copy beside it, checked,
+/// and then swapped in, so a full disk or a crash halfway never leaves a broken song.
+/// The music itself isn't touched.
+pub fn edit_tags(path: &Path, edit: &TagEdit) -> Result<(), String> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // (a link stays a link: the song it points to changes)
+    let real = std::fs::canonicalize(path).map_err(|_| "the file isn't there any more".to_string())?;
+    let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
+    if meta.permissions().readonly() {
+        return Err("the file is read-only".into());
+    }
+    let mut file = lofty::read_from_path(&real).map_err(|_| "Sono can't change the info in this kind of file".to_string())?;
+    let before = file.properties().duration();
+    let main = file.primary_tag_type();
+    if file.tag(main).is_none() {
+        // start from whatever older kind of tag it has, so nothing it says gets lost
+        let mut tag = file.first_tag().cloned().unwrap_or_else(|| Tag::new(main));
+        tag.re_map(main);
+        file.insert_tag(tag);
+    }
+    // every kind of tag in the file, so other players don't read an old one
+    let kinds: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
+    for kind in kinds {
+        if let Some(tag) = file.tag_mut(kind) {
+            edit.apply(tag);
+        }
+    }
+
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ext = real.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    // (hidden, and not a sound file by name, so a scan at the same moment doesn't pick it up)
+    let tmp = real.with_file_name(format!(".sono-edit-{}-{n}.{ext}.tmp", std::process::id()));
+    let done = (|| {
+        std::fs::copy(&real, &tmp).map_err(|e| format!("couldn't write next to the song ({e})"))?;
+        file.save_to_path(&tmp, WriteOptions::default()).map_err(|e| format!("couldn't write the new info ({e})"))?;
+        let check = lofty::probe::Probe::open(&tmp)
+            .and_then(|p| p.guess_file_type().map_err(Into::into))
+            .and_then(|p| p.read())
+            .map_err(|_| "the changed file didn't read back right, so the song was left as it was".to_string())?;
+        if check.properties().duration().abs_diff(before) > std::time::Duration::from_secs(1) {
+            return Err("the changed file didn't read back right, so the song was left as it was".to_string());
+        }
+        std::fs::rename(&tmp, &real).map_err(|e| format!("couldn't replace the song ({e})"))
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// Read tags for many files, spread over the machine's cores. Keeps the input order.
@@ -124,9 +243,30 @@ impl Library {
         // folders inside folders you've added find the same files twice: keep each once
         let mut seen = std::collections::HashSet::new();
         let paths: Vec<PathBuf> = paths.into_iter().filter(|p| seen.insert(p.clone())).collect();
-        let mut tracks = read_all(&paths);
-        tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
-        self.tracks = tracks;
+        self.tracks = read_all(&paths);
+        self.sort();
+    }
+
+    /// Change the tags of these songs, in their files and here. Returns how many changed, and
+    /// (title, why) for each one that couldn't be.
+    pub fn edit_tags(&mut self, ids: &[String], edit: &TagEdit) -> (usize, Vec<(String, String)>) {
+        let want: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let (mut done, mut failed) = (0, vec![]);
+        for t in self.tracks.iter_mut().filter(|t| want.contains(t.id.as_str())) {
+            match edit_tags(&t.path, edit) {
+                Ok(()) => {
+                    *t = read_track(&t.path);
+                    done += 1;
+                }
+                Err(why) => failed.push((t.title.clone(), why)),
+            }
+        }
+        self.sort();
+        (done, failed)
+    }
+
+    fn sort(&mut self) {
+        self.tracks.sort_by_cached_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track_no, t.title.to_lowercase()));
     }
 
     pub fn add_folder(&mut self, folder: PathBuf) {
@@ -271,6 +411,97 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    fn song(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        let a = crate::audio::Audio::new(8000, 1, (0..8000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect());
+        crate::audio::write_wav(&p, &a, 16).unwrap();
+        p
+    }
+
+    #[test]
+    fn editing_many_songs_changes_the_files_themselves() {
+        let dir = std::env::temp_dir().join(format!("sono-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["a.wav", "b.wav", "c.wav"] {
+            song(&dir, n);
+        }
+        let sound = crate::audio::decode(&dir.join("a.wav")).unwrap().samples;
+        let mut lib = Library::default();
+        lib.add_folder(dir.clone());
+        let ids: Vec<String> = lib.tracks.iter().filter(|t| t.title != "c").map(|t| t.id.clone()).collect();
+
+        let edit = TagEdit { artist: Some(" Mira Vale ".into()), album: Some("Glass Rooms".into()), genre: Some("  ".into()), year: Some(2021), ..Default::default() }.cleaned();
+        assert_eq!(edit.genre, None, "an empty box leaves the genre alone");
+        assert_eq!(lib.edit_tags(&ids, &edit), (2, vec![]));
+
+        // read again from disk, as another player would
+        let a = read_track(&dir.join("a.wav"));
+        assert_eq!((a.artist.as_str(), a.album.as_str(), a.year, a.title.as_str()), ("Mira Vale", "Glass Rooms", Some(2021), "a"));
+        assert_eq!(read_track(&dir.join("c.wav")).artist, "Unknown artist", "songs that weren't picked stay as they were");
+        assert_eq!(lib.albums().iter().filter(|x| x.title == "Glass Rooms").map(|x| x.tracks.len()).collect::<Vec<_>>(), [2]);
+        assert_eq!(crate::audio::decode(&dir.join("a.wav")).unwrap().samples, sound, "the music is untouched");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "no leftovers");
+
+        // the album artist follows when it only repeated the artist, and stays when it didn't
+        lib.edit_tags(&ids, &TagEdit { album_artist: Some("Mira Vale".into()), ..Default::default() });
+        lib.edit_tags(&ids[..1], &TagEdit { artist: Some("Ostrava".into()), ..Default::default() });
+        assert_eq!(lib.track(&ids[0]).unwrap().album_artist, "Ostrava");
+        lib.edit_tags(&ids[..1], &TagEdit { album_artist: Some("Various Artists".into()), ..Default::default() });
+        lib.edit_tags(&ids[..1], &TagEdit { artist: Some("Kalua".into()), ..Default::default() });
+        assert_eq!(lib.track(&ids[0]).unwrap().album_artist, "Various Artists");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_song_that_cant_be_changed_is_reported_and_left_alone() {
+        let dir = std::env::temp_dir().join(format!("sono-edit-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = song(&dir, "good.wav");
+        let bad = dir.join("bad.mp3");
+        std::fs::write(&bad, b"not really music").unwrap();
+        let mut lib = Library { folders: vec![dir.clone()], tracks: vec![read_track(&good), read_track(&bad), read_track(&dir.join("gone.wav"))] };
+        let ids: Vec<String> = lib.tracks.iter().map(|t| t.id.clone()).collect();
+        let (done, failed) = lib.edit_tags(&ids, &TagEdit { album: Some("New".into()), ..Default::default() });
+        assert_eq!((done, failed.len()), (1, 2));
+        assert_eq!(std::fs::read(&bad).unwrap(), b"not really music");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Real MP3, FLAC, Ogg, Opus and M4A files, made with ffmpeg where there is one.
+    #[test]
+    fn every_common_format_keeps_its_music_and_other_tags() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("sono-edit-fmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = song(&dir, "src.wav");
+        for ext in ["mp3", "flac", "ogg", "opus", "m4a"] {
+            let p = dir.join(format!("x.{ext}"));
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-i"])
+                .arg(&wav)
+                .args(["-ar", "48000", "-metadata", "title=Old title", "-metadata", "artist=Old artist", "-metadata", "album=Old album", "-metadata", "date=1999-05-04", "-metadata", "track=3"])
+                .args(if ext == "mp3" { &["-write_id3v1", "1"][..] } else { &[] })
+                .args(if ext == "ogg" { &["-c:a", "libvorbis"][..] } else { &[] })
+                .arg(&p)
+                .status()
+                .unwrap()
+                .success();
+            if !ok {
+                continue; // this ffmpeg can't make that format
+            }
+            // (formats this build can't play are still checked for their tags)
+            let sound = crate::audio::decode(&p).ok().map(|a| a.samples.len());
+            edit_tags(&p, &TagEdit { album: Some("New album".into()), year: Some(2020), ..Default::default() }).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            let t = read_track(&p);
+            assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.year, t.track_no), ("Old title", "Old artist", "New album", Some(2020), Some(3)), "{ext}");
+            assert_eq!(crate::audio::decode(&p).ok().map(|a| a.samples.len()), sound, "{ext} plays the same");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn nested_folders_dont_double_songs_and_odd_names_dont_block_saving() {
         let dir = std::env::temp_dir().join(format!("sono-nest-{}", std::process::id()));
@@ -333,6 +564,7 @@ mod tests {
             artist: String::new(),
             album: String::new(),
             album_id: String::new(),
+            album_artist: String::new(),
             track_no: None,
             disc: None,
             year: None,
@@ -353,6 +585,7 @@ mod tests {
             artist: String::new(),
             album: String::new(),
             album_id: String::new(),
+            album_artist: String::new(),
             track_no: None,
             disc: None,
             year: None,

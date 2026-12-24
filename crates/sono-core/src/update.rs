@@ -34,6 +34,9 @@ pub fn curl() -> Command {
 /// rate limit to trip over.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unreachable_code))]
 pub fn latest_version() -> Result<String, String> {
+    if crate::net::blocked() {
+        return Err(crate::net::BLOCKED_WHY.into());
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::net::final_url(&format!("{REPO_URL}/releases/latest"), "sono")
         .map_err(|_| "couldn't reach GitHub to check for updates".to_string())
@@ -97,6 +100,9 @@ pub fn android_apk_available(version: &str) -> bool {
 /// Downloads the Windows installer for `version` into the temp folder and starts it.
 /// The installer replaces the old version and keeps your settings.
 pub fn start_windows_installer(version: &str) -> Result<(), String> {
+    if crate::net::blocked() {
+        return Err(crate::net::BLOCKED_WHY.into());
+    }
     let path = std::env::temp_dir().join(format!("Sono_{version}_x64-setup.exe"));
     let ok = curl()
         .args(["-fsSL", "--max-time", "600", "-o"])
@@ -155,6 +161,9 @@ fn mac_path() -> std::ffi::OsString {
 /// normal pop-up window. macOS: the app sits in a folder you can write to, so no password.
 /// Returns once the new version is installed; Sono has to restart to run it.
 pub fn run_unix_update(version: &str) -> Result<(), String> {
+    if crate::net::blocked() {
+        return Err(crate::net::BLOCKED_WHY.into());
+    }
     let line = install_line(version)?;
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("/bin/sh");

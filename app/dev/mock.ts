@@ -18,7 +18,7 @@ const albums = [
 const names = ["Paper Moons", "Static Bloom", "Low Tide Hours", "Relay", "Northern Lines", "Afterglow", "Harbour", "Weightless", "Sodium", "Kites", "Overpass", "Morning Light"];
 const tracks = names.map((title, i) => {
   const a = albums[i % 4];
-  return { id: `t${i}`, path: `/music/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
+  return { id: `t${i}`, path: `/music/${a.title}/${title}.flac`, title, artist: a.artist, album: a.title, album_id: a.id, album_artist: "", track_no: Math.floor(i / 4) + 1, disc: null, year: a.year, duration: 160 + i * 17 };
 });
 const library: LibraryView = {
   folders: ["/home/you/Music"],
@@ -37,6 +37,10 @@ const status: Status = {
 };
 const locked = q.get("locked") === "1";
 const offline = q.get("offline") === "1";
+// ?mode=... is Cipher's; ?offmode=1 starts in offline mode, ?skin={json} with theme settings
+if (q.get("offmode") !== null) localStorage.setItem("sono.offlineMode", q.get("offmode") === "1" ? "on" : "off");
+if (q.get("skin")) localStorage.setItem("sono.skin", q.get("skin")!);
+let offlineMode = localStorage.getItem("sono.offlineMode") === "on";
 const found: Found[] = [1, 8.5, 16, 23.5].map((s) => ({ start: s, end: s + 3.2, low_hz: 15000, high_hz: 18900, encrypted: locked, bytes: locked ? 71 : 35, confidence: 0.93 }));
 
 // simple generated album art, so the library has something to show
@@ -173,7 +177,27 @@ mockIPC(
       case "update_install": return null;
       case "open_github": case "restart_app": return null;
       // ?offline=1: no internet. The online bits fail the way the real backend does.
-      case "net_check": case "net_online": return !offline;
+      case "net_check": case "net_online": return !offline && !offlineMode;
+      case "offline_mode_get": return offlineMode;
+      case "offline_mode_set": offlineMode = a.on; return a.on;
+      case "library_edit_tags": {
+        // the way the real one does it: albums are worked out again from the new names
+        for (const t of library.tracks.filter((t) => a.ids.includes(t.id))) {
+          for (const k of ["title", "artist", "album", "album_artist", "year"] as const) if (a.edit[k] != null) (t as any)[k] = a.edit[k];
+          t.album_id = "e" + [...`${t.album}|${t.album_artist || t.artist}`.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+        }
+        const by = new Map<string, LibraryView["albums"][number]>();
+        for (const t of library.tracks) {
+          const al = by.get(t.album_id) ?? { id: t.album_id, title: t.album, artist: t.artist, year: t.year, tracks: [], duration: 0 };
+          if (al.artist !== t.artist) al.artist = "Various artists";
+          al.tracks.push(t.id);
+          al.duration += t.duration;
+          by.set(t.album_id, al);
+        }
+        library.albums = [...by.values()];
+        const failed = q.get("fail") ? [["Relay", "the file is read-only"]] : [];
+        return { library: structuredClone(library), done: a.ids.length - failed.length, failed };
+      }
       case "web_offline_ready": return (a.tracks as { id: string }[]).filter((_, i) => i % 2 === 0).map((t) => t.id);
       case "web_search": {
         if (offline) throw { code: "offline", message: "You're offline. Your own songs and anything you've saved still play; online songs come back when the internet does." };

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The sleep timer: a moon by the speed pill. Pick how long, or "end of this song", and the
   // music fades out and pauses by itself. While it's set, the moon shows what's left.
+  import { leave } from "./motion";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api, type SleepView } from "./api";
@@ -58,7 +59,7 @@
     {#if on}<span class="left">{view.end_of_song ? "Song" : label}</span>{/if}
   </button>
   {#if open}
-    <div class="bubble" class:down={drop === "down"} role="group" aria-label="Sleep timer">
+    <div class="bubble" out:leave class:down={drop === "down"} role="group" aria-label="Sleep timer">
       <div class="head">
         <span class="title">Sleep timer</span>
         {#if on}<button class="btn tonal small" onclick={() => set(null)}>Turn off</button>{/if}
@@ -95,12 +96,12 @@
     padding: 16px 18px 14px;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-m);
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
-    animation: pop 200ms var(--ease-out);
+    animation: pop-in var(--spring-time) var(--spring);
+    --from-y: 8px;
+    transform-origin: bottom center;
     z-index: 20;
   }
-  .bubble.down { bottom: auto; top: calc(100% + 10px); left: auto; right: -8px; translate: none; }
-  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
-  @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
+  .bubble.down { transform-origin: top right; --from-y: -8px; bottom: auto; top: calc(100% + 10px); left: auto; right: -8px; translate: none; }
   .head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
   .title { font-weight: 600; font-size: 15px; }
   .note { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); line-height: 1.4; }

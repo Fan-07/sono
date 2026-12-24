@@ -16,15 +16,18 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 
 - The bar along the bottom replaces the sidebar. **Themes** is in Settings.
 - **Library → Add songs** picks songs from your phone. Phones don't let apps read whole folders, so Sono keeps its own copy of each song you add (that's also why uninstalling leaves nothing behind).
+- **Themes → Just my library → Use it** turns Sono into only your music: it opens on your library with no bar along the bottom, stays offline, and has Spotify-like play buttons. The status bar and the bottom of the screen are the same colour as the page.
+- **Edit info** (long-press a song, or **Select** a few) changes the names inside Sono's copy of the songs. The originals in your Files app stay as they were.
 - **Discover** downloads go into Sono, ready to play offline.
 - **Cipher** works the same: pick a song to look inside, or to hide a message in, and save the result wherever you like.
 - **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.
 - Sono **pauses by itself** for phone calls (and carries on after), when another app starts playing, and when you unplug your headphones.
-- The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to Listen, and only then leaves Sono.
+- The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to the screen Sono opens on, and only then leaves Sono.
 - **Swipe the song sideways** (on Listen, or on the little player at the bottom of other screens) to skip to the next or previous one. **Long-press** any song for its menu.
 - The **moon** next to the speed sets a sleep timer; it keeps counting with the screen off and fades the music out at the end.
 - Turn your phone **sideways** and Listen puts the visualizer on one side and the controls on the other.
 - Settings → **Storage** shows how much room Sono takes, and clears the stream cache.
+- The volume slider is hidden in Just my library, since your phone has volume buttons. **Themes → Buttons and tabs → Volume** brings it back.
 - Swiping Sono away from your recent apps stops the music.
 - No terminal version.
 

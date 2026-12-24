@@ -50,12 +50,11 @@
     border: 1px solid var(--line);
     box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
     z-index: 55;
-    animation: rise 260ms var(--ease-out);
+    animation: rise-in var(--spring-time) var(--spring);
   }
   .head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
   .head strong { flex: 1; font-weight: 600; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
   p { margin: 0 0 12px; font-size: 13px; }
   .btns { display: flex; flex-wrap: wrap; gap: 8px; }
-  @keyframes rise { from { transform: translateY(12px); opacity: 0; } }
 </style>

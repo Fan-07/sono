@@ -383,7 +383,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
         let _ = app.emit("sono://status", status(&st));
         if offline_skips > 0 {
-            Err(OFFLINE_NOTHING.to_string())
+            Err(if crate::connection::offline_mode() { MODE_NOTHING } else { OFFLINE_NOTHING }.to_string())
         } else {
             Err(last_err)
         }
@@ -487,13 +487,15 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     give_up(last_err, offline_skips)
 }
 
+const MODE_NOTHING: &str = "Offline mode is on, and these online songs aren't saved on this device. Turn it off in Settings to stream them.";
 const OFFLINE_NOTHING: &str = "You're offline, and these online songs aren't saved on this computer yet. Download songs (the arrow next to them) to play them anywhere.";
 
 fn offline_skipped(n: usize) -> String {
+    let why = if crate::connection::offline_mode() { "Offline mode is on" } else { "You're offline" };
     if n == 1 {
-        "You're offline, so 1 online song that isn't saved was skipped".to_string()
+        format!("{why}, so 1 online song that isn't saved was skipped")
     } else {
-        format!("You're offline, so {n} online songs that aren't saved were skipped")
+        format!("{why}, so {n} online songs that aren't saved were skipped")
     }
 }
 

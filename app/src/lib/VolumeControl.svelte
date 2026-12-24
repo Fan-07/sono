@@ -2,6 +2,7 @@
   // The volume: a speaker button (click to mute) and a slider. "inline" shows the slider next
   // to the button; "pop" (the mini player) opens it in a small bubble. Scrolling over either
   // nudges the volume up or down, 5% a notch.
+  import { leave } from "./motion";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
 
@@ -41,7 +42,7 @@
       <Icon name={icon} size={20} />
     </button>
     {#if open}
-      <div class="bubble" role="group" aria-label="Volume">
+      <div class="bubble" out:leave role="group" aria-label="Volume">
         <button class="icon-btn small" onclick={() => app.toggleMute()} aria-label={v === 0 ? "Unmute" : "Mute"}><Icon name={icon} size={18} /></button>
         <input class="slider" type="range" min="0" max="1" step="0.01" value={v} oninput={(e) => set(Number(e.currentTarget.value))} aria-label="Volume" style="--v:{v * 100}%" />
         <span class="num">{pct}%</span>
@@ -73,11 +74,11 @@
     display: flex; align-items: center; gap: 8px;
     padding: 8px 14px 8px 8px;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--pill);
+    transform-origin: bottom right;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
-    animation: pop 200ms var(--ease-out);
+    animation: pop-in var(--spring-time) var(--spring);
+    --from-y: 8px;
     z-index: 20;
   }
   .small { width: 34px; height: 34px; }
-  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
-  @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
 </style>

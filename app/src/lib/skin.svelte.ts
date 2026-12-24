@@ -9,6 +9,10 @@
 //   skin.rev        goes up on every change, handy for "redraw now" effects
 // and the CSS variables --vis-color, --vis-peak and --vis-off on :root.
 
+import { bar, defaultLayout, defaultPlayer, gearShown, home, justMyLibrary, readLayout, type Bar, type BarId, type Layout, type PlayerLook, type TabId, type Version } from "./layout";
+import { net } from "./net.svelte";
+import { phone } from "./platform";
+
 export type Mode = "dark" | "light";
 
 /** The four colours a theme is made of; everything else is worked out from them. */
@@ -66,9 +70,17 @@ export type Settings = {
   widgets: { clock: boolean; date: boolean; nowPlaying: boolean; miniVis: boolean };
   vis: VisSettings;
   css: { custom: string; folder: { name: string; css: string } | null; on: boolean };
+  /** Which buttons show, tab names, start page, corners (see layout.ts). */
+  layout: Layout;
+  /** How the player's buttons and progress bar look. */
+  player: PlayerLook;
+  /** How much things move. */
+  motion: { style: "lively" | "calm" | "off" };
+  /** How things were before a whole version ("Just my library") was picked, to go back to. */
+  before: { layout: Layout; player: PlayerLook; offline: boolean } | null;
 };
 
-export type Section = Exclude<keyof Settings, "preset"> | "preset";
+export type Section = Exclude<keyof Settings, "preset" | "before"> | "preset";
 
 export const BASE: Record<Mode, Palette> = {
   dark: { mode: "dark", background: "#000000", secondary: "#121212", text: "#ffffff", primary: "#ff3b30" },
@@ -110,6 +122,10 @@ export function defaults(): Settings {
     widgets: { clock: false, date: false, nowPlaying: false, miniVis: false },
     vis: { style: "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
     css: { custom: "", folder: null, on: true },
+    layout: defaultLayout(),
+    player: defaultPlayer(),
+    motion: { style: "lively" },
+    before: null,
   };
 }
 
@@ -131,6 +147,10 @@ function load(): Settings {
       widgets: { ...d.widgets, ...s.widgets },
       vis: { ...d.vis, ...s.vis },
       css: { ...d.css, ...s.css },
+      layout: readLayout(s.layout),
+      player: { ...d.player, ...s.player },
+      motion: { ...d.motion, ...s.motion },
+      before: s.before ? { layout: readLayout(s.before.layout), player: { ...d.player, ...s.before.player }, offline: !!s.before.offline } : null,
     };
   } catch {
     return d;
@@ -203,6 +223,13 @@ export function tokens(p: Palette, opacity = 1, see = 0): Record<string, string>
   };
 }
 
+/** CSS with everything it would fetch from the web taken out (offline mode). */
+export function offlineCss(css: string): string {
+  return css
+    .replace(/@import\s+(url\(\s*)?["']?\s*(https?:)?\/\/[^;]*(;|$)/gi, "")
+    .replace(/url\(\s*["']?\s*(https?:)?\/\/[^)]*\)/gi, "none");
+}
+
 const STACKS: Record<Exclude<FontChoice, "custom" | "file">, string> = {
   inter: `"Inter", system-ui, -apple-system, "Segoe UI", sans-serif`,
   doto: `"Doto", "Inter", system-ui, sans-serif`,
@@ -223,6 +250,7 @@ function fontStack(f: Settings["font"], which: FontChoice): string {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "./api";
 import { mac } from "./platform";
+import { narrow } from "./narrow.svelte";
 
 // ---- the store ----
 
@@ -252,6 +280,58 @@ class Skin {
     return { ...base, ...this.s.colors };
   }
 
+  // ---- what's on screen ----
+
+  /** Whether a button shows (ids in layout.ts). */
+  has(id: string): boolean {
+    return !this.s.layout.hidden.includes(id);
+  }
+
+  /** Take a button away, or put it back. */
+  showButton(id: string, on: boolean) {
+    this.set((s) => (s.layout.hidden = on ? s.layout.hidden.filter((x) => x !== id) : [...s.layout.hidden.filter((x) => x !== id), id]));
+  }
+
+  bar: Bar = $derived.by(() => bar(this.s.layout, net.offlineMode, narrow.on));
+  home: TabId = $derived.by(() => home(this.s.layout, this.bar));
+  gear: boolean = $derived.by(() => gearShown(this.s.layout, this.bar));
+
+  /** A tab's name: yours, or Sono's. */
+  tabName(id: BarId, label: string): string {
+    return this.s.layout.names[id]?.trim() || label;
+  }
+
+  /** The page and the bars around it are one surface, not a card on a darker background. */
+  joined: boolean = $derived.by(() => this.s.layout.edges === "joined" || (this.s.layout.edges === "auto" && narrow.on));
+
+  readonly versions: Version[] = [justMyLibrary(phone)];
+
+  /** Whether Sono is set up exactly as this version. */
+  isVersion(v: Version): boolean {
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    return net.offlineMode === v.offline && same(this.s.layout, v.layout) && same(this.s.player, v.player);
+  }
+
+  /** Switch to a whole version of Sono. What you had comes back with `leaveVersion`. */
+  useVersion(v: Version) {
+    this.set((s) => {
+      s.before ??= $state.snapshot({ layout: s.layout, player: s.player, offline: net.offlineMode }) as Settings["before"];
+      s.layout = structuredClone(v.layout);
+      s.player = { ...v.player };
+    });
+    return net.setOfflineMode(v.offline);
+  }
+
+  leaveVersion() {
+    const was = this.s.before ?? { layout: defaultLayout(), player: defaultPlayer(), offline: false };
+    this.set((s) => {
+      s.layout = readLayout($state.snapshot(was.layout));
+      s.player = { ...was.player };
+      s.before = null;
+    });
+    return net.setOfflineMode(was.offline);
+  }
+
   /** Whether a section differs from its default (so its reset button has something to do). */
   changed(section: Section): boolean {
     const d = defaults();
@@ -260,7 +340,7 @@ class Skin {
   }
 
   get anyChanged(): boolean {
-    return (["preset", "colors", "background", "font", "window", "widgets", "vis", "css"] as Section[]).some((k) => this.changed(k));
+    return (["preset", "colors", "background", "font", "window", "widgets", "vis", "css", "layout", "player", "motion"] as Section[]).some((k) => this.changed(k));
   }
 
   /** Change settings, then save and repaint. */
@@ -332,6 +412,10 @@ class Skin {
     if (s.font.body !== d.font.body) root["--font"] = fontStack(s.font, s.font.body);
     if (s.font.display !== d.font.display) root["--dot"] = fontStack(s.font, s.font.display);
 
+    const c = s.layout.corners;
+    if (c !== 1) for (const [k, px] of [["--r-s", 12], ["--r-m", 20], ["--r-l", 28]] as const) root[k] = `${Math.round(px * c)}px`;
+    if (s.layout.covers !== 1) root["--covers"] = String(s.layout.covers);
+
     if (s.font.file) {
       out.push(`@font-face { font-family: "SonoUserFont"; src: url("${s.font.file.data}"); font-display: swap; }`);
     }
@@ -356,7 +440,8 @@ class Skin {
   /** The hand-written / imported CSS, applied after everything else. */
   userCss(): string {
     if (!this.s.css.on) return "";
-    return [this.s.css.folder?.css ?? "", this.s.css.custom].filter(Boolean).join("\n\n");
+    const css = [this.s.css.folder?.css ?? "", this.s.css.custom].filter(Boolean).join("\n\n");
+    return net.offlineMode ? offlineCss(css) : css;
   }
 
   /** Current colours as a :root block, a starting point for the CSS editor. */
@@ -399,6 +484,11 @@ export function mountSkin(): () => void {
       if (on === blurred) return;
       blurred = on;
       api.windowBlur(on).catch(() => {});
+    });
+    // what CSS needs to know: whether the page is one surface, and how lively things move
+    $effect(() => {
+      document.documentElement.classList.toggle("joined", skin.joined);
+      document.documentElement.dataset.motion = skin.s.motion.style;
     });
     let zoom = 1;
     $effect(() => {

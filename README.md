@@ -138,19 +138,41 @@ Sono draws its window with your system's web view (WebKitGTK on Linux, WebView2 
 
 ## The app
 
-Everything is in the rail on the left. Nothing important is hidden in menus.
+Everything is in the rail on the left. Nothing important is hidden in menus. Don't want all of it? [Take away the parts you don't use](#make-it-yours).
 
 | screen | what happens there |
 |---|---|
 | **Listen** | what's playing, the visualizer, the wiggly progress bar, Up next. drop files anywhere to play them. the **lyrics** button swaps the visualizer for the song's words, following along line by line when they're timed (tap a line to jump there) |
-| **Library** | add a music folder once and Sono sorts it into albums (it only reads, nothing gets moved). right-click a song for **Play next** / **Add to queue** |
+| **Library** | add a music folder once and Sono sorts it into albums (nothing gets copied or moved). right-click a song for **Play next** / **Add to queue** / **Edit info**. **Select** picks lots of songs at once ([fixing song info](#fix-song-info-one-or-a-hundred-at-once)) |
 | **Discover** | the free public library, searched like Spotify: results show up while you type (each library's songs as soon as it answers), with a **top result**, songs, artists, albums and your own songs, and chips to show just one kind. typos, accents and half-typed words are fine; the real artist is the top result (not a same-named account), their actual songs come first, then covers and remixes, then the rest; re-uploads like "type beat", sped up and 8D sink to the bottom. **Recent searches** and **Recently played** stay until you remove them (× on each, or clear all). songs start playing in a second or two, while they download. download anything the artist allows (most do). put a few words in **Your taste** (like `lofi, jazz, Bonobo`) and **For you** picks songs to match. **Ctrl+K** (or `/`) jumps to search |
 | **Playlists** | make playlists with a name, an emoji or your own picture, and a description. mix your own files with songs from Discover, drag to reorder. **Import** turns a public Spotify or YouTube Music playlist link (or a pasted list of songs, or a CSV export) into a Sono playlist, and tells you how many songs play in full, as previews, or weren't found |
 | **Cipher** | **Hide**: pick a song, write a message, save. **Reveal**: open a song and see what's in it |
-| **Themes** | make Sono look your way: ready-made themes (Midnight, Synth, Forest, Ocean, Paper…), your own colours, a background picture, fonts, window see-through, clock and now-playing widgets in the sidebar, and every visualizer setting. there's even a custom CSS editor if you want to go all the way. every section has its own **Reset** |
-| **Settings** | light / dark / follow the system, your music folders, **Updates**, and whether `sono` is installed |
+| **Themes** | make Sono look your way: a one-tap **Just my library** version, which buttons and tabs show, the player's look, animations, ready-made themes (Midnight, Synth, Forest, Ocean, Paper…), your own colours, a background picture, fonts, window see-through, clock and now-playing widgets in the sidebar, and every visualizer setting. there's even a custom CSS editor if you want to go all the way. every section has its own **Reset** |
+| **Settings** | light / dark / follow the system, **Offline mode**, your music folders, **Updates**, and whether `sono` is installed |
 
 **Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer. The moon next to the speed sets a **sleep timer**: the music fades out and pauses after 5 minutes to 1.5 hours, or when the song ends.
+
+### Offline mode
+
+**Settings → Offline mode → On** and Sono never touches the internet: no searching, streaming, lyrics lookups, cover downloads or update checks. It's not just hidden, every connection in the app is refused, and it stays on until you turn it off. Discover and the other online bits step out of the way. Your own songs, playlists and anything you downloaded keep playing like always. (`sono update` in a terminal is separate: that only goes online when you run it.)
+
+### Fix song info, one or a hundred at once
+
+In **Library**, tap **Select** and pick songs or whole albums (Shift-click takes everything in between, **All** takes the lot), then **Edit info**. Change the album, artist, album artist, year or genre for all of them together. Fields you don't touch stay how they were. For a single song you can change the title too: right-click it (or ⋯) → **Edit info**.
+
+It's written into the music files themselves (MP3, FLAC, M4A, OGG, Opus and WAV), so other apps see the new names too. Sono edits a copy first and swaps it in only when that worked, so a crash halfway can't wreck a song. On a phone it changes Sono's own copy of the song, not the original in your Files app.
+
+### Make it yours
+
+All of this is in **Themes**, and it happens the moment you tap it.
+
+- **Just my library**: one tap and Sono opens straight on your music. No tabs, no Cipher, no Discover, offline mode on, smooth edges, and play buttons laid out like Spotify's. **Go back** puts everything back how you had it.
+- **Buttons and tabs**: every button has a label. Tap a label and the button is gone, tap again and it's back. Took away Themes itself? **Settings → Bring it back**. (There's always one way left into Settings, so you can't lock yourself out.)
+- **Open Sono on** picks the first screen, **Rename the tabs** calls them whatever you like, and there are sliders for cover size and rounded corners. **Page edges → Smooth** makes the page and the bars one colour.
+- **Player**: Sono's buttons, Spotify-like ones or wide ones, a wiggly or straight progress bar, and the visualizer or the album cover as the big picture.
+- **Animations**: lively, calm or off.
+
+<p align="center"><img src="docs/just-my-library.png" width="820" alt="Sono on a phone with Just my library on: the library with no tab bar, the player with Spotify-like buttons, and the Themes screen where buttons are switched on and off"></p>
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
 

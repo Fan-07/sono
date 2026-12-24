@@ -1,6 +1,8 @@
 <script lang="ts">
   // The custom CSS editor: type CSS and see it apply as you go. A cheat sheet of the
   // variables Sono's look is built from sits next to it.
+  import { fade } from "svelte/transition";
+  import { out as gone } from "./motion";
   import { skin } from "./skin.svelte";
   import Icon from "./Icon.svelte";
 
@@ -70,8 +72,8 @@
   ];
 </script>
 
-<div class="scrim" role="presentation" onclick={close}></div>
-<div class="editor" role="dialog" aria-modal="true" aria-label="Custom CSS editor">
+<div class="scrim" out:fade={gone()} role="presentation" onclick={close}></div>
+<div class="editor" out:fade={gone()} role="dialog" aria-modal="true" aria-label="Custom CSS editor">
   <div class="bar">
     <div>
       <h2>Custom CSS theme</h2>
@@ -110,7 +112,7 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; animation: fade 200ms var(--ease); }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; animation: fade-in 200ms var(--ease); }
   .editor {
     position: fixed;
     inset: 32px;
@@ -122,7 +124,8 @@
     border-radius: var(--r-l);
     padding: 20px 22px 22px;
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.4);
-    animation: pop 260ms var(--ease-out);
+    animation: pop-in var(--spring-time) var(--spring);
+    --from-y: 16px;
   }
   .bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
   h2 { margin: 0; font-size: 18px; }
@@ -153,6 +156,4 @@
   .ref + h3 { margin-top: 18px; }
   .tip { margin-top: 16px; }
   code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
-  @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { opacity: 0; transform: scale(0.98) translateY(8px); } }
 </style>

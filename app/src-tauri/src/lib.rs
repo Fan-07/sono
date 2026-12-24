@@ -43,6 +43,7 @@ pub fn run() {
     builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
+            connection::restore_offline_mode(&data);
             #[cfg(desktop)]
             let music = app.path().audio_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Music"))).unwrap_or_else(|_| data.join("music"));
             #[cfg(mobile)]
@@ -72,6 +73,7 @@ pub fn run() {
             commands::library_add_folder,
             commands::library_remove_folder,
             commands::library_rescan,
+            commands::library_edit_tags,
             commands::cover,
             commands::play_tracks,
             commands::play_files,
@@ -107,6 +109,8 @@ pub fn run() {
             phone::library_import,
             connection::net_check,
             connection::net_online,
+            connection::offline_mode_get,
+            connection::offline_mode_set,
             phone::library_delete_own,
             phone::storage_info,
             phone::storage_clear_cache,
