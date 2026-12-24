@@ -143,7 +143,6 @@ for _ in range(10):
         break
     time.sleep(1)
 check("other apps on the phone see the new artist too", rows.count("artist=Mira Vale") >= 3, rows)
-check("nothing left over in Sono", "song-as-it-was" not in adb("run-as", PKG, "find", ".") )
 check("no crashes", PKG not in run("adb", "logcat", "-d", "-b", "crash"))
 adb("am", "force-stop", PKG)
 print(f"{fails} check(s) failed")

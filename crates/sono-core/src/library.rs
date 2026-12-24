@@ -237,7 +237,7 @@ pub fn edit_tags_through(path: &Path, edit: &TagEdit, safe: &Path, put: &mut dyn
         std::fs::create_dir_all(&dir).map_err(room)?;
         std::fs::copy(path, &new).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "the file isn't there any more".into() } else { room(e) })?;
         let old = dir.join("old.part");
-        std::fs::copy(&new, &old).and_then(|_| std::fs::File::open(&old)?.sync_all()).map_err(room)?;
+        std::fs::copy(&new, &old).and_then(|_| std::fs::OpenOptions::new().write(true).open(&old)?.sync_all()).map_err(room)?;
         edit_tags(&new, edit)?;
         std::fs::write(dir.join(WHERE), path.to_string_lossy().as_bytes()).map_err(room)?;
         // (its final name last: when it's there, it's whole)
