@@ -40,6 +40,9 @@ pub struct Album {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Library {
     pub folders: Vec<PathBuf>,
+    /// Single songs that aren't in one of the folders: the ones a phone says it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PathBuf>,
     pub tracks: Vec<Track>,
 }
 
@@ -215,6 +218,103 @@ pub fn edit_tags(path: &Path, edit: &TagEdit) -> Result<(), String> {
     done
 }
 
+/// [`edit_tags`] for a song that can't be swapped for another file, only written over: on
+/// phones other apps' songs are like that. `put` writes a file's contents into the song.
+///
+/// The new version is finished and checked first, in `safe` (a folder of Sono's own), next to a
+/// copy of the song as it was. If the writing goes wrong the copy goes back in. If Sono gets
+/// stopped halfway, the copy is still there, and [`put_back`] mends the song next time.
+pub fn edit_tags_through(path: &Path, edit: &TagEdit, safe: &Path, put: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    let dir = safe.join(id_of(&path.to_string_lossy()));
+    if dir.join(WAS).exists() {
+        // stopped halfway the last time: start from the whole song, not the broken one
+        restore(&dir, path, put)?;
+    }
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let new = dir.join(format!("new.{ext}"));
+    let ready = (|| {
+        let room = |e: std::io::Error| format!("couldn't make a safe copy first ({e})");
+        std::fs::create_dir_all(&dir).map_err(room)?;
+        std::fs::copy(path, &new).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "the file isn't there any more".into() } else { room(e) })?;
+        let old = dir.join("old.part");
+        std::fs::copy(&new, &old).and_then(|_| std::fs::File::open(&old)?.sync_all()).map_err(room)?;
+        edit_tags(&new, edit)?;
+        std::fs::write(dir.join(WHERE), path.to_string_lossy().as_bytes()).map_err(room)?;
+        // (its final name last: when it's there, it's whole)
+        std::fs::rename(&old, dir.join(WAS)).map_err(room)
+    })();
+    if let Err(e) = ready {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    match put(&new).and_then(|_| same(&new, path)) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Ok(())
+        }
+        Err(e) if same(&dir.join(WAS), path).is_ok() => {
+            // it never got as far as changing anything
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
+        Err(e) => {
+            restore(&dir, path, put)?;
+            Err(format!("{e}, so the song was left as it was"))
+        }
+    }
+}
+
+/// In each song's safe folder: the song as it was, and the path it belongs to.
+const WAS: &str = "song-as-it-was";
+const WHERE: &str = "where";
+
+/// Songs an edit was stopped in the middle of, that need [`put_back`].
+pub fn half_written(safe: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(safe) else { return vec![] };
+    rd.flatten()
+        .filter(|d| d.path().join(WAS).exists())
+        .filter_map(|d| std::fs::read_to_string(d.path().join(WHERE)).ok().map(PathBuf::from))
+        .collect()
+}
+
+/// Put a half-written song back the way it was.
+pub fn put_back(path: &Path, safe: &Path, put: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    restore(&safe.join(id_of(&path.to_string_lossy())), path, put)
+}
+
+fn restore(dir: &Path, path: &Path, put: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    let was = dir.join(WAS);
+    if same(&was, path).is_err() {
+        put(&was)
+            .and_then(|_| same(&was, path))
+            .map_err(|e| format!("{e}. Sono kept a whole copy and will put it back the next time it opens"))?;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// Whether two files hold exactly the same bytes.
+fn same(a: &Path, b: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let differ = || "the song didn't take the new info".to_string();
+    let open = |p: &Path| std::fs::File::open(p).map_err(|e| format!("couldn't read the song back ({e})"));
+    let (mut a, mut b) = (open(a)?, open(b)?);
+    if a.metadata().map(|m| m.len()).ok() != b.metadata().map(|m| m.len()).ok() {
+        return Err(differ());
+    }
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let n = a.read(&mut x).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        b.read_exact(&mut y[..n]).map_err(|_| differ())?;
+        if x[..n] != y[..n] {
+            return Err(differ());
+        }
+    }
+}
+
 /// Read tags for many files, spread over the machine's cores. Keeps the input order.
 fn read_all(paths: &[PathBuf]) -> Vec<Track> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
@@ -239,6 +339,7 @@ impl Library {
             // to library.json; one such file used to stop a whole folder from being added
             .filter(|e| e.file_type().is_file() && is_audio_path(e.path()) && e.path().to_str().is_some())
             .map(|e| e.into_path())
+            .chain(self.files.iter().filter(|p| p.is_file()).cloned())
             .collect();
         // folders inside folders you've added find the same files twice: keep each once
         let mut seen = std::collections::HashSet::new();
@@ -247,13 +348,35 @@ impl Library {
         self.sort();
     }
 
+    /// The phone's own songs, as it lists them now: new ones come in, ones that are gone drop
+    /// out, and the rest aren't read again. Returns whether anything changed.
+    pub fn set_files(&mut self, files: Vec<PathBuf>) -> bool {
+        let files: Vec<PathBuf> = files.into_iter().filter(|p| is_audio_path(p)).collect();
+        let was: std::collections::HashSet<PathBuf> = std::mem::take(&mut self.files).into_iter().collect();
+        let now: std::collections::HashSet<&PathBuf> = files.iter().collect();
+        let have = self.tracks.len();
+        self.tracks.retain(|t| !was.contains(&t.path) || now.contains(&t.path));
+        let known: std::collections::HashSet<&PathBuf> = self.tracks.iter().map(|t| &t.path).collect();
+        let new: Vec<PathBuf> = files.iter().filter(|p| !known.contains(p) && p.is_file()).cloned().collect();
+        let changed = !new.is_empty() || self.tracks.len() != have;
+        self.tracks.extend(read_all(&new));
+        self.files = files;
+        self.sort();
+        changed
+    }
+
     /// Change the tags of these songs, in their files and here. Returns how many changed, and
     /// (title, why) for each one that couldn't be.
     pub fn edit_tags(&mut self, ids: &[String], edit: &TagEdit) -> (usize, Vec<(String, String)>) {
+        self.edit_tags_with(ids, |p| edit_tags(p, edit))
+    }
+
+    /// [`Library::edit_tags`], with `write` changing each file.
+    pub fn edit_tags_with(&mut self, ids: &[String], mut write: impl FnMut(&Path) -> Result<(), String>) -> (usize, Vec<(String, String)>) {
         let want: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         let (mut done, mut failed) = (0, vec![]);
         for t in self.tracks.iter_mut().filter(|t| want.contains(t.id.as_str())) {
-            match edit_tags(&t.path, edit) {
+            match write(&t.path) {
                 Ok(()) => {
                     *t = read_track(&t.path);
                     done += 1;
@@ -460,11 +583,74 @@ mod tests {
         let good = song(&dir, "good.wav");
         let bad = dir.join("bad.mp3");
         std::fs::write(&bad, b"not really music").unwrap();
-        let mut lib = Library { folders: vec![dir.clone()], tracks: vec![read_track(&good), read_track(&bad), read_track(&dir.join("gone.wav"))] };
+        let mut lib = Library { folders: vec![dir.clone()], files: vec![], tracks: vec![read_track(&good), read_track(&bad), read_track(&dir.join("gone.wav"))] };
         let ids: Vec<String> = lib.tracks.iter().map(|t| t.id.clone()).collect();
         let (done, failed) = lib.edit_tags(&ids, &TagEdit { album: Some("New".into()), ..Default::default() });
         assert_eq!((done, failed.len()), (1, 2));
         assert_eq!(std::fs::read(&bad).unwrap(), b"not really music");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A phone's song: writing over it is the only way to change it.
+    #[test]
+    fn a_phones_own_song_is_written_over_or_left_whole() {
+        let dir = std::env::temp_dir().join(format!("sono-through-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, safe) = (song(&dir, "a.wav"), dir.join("safe"));
+        let was = std::fs::read(&p).unwrap();
+        let sound = crate::audio::decode(&p).unwrap().samples;
+        let edit = TagEdit { artist: Some("Mira Vale".into()), ..Default::default() };
+        let empty = |d: &Path| std::fs::read_dir(d).map_or(0, |r| r.count()) == 0;
+
+        // the writing stops halfway once: the song goes back to how it was
+        let mut tries = 0;
+        let mut flaky = |from: &Path| {
+            tries += 1;
+            let b = std::fs::read(from).unwrap();
+            let n = if tries == 1 { b.len() / 2 } else { b.len() };
+            std::fs::write(&p, &b[..n]).map_err(|e| e.to_string())
+        };
+        assert!(edit_tags_through(&p, &edit, &safe, &mut flaky).unwrap_err().contains("left as it was"));
+        assert_eq!(std::fs::read(&p).unwrap(), was);
+        assert!(empty(&safe) && half_written(&safe).is_empty());
+
+        // it can't be put back either (Sono was stopped): the whole copy waits for next time
+        let mut dead = |from: &Path| std::fs::write(&p, &std::fs::read(from).unwrap()[..100]).map_err(|e| e.to_string());
+        assert!(edit_tags_through(&p, &edit, &safe, &mut dead).unwrap_err().contains("next time"));
+        assert_eq!(half_written(&safe), std::slice::from_ref(&p));
+        let mut good = |from: &Path| std::fs::copy(from, &p).map(|_| ()).map_err(|e| e.to_string());
+        put_back(&p, &safe, &mut good).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), was);
+        assert!(half_written(&safe).is_empty());
+
+        // not allowed to write at all
+        assert_eq!(edit_tags_through(&p, &edit, &safe, &mut |_| Err("no".into())), Err("no".into()));
+        assert_eq!(std::fs::read(&p).unwrap(), was);
+
+        edit_tags_through(&p, &edit, &safe, &mut good).unwrap();
+        assert_eq!(read_track(&p).artist, "Mira Vale");
+        assert_eq!(crate::audio::decode(&p).unwrap().samples, sound);
+        assert!(empty(&safe));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_phones_songs_come_and_go() {
+        let dir = std::env::temp_dir().join(format!("sono-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("own")).unwrap();
+        let (a, b, own) = (song(&dir, "a.wav"), song(&dir, "b.wav"), song(&dir.join("own"), "c.wav"));
+        let mut lib = Library::default();
+        lib.add_folder(dir.join("own"));
+        assert!(lib.set_files(vec![a.clone(), dir.join("voice.txt")]));
+        assert_eq!(lib.tracks.len(), 2);
+        assert!(!lib.set_files(vec![a.clone()]), "nothing new");
+        assert!(lib.set_files(vec![b.clone()]));
+        let mut paths: Vec<_> = lib.tracks.iter().map(|t| t.path.clone()).collect();
+        paths.sort();
+        assert_eq!(paths, [b, own], "songs in Sono's own folder stay");
+        lib.scan();
+        assert_eq!(lib.tracks.len(), 2, "a rescan finds them too");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -520,7 +706,7 @@ mod tests {
             let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.wav");
             crate::audio::write_wav(&inner.join(odd), &a, 16).unwrap();
         }
-        let mut lib = Library { folders: vec![dir.clone(), inner.clone()], tracks: vec![] };
+        let mut lib = Library { folders: vec![dir.clone(), inner.clone()], files: vec![], tracks: vec![] };
         lib.scan();
         assert_eq!(lib.tracks.len(), 2, "each file once, and the unreadable name left out");
         lib.save(&dir.join("lib.json")).expect("saves despite the odd name");
@@ -544,7 +730,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sono-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("library.json");
-        let big = Library { folders: (0..2000).map(|i| PathBuf::from(format!("/music/{i}"))).collect(), tracks: vec![] };
+        let big = Library { folders: (0..2000).map(|i| PathBuf::from(format!("/music/{i}"))).collect(), files: vec![], tracks: vec![] };
         std::thread::scope(|sc| {
             for _ in 0..4 {
                 sc.spawn(|| big.save(&f).unwrap());
@@ -570,7 +756,7 @@ mod tests {
             year: None,
             duration: 1.0,
         };
-        let lib = Library { folders: vec![], tracks: vec![t("a"), t("b"), t("c")] };
+        let lib = Library { folders: vec![], files: vec![], tracks: vec![t("a"), t("b"), t("c")] };
         let ids: Vec<String> = ["c", "zzz", "a"].iter().map(|s| s.to_string()).collect();
         let got: Vec<&str> = lib.tracks_by_ids(&ids).iter().map(|t| t.id.as_str()).collect();
         assert_eq!(got, ["c", "a"]);
@@ -594,6 +780,7 @@ mod tests {
         // folders that don't exist on disk: a rescan would empty the list, a filter won't
         let mut lib = Library {
             folders: vec![PathBuf::from("/nope/a"), PathBuf::from("/nope/b")],
+            files: vec![],
             tracks: vec![t("/nope/a/1.mp3"), t("/nope/b/2.mp3"), t("/nope/ab/3.mp3")],
         };
         lib.remove_folder(Path::new("/nope/a"));
