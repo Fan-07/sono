@@ -248,6 +248,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: ffmpeg, to make songs to edit and read them back
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg)
+
       - name: Try it on an Android 14 phone
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -262,6 +265,7 @@ jobs:
           script: |
             bash .github/scripts/android-smoke.sh out/Sono-x86_64.apk
             PKG=io.github.fan07.sono.offline OUT=out/phone-test/offline bash .github/scripts/android-smoke.sh out/Sono-Offline-x86_64.apk
+            python3 .github/scripts/android-edit.py out/phone-test/edit
 
       - uses: actions/upload-artifact@v4
         if: always()
