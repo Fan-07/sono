@@ -1,5 +1,7 @@
 <script lang="ts">
   // Edit a playlist's name, description and picture. Also where it's deleted.
+  import { fade } from "svelte/transition";
+  import { out as gone } from "./motion";
   import type { Playlist } from "./webapi";
   import { web, squareImage } from "./web.svelte";
   import { app } from "./store.svelte";
@@ -58,7 +60,7 @@
 <svelte:window onkeydown={key} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="scrim" onclick={onclose}>
+<div class="scrim" out:fade={gone()} onclick={onclose}>
   <div role="dialog" aria-label="Edit playlist" tabindex="-1" onclick={(e) => e.stopPropagation()}>
   <form class="sheet" onsubmit={(e) => { e.preventDefault(); save(); }}>
     <h2>{playlist.id ? "Edit playlist" : "New playlist"}</h2>
@@ -91,11 +93,12 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 70; animation: fade 160ms var(--ease); }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 70; animation: fade-in 160ms var(--ease); }
   .sheet {
     width: min(620px, 92vw); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 20px;
     background: var(--surface-2); border-radius: var(--r-l); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / 0.35);
-    padding: 26px 28px 22px; animation: pop 200ms var(--ease-out);
+    padding: 26px 28px 22px; animation: pop-in var(--spring-time) var(--spring);
+    --from-y: 16px;
   }
   h2 { margin: 0; font-size: 22px; font-weight: 600; }
   .top { display: flex; gap: 22px; }
@@ -112,7 +115,5 @@
   .btns { display: flex; gap: 8px; align-items: center; }
   .grow { flex: 1; }
   .danger { color: var(--red); }
-  @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
   @media (max-width: 640px) { .top { flex-direction: column; } }
 </style>
