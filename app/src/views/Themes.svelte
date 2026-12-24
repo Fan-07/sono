@@ -239,6 +239,39 @@
     </button>
   </div>
 
+  <!-- whole versions -->
+  <div class="group" id="t-versions">
+    <div class="head">
+      <div>
+        <h2>Ready-made versions</h2>
+        <p class="note">One tap changes how all of Sono is set up. Your colours stay, and you can go back any time.</p>
+      </div>
+    </div>
+    {#each skin.versions as v (v.id)}
+      {@const on = skin.isVersion(v)}
+      <div class="version" class:on>
+        <span class="phone" aria-hidden="true">
+          <i class="pt"></i>
+          <span class="pg"><i></i><i></i><i></i><i></i></span>
+          <span class="pb"><i></i></span>
+        </span>
+        <div class="vtext">
+          <strong>{v.name}</strong>
+          <p class="note">{v.hint}</p>
+          <span class="points">{#each v.points as p}<span>{p}</span>{/each}</span>
+        </div>
+        <div class="vbtns">
+          {#if on}
+            <button class="btn tonal" onclick={leaveVersion}><Icon name="reset" size={18} />Go back</button>
+          {:else}
+            <button class="btn" onclick={() => useVersion(v)}>Use it</button>
+            {#if s.before}<button class="btn tonal small" onclick={leaveVersion}>Undo it all</button>{/if}
+          {/if}
+        </div>
+      </div>
+    {/each}
+  </div>
+
   <!-- presets -->
   <div class="group" id="t-preset">
     {@render head("Preset themes", "preset", "Pick one to start from. Changes below build on top of it.")}
