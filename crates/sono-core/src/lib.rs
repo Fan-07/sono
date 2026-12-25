@@ -31,4 +31,5 @@ pub enum Error {
 pub mod engine;
 pub mod library;
 pub mod online;
+pub mod ytm;
 pub mod colormap;

@@ -25,9 +25,9 @@ use crate::update::curl;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct WebTrack {
-    /// "audius:abc", "archive:item/file.mp3", "jamendo:123": unique across sources.
+    /// "ytm:abc", "audius:abc", "archive:item/file.mp3", "jamendo:123": unique across sources.
     pub id: String,
-    /// "audius", "archive" or "jamendo".
+    /// "ytm", "audius", "archive" or "jamendo".
     pub source: String,
     pub title: String,
     pub artist: String,
@@ -36,7 +36,7 @@ pub struct WebTrack {
     pub duration: f64,
     /// Cover art.
     pub art: Option<String>,
-    /// Where the audio is.
+    /// Where the audio is (for `ytm`, a stable `"ytm:<videoId>"` marker resolved on demand).
     pub stream: String,
     /// Whether the artist allows keeping a copy.
     pub downloadable: bool,
@@ -45,6 +45,9 @@ pub struct WebTrack {
     /// The song's page on its source, to credit the artist.
     pub page: Option<String>,
     pub genre: Option<String>,
+    /// Optional browse ids so the UI can jump to the album or artist page.
+    pub album_id: Option<String>,
+    pub artist_id: Option<String>,
 }
 
 /// Keys for sources that need one.
@@ -103,12 +106,17 @@ fn get_json(url: &str) -> Result<Value, String> {
 /// Download `url` to `to`, through a temporary file so a half-finished download never
 /// looks like a song.
 pub fn download(url: &str, to: &Path) -> Result<(), String> {
+    download_with_ua(url, to, UA)
+}
+
+/// Download `url` to `to` with an explicit `User-Agent` (needed for InnerTube streams).
+pub fn download_with_ua(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
     }
     let tmp = to.with_extension("part");
     let ok = curl()
-        .args(["-fsSL", "--max-time", "600", "--retry", "2", "-A", UA, "-o"])
+        .args(["-fsSL", "--max-time", "600", "--retry", "2", "-A", user_agent, "-o"])
         .arg(&tmp)
         .arg(url)
         .status()
@@ -187,6 +195,8 @@ pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
         license: None,
         page: (!permalink.is_empty()).then(|| format!("https://audius.co{permalink}")),
         genre: Some(s(&t["genre"])).filter(|g| !g.is_empty()),
+        album_id: None,
+        artist_id: None,
     })
 }
 
@@ -301,6 +311,8 @@ pub fn archive_tracks(item: &Value, meta: &Value) -> Vec<WebTrack> {
                 license: license.clone(),
                 page: Some(format!("https://archive.org/details/{}", enc(&id))),
                 genre: None,
+                album_id: None,
+                artist_id: None,
             },
         ));
     }
@@ -362,6 +374,8 @@ pub fn jamendo_track(t: &Value) -> Option<WebTrack> {
         license: Some(s(&t["license_ccurl"])).filter(|l| !l.is_empty()),
         page: Some(s(&t["shareurl"])).filter(|l| !l.is_empty()),
         genre: Some(s(genres)).filter(|g| !g.is_empty()),
+        album_id: None,
+        artist_id: None,
     })
 }
 
@@ -387,10 +401,16 @@ pub fn jamendo_tags(key: &str, tags: &[String], limit: usize) -> Result<Vec<WebT
 
 // ---------------------------------------------------------------- search & suggestions
 
+fn default_true() -> bool {
+    true
+}
+
 /// Which sources a search should ask.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Sources {
+    #[serde(default = "default_true")]
+    pub ytm: bool,
     pub audius: bool,
     pub archive: bool,
     pub jamendo: bool,
@@ -398,7 +418,7 @@ pub struct Sources {
 
 impl Sources {
     pub fn all() -> Sources {
-        Sources { audius: true, archive: true, jamendo: true }
+        Sources { ytm: true, audius: true, archive: true, jamendo: true }
     }
 }
 
@@ -418,6 +438,9 @@ pub fn search(query: &str, sources: &Sources, keys: &Keys) -> Found {
         return Found::default();
     }
     let mut jobs: Vec<Job> = Vec::new();
+    if sources.ytm {
+        jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(query, 30))));
+    }
     if sources.audius {
         jobs.push(("Audius", Box::new(move || audius_search(query, 30))));
     }
@@ -497,9 +520,12 @@ pub fn suggest(taste: &[String], keys: &Keys) -> Found {
     let taste: Vec<String> = taste.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(8).collect();
     let mut jobs: Vec<Job> = Vec::new();
     if taste.is_empty() {
+        jobs.push(("YouTube Music", Box::new(|| crate::ytm::home_songs())));
         jobs.push(("Audius", Box::new(|| audius_trending(None))));
     }
     for word in &taste {
+        let w = word.clone();
+        jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(&w, 15))));
         match audius_genre(word) {
             Some(g) => jobs.push(("Audius", Box::new(move || audius_trending(Some(g)).map(|l| l.into_iter().take(15).collect())))),
             None => jobs.push(("Audius", Box::new(move || audius_search(word, 12)))),
@@ -585,12 +611,18 @@ pub fn best_match(want_title: &str, want_artist: &str, found: &[WebTrack]) -> Op
     best.filter(|(sc, _)| *sc >= need).map(|(_, t)| t.clone())
 }
 
-/// Look one song up on the free sources.
+/// Look one song up online, preferring YouTube Music (full global catalog, matching Convx),
+/// then falling back to Audius and Jamendo.
 pub fn find_free(title: &str, artist: &str, keys: &Keys) -> Option<WebTrack> {
     let q = format!("{} {}", norm(artist), norm(title));
     let q = q.trim();
     if q.is_empty() {
         return None;
+    }
+    if let Ok(found) = crate::ytm::search_songs(q, 10)
+        && let Some(t) = best_match(title, artist, &found)
+    {
+        return Some(t);
     }
     if let Ok(found) = audius_search(q, 10)
         && let Some(t) = best_match(title, artist, &found)
@@ -614,6 +646,9 @@ pub struct Wanted {
     pub title: String,
     pub artist: String,
     pub duration: f64,
+    /// When imported from YouTube Music, we already have the exact track.
+    #[serde(default)]
+    pub track: Option<WebTrack>,
 }
 
 /// A playlist read from a link or from pasted text, before its songs are looked up.
@@ -664,7 +699,7 @@ pub fn parse_text_list(text: &str) -> Vec<Wanted> {
                 let title = r.get(ti)?.trim().to_string();
                 let artist = ai.and_then(|i| r.get(i)).map(|a| a.split([',', ';']).next().unwrap_or("").trim().to_string()).unwrap_or_default();
                 let duration = di.and_then(|i| r.get(i)).and_then(|d| d.trim().parse::<f64>().ok()).map_or(0.0, |ms| ms / 1000.0);
-                (!title.is_empty()).then_some(Wanted { title, artist, duration })
+                (!title.is_empty()).then_some(Wanted { title, artist, duration, track: None })
             })
             .collect();
     }
@@ -698,16 +733,16 @@ pub fn split_artist_title(text: &str, fallback_artist: &str) -> Wanted {
             && !a.trim().is_empty()
             && !t.trim().is_empty()
         {
-            return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0 };
+            return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0, track: None };
         }
     }
     if let Some((t, a)) = clean.rsplit_once(" by ")
         && !t.trim().is_empty()
         && !a.trim().is_empty()
     {
-        return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0 };
+        return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0, track: None };
     }
-    Wanted { title: clean.trim().to_string(), artist: fallback_artist.trim().to_string(), duration: 0.0 }
+    Wanted { title: clean.trim().to_string(), artist: fallback_artist.trim().to_string(), duration: 0.0, track: None }
 }
 
 fn strip_video_words(text: &str) -> String {
@@ -764,6 +799,7 @@ pub fn parse_spotify_embed(html: &str) -> Option<Imported> {
             title: s(&t["title"]),
             artist: s(&t["subtitle"]).split(',').next().unwrap_or("").trim().replace('\u{a0}', " "),
             duration: f(&t["duration"]) / 1000.0,
+            track: None,
         })
         .filter(|w| !w.title.is_empty())
         .collect();
@@ -803,6 +839,17 @@ pub fn youtube_list_id(link: &str) -> Option<String> {
 
 fn youtube(link: &str) -> Result<Imported, String> {
     let id = youtube_list_id(link).ok_or("that YouTube link isn't a playlist (it needs a list=… part)")?;
+    // Prefer InnerTube browse so every track carries its exact playable videoId.
+    if let Ok(pl) = crate::ytm::browse_playlist(&id)
+        && !pl.tracks.is_empty()
+    {
+        let songs = pl
+            .tracks
+            .into_iter()
+            .map(|t| Wanted { title: t.title.clone(), artist: t.artist.clone(), duration: t.duration, track: Some(t) })
+            .collect();
+        return Ok(Imported { name: pl.title, picture: pl.art, songs });
+    }
     let page = get(
         &format!("https://www.youtube.com/playlist?list={}&hl=en", enc(&id)),
         // skip the cookie consent page shown in some countries
@@ -870,13 +917,14 @@ fn json_prefix(text: &str) -> Option<Value> {
 
 // ---------------------------------------------------------------- saving
 
-/// A file name that's safe on every system: "Artist - Title.mp3".
+/// A file name that's safe on every system: "Artist - Title.mp3" (or ".m4a" for YouTube Music).
 pub fn file_name_for(t: &WebTrack) -> String {
     let base = if t.artist.trim().is_empty() { t.title.clone() } else { format!("{} - {}", t.artist.trim(), t.title.trim()) };
     let clean: String = base.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
-    format!("{}.mp3", if clean.is_empty() { "song" } else { &clean })
+    let ext = if t.source == "ytm" { "m4a" } else { "mp3" };
+    format!("{}.{ext}", if clean.is_empty() { "song" } else { &clean })
 }
 
 /// Write title, artist, album (and the cover, when given) into a downloaded file, so it
@@ -1040,7 +1088,7 @@ mod tests {
     fn reads_csv_exports() {
         let csv = "\"Track URI\",\"Track Name\",\"Artist Name(s)\",\"Duration (ms)\"\n\"spotify:track:1\",\"Hello, World\",\"Ann, Bob\",\"201000\"\n";
         let l = parse_text_list(csv);
-        assert_eq!(l, vec![Wanted { title: "Hello, World".into(), artist: "Ann".into(), duration: 201.0 }]);
+        assert_eq!(l, vec![Wanted { title: "Hello, World".into(), artist: "Ann".into(), duration: 201.0, track: None }]);
     }
 
     #[test]
@@ -1074,7 +1122,7 @@ mod tests {
         let p = parse_spotify_embed(&html).unwrap();
         assert_eq!(p.name, "Chill Hits");
         assert_eq!(p.picture.as_deref(), Some("https://i.scdn.co/image/abc"));
-        assert_eq!(p.songs[0], Wanted { title: "Sunflower".into(), artist: "Post Malone".into(), duration: 158.0 });
+        assert_eq!(p.songs[0], Wanted { title: "Sunflower".into(), artist: "Post Malone".into(), duration: 158.0, track: None });
         assert_eq!(p.songs.len(), 2);
         assert!(parse_spotify_embed("<html>nothing</html>").is_none());
     }
@@ -1110,5 +1158,16 @@ mod tests {
         assert_eq!(file_name_for(&wt("What? / Why", "AC/DC", true)), "AC_DC - What_ _ Why.mp3");
         assert_eq!(file_name_for(&wt("Solo", "", true)), "Solo.mp3");
         assert_eq!(file_name_for(&wt("...", "", true)), "song.mp3");
+        let ytm = WebTrack { source: "ytm".into(), ..wt("Blinding Lights", "The Weeknd", true) };
+        assert_eq!(file_name_for(&ytm), "The Weeknd - Blinding Lights.m4a");
+    }
+
+    #[test]
+    fn sources_default_enables_ytm() {
+        let s: Sources = serde_json::from_str(r#"{"audius":true,"archive":true,"jamendo":false}"#).unwrap();
+        assert!(s.ytm);
+        assert!(s.audius);
+        assert!(s.archive);
+        assert!(!s.jamendo);
     }
 }

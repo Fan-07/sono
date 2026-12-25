@@ -82,14 +82,14 @@ Six places, all in the rail on the left. Nothing important is hidden in menus.
 |---|---|
 | **Listen** | what's playing, the visualizer, the wiggly progress bar, Up next. drop files anywhere to play them |
 | **Library** | add a music folder once and Sono sorts it into albums (it only reads, nothing gets moved). right-click a song for **Play next** / **Add to queue** |
-| **Discover** | the free public library. search for anything and play it, or download it for free (where the artist allows it; most do). put a few words in **Your taste** (like `lofi, jazz, Bonobo`) and **For you** picks songs to match |
+| **Discover** | search and browse the global catalog across **songs, albums, artists, and playlists**, with full-length playback and downloads. put a few words in **Your taste** (like `lofi, jazz, The Weeknd`) and **For you** picks songs to match |
 | **Playlists** | make playlists with a name, an emoji or your own picture, and a description. mix your own files with songs from Discover, drag to reorder. **Import** turns a public Spotify or YouTube Music playlist link (or a pasted list of songs) into a Sono playlist |
 | **Cipher** | **Hide**: pick a song, write a message, save. **Reveal**: open a song and see what's in it |
 | **Settings** | light / dark / follow the system, your music folders, whether `sono` is installed |
 
 <p align="center"><img src="docs/cipher.png" width="820" alt="The Cipher screen: a spectrogram with four hidden copies outlined in red, and the revealed message"></p>
 
-**Where the free music comes from:** [Audius](https://audius.co) (artists upload their own music to stream free), the [Internet Archive](https://archive.org/details/audio) (Creative Commons and public-domain music, plus live recordings from bands that allow taping) and, if you paste a free key in Discover's settings, [Jamendo](https://www.jamendo.com) (Creative Commons). No ads, no account. Imported Spotify/YouTube playlists are only read as a list of song names: each song is then looked up on those free libraries, and nothing is ever taken from Spotify or YouTube themselves. So a big-label hit usually won't be found (it isn't free anywhere); it stays in the playlist greyed out, and **Find missing** looks again later. Downloads land in `Music/Sono` and show up in your Library.
+**Where the music comes from:** [YouTube Music](https://music.youtube.com) via InnerTube (the same catalog and client approach used by [Convx](https://github.com/cosmictaserdev-creator/Convx)) gives full-length tracks across songs, albums, artists, and playlists, with no account or API key needed. Stream URLs are resolved fresh when you play and checked past the first 1.5 MB so short previews or capped streams are skipped; if YouTube bot-gates or caps direct clients on your network, Sono falls back to [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) when it's installed. Alongside that, Sono still searches [Audius](https://audius.co), the [Internet Archive](https://archive.org/details/audio), and (with a free key in Discover's settings) [Jamendo](https://www.jamendo.com) — you can toggle any source in Discover's settings. Imported Spotify and YouTube Music playlists match directly against YouTube Music first (falling back to Audius and Jamendo), and anything still unmatched stays listed so **Find missing** can retry later. Downloads land in `Music/Sono` (`.m4a` for YouTube Music, `.mp3` for the other sources) and show up in your Library.
 
 Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout). Close it and it reopens on the same song, same spot, paused. And if a song you're playing has a message hidden in it, a little red dot shows up saying so. click it to go read it.
 
@@ -139,7 +139,7 @@ Roughly 4 KB fits per minute of music, so texts are easy, files need to be small
 
 This part is for working on Sono's code. To just use Sono, the install command above is much quicker: building from source compiles a few hundred libraries, takes 5+ minutes, and leaves several GB in `target/` (`cargo clean` frees it).
 
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+. On Linux you also need the WebKit and ALSA dev packages (`sudo apt install libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev`, or `webkit2gtk-4.1 alsa-lib` on Arch). On Windows you need the "Desktop development with C++" part of Visual Studio Build Tools.
+You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+. On Linux you also need the WebKit and ALSA dev packages (`sudo apt install libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev`, or `webkit2gtk-4.1 alsa-lib` on Arch). On Windows you need the "Desktop development with C++" part of Visual Studio Build Tools. For YouTube Music playback on networks where direct InnerTube streams are bot-gated or capped, install [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) too (optional otherwise).
 
 ```sh
 git clone https://github.com/Fan-07/sono && cd sono/app
