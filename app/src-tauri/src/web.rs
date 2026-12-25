@@ -1044,10 +1044,8 @@ fn full_version(web: &WebState, t: &WebTrack, keys: &Keys) -> Option<WebTrack> {
     if !t.preview && !t.stream.is_empty() {
         return Some(t.clone());
     }
-    if let Some(known) = web.full_copies.lock().unwrap().get(&t.id)
-        && let Some(found) = known
-    {
-        return Some(found.clone());
+    if let Some(known) = web.full_copies.lock().unwrap().get(&t.id) {
+        return known.clone();
     }
     let want = online::Wanted { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, isrc: t.isrc.clone() };
     let full = online::find_free(&want, keys).map(|(f, _)| sono_core::catalog::adopt(t, f));
