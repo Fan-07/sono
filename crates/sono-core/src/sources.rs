@@ -101,6 +101,7 @@ pub fn plain_query(want: &Want) -> String {
 
 // ---------------------------------------------------------------- the free libraries
 
+pub struct YouTubeMusic;
 pub struct Audius;
 pub struct Openverse;
 pub struct CcMixter;
@@ -110,6 +111,27 @@ pub struct Jamendo {
 }
 /// Deezer's catalog (with Apple's as its backup): who's who, and previews.
 pub struct Catalog;
+
+impl MusicSource for YouTubeMusic {
+    fn id(&self) -> &'static str {
+        "ytm"
+    }
+    fn name(&self) -> &'static str {
+        "YouTube Music"
+    }
+    fn kind(&self) -> Kind {
+        Kind::Free
+    }
+    fn search(&self, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+        crate::ytm::search_songs(query, limit)
+    }
+    fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
+        if t.stream.is_empty() {
+            return Err("this song has nothing to play".into());
+        }
+        Ok(Playable::Full(t.stream.clone()))
+    }
+}
 
 impl MusicSource for Audius {
     fn id(&self) -> &'static str {
@@ -231,10 +253,10 @@ impl MusicSource for Catalog {
     }
 }
 
-/// The libraries with full, free songs, in the order to ask them when looking for one
-/// song: the quick ones first, the Internet Archive (which opens whole albums) last.
+/// The libraries with full songs, in the order to ask them when looking for one song:
+/// YouTube Music first (full global catalog, matching Convx), then the free libraries.
 pub fn free_sources(keys: &Keys) -> Vec<Box<dyn MusicSource>> {
-    let mut all: Vec<Box<dyn MusicSource>> = vec![Box::new(Audius), Box::new(Openverse)];
+    let mut all: Vec<Box<dyn MusicSource>> = vec![Box::new(YouTubeMusic), Box::new(Audius), Box::new(Openverse)];
     if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         all.push(Box::new(Jamendo { key: k.to_string() }));
     }
@@ -284,7 +306,7 @@ mod tests {
     fn sources_are_tried_yours_then_free_then_catalog() {
         let keys = Keys { jamendo: Some(" k ".into()) };
         let ids: Vec<&str> = free_sources(&keys).iter().map(|s| s.id()).collect();
-        assert_eq!(ids, ["audius", "openverse", "jamendo", "ccmixter", "archive"]);
+        assert_eq!(ids, ["ytm", "audius", "openverse", "jamendo", "ccmixter", "archive"]);
         assert!(!free_sources(&Keys::default()).iter().any(|s| s.id() == "jamendo"), "no key, no Jamendo");
         let kinds: Vec<Kind> = all_sources(&keys).iter().map(|s| s.kind()).collect();
         assert!(kinds.is_sorted());

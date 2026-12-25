@@ -408,6 +408,7 @@ pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec
 
 fn source_name(s: &str) -> &str {
     match s {
+        "ytm" => "YouTube Music",
         "audius" => "Audius",
         "archive" => "Internet Archive",
         "jamendo" => "Jamendo",
@@ -819,7 +820,7 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
 }
 
 /// How many of a search's previews to look for full copies of, best first.
-const UPGRADE_TOP: usize = 6;
+const UPGRADE_TOP: usize = 20;
 
 /// Look on the free libraries for full copies of the best few previews among `shown`, a
 /// few at a time, calling `found` each time one turns up. Stops when `current` says a newer
@@ -959,10 +960,26 @@ pub fn web_open(url: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
-    let items: Vec<QItem> = {
-        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
-        tracks.iter().map(|t| play_item(&st, &web, t)).collect()
-    };
+    let items: Vec<QItem> = blocking({
+        let app = app.clone();
+        move || {
+            let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+            let keys = web.keys.lock().unwrap().clone();
+            Ok(tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    if i == start && t.preview && t.mine.is_none() && crate::connection::check(&app)
+                        && let Some(full) = full_version(&web, t, &keys)
+                    {
+                        return web_qitem(&web, &full);
+                    }
+                    play_item(&st, &web, t)
+                })
+                .collect())
+        }
+    })
+    .await?;
     crate::commands::replace_queue(app, items, start).await
 }
 
@@ -1377,23 +1394,36 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
 pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
-    let (items, first) = {
-        let st = app.state::<AppState>();
-        let web = app.state::<WebState>();
-        let all = web.playlists.lock().unwrap();
-        let p = all.iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
-        let mut first = 0;
-        let mut items = Vec::new();
-        for (i, it) in p.items.iter().enumerate() {
-            if let Some(q) = playable(&st, &web, it) {
-                if i < start {
-                    first += 1;
+    let (items, first) = blocking({
+        let app = app.clone();
+        move || {
+            let st = app.state::<AppState>();
+            let web = app.state::<WebState>();
+            let keys = web.keys.lock().unwrap().clone();
+            let all = web.playlists.lock().unwrap().clone();
+            let p = all.iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+            let mut first = 0;
+            let mut items = Vec::new();
+            for (i, it) in p.items.iter().enumerate() {
+                let q = if i == start && it.local.is_none() && crate::connection::check(&app)
+                    && let Some(w) = it.web.as_ref().filter(|w| w.preview && w.mine.is_none())
+                    && let Some(full) = full_version(&web, w, &keys)
+                {
+                    Some(web_qitem(&web, &full))
+                } else {
+                    playable(&st, &web, it)
+                };
+                if let Some(q) = q {
+                    if i < start {
+                        first += 1;
+                    }
+                    items.push(q);
                 }
-                items.push(q);
             }
+            Ok((items, first))
         }
-        (items, first)
-    };
+    })
+    .await?;
     if items.is_empty() {
         return Err(fail("none of these songs can play yet"));
     }

@@ -435,9 +435,9 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
         let _ = app.emit("sono://status", status(&st));
         // online songs not in the cache yet start playing as they download (and land in
-        // the cache as they go); everything else is decoded from its file
+        // the cache as they go); YouTube Music tracks download cleanly via ytm::fetch_to
         let prepared = match url.as_deref() {
-            Some(u) if !path.exists() => crate::web::stream(app, &engine, &path, u, expected),
+            Some(u) if !path.exists() && !u.starts_with(sono_core::ytm::STREAM_PREFIX) => crate::web::stream(app, &engine, &path, u, expected),
             _ => crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
         };
         if needs_web && prepared.is_ok() {

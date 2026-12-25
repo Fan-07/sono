@@ -160,6 +160,36 @@ pub fn download(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
     Err(last)
 }
 
+/// Fetch a byte range (`bytes=start-end`) without erroring on 206/416, returning
+/// `(status_code, total_length_from_content_range, body)`.
+pub fn get_range(url: &str, start: u64, end: u64, user_agent: &str, timeout: Duration) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    allowed()?;
+    let range = format!("bytes={start}-{end}");
+    let mut res = agent()
+        .get(url)
+        .header("User-Agent", user_agent)
+        .header("Range", &range)
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .call()
+        .map_err(|e| why(url, &e))?;
+    let status = res.status().as_u16();
+    let total = res
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.rsplit_once('/'))
+        .and_then(|(_, t)| t.trim().parse::<u64>().ok());
+    let body = if status == 206 || status == 200 {
+        res.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec().map_err(|e| why(url, &e))?
+    } else {
+        Vec::new()
+    };
+    Ok((status, total, body))
+}
+
 fn download_once(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
     let (mut body, _) = open(url, user_agent)?;
     let mut file = std::fs::File::create(to).map_err(|e| format!("couldn't save the song ({e})"))?;
