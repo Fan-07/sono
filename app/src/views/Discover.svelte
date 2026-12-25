@@ -20,7 +20,7 @@
   let showSources = $state(false);
   let jamendoDraft = $state("");
   // sources added later start switched on, even for someone who saved a choice before
-  let sources = $state<Sources>({ ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
+  let sources = $state<Sources>({ saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
 
   const hasJamendo = $derived(!!web.keys.jamendo?.trim());
   const query = $derived(search.query);
@@ -101,8 +101,9 @@
 
   {#if showSources}
     <div class="sources card">
-      <p class="muted">YouTube Music plays full tracks across songs, albums, artists and playlists. Turn any source off here.</p>
+      <p class="muted">JioSaavn streams 320 kbps full songs directly (even on Android). YouTube Music covers the rest of the global catalog. Turn any source off here.</p>
       <div class="chips">
+        <button class="chip" aria-pressed={sources.saavn} onclick={() => toggleSource("saavn")}>JioSaavn</button>
         <button class="chip" aria-pressed={sources.ytm} onclick={() => toggleSource("ytm")}>YouTube Music</button>
         <button class="chip" aria-pressed={sources.audius} onclick={() => toggleSource("audius")}>Audius</button>
         <button class="chip" aria-pressed={sources.openverse} onclick={() => toggleSource("openverse")} title="Openly licensed music gathered from many sites">Openverse</button>

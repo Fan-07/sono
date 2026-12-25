@@ -401,7 +401,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         if !current() {
             return Ok(()); // something newer was picked while the last try failed
         }
-        let (path, url, expected) = {
+        let (path, url, title, artist, expected) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
                 drop(q);
@@ -409,7 +409,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             }
             q.at = at;
             match q.current() {
-                Some(i) => (i.path.clone(), i.url.clone(), i.duration),
+                Some(i) => (i.path.clone(), i.url.clone(), i.title.clone(), i.artist.clone(), i.duration),
                 None => {
                     drop(q);
                     return give_up(last_err, offline_skips);
@@ -435,10 +435,11 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
         let _ = app.emit("sono://status", status(&st));
         // online songs not in the cache yet start playing as they download (and land in
-        // the cache as they go); YouTube Music tracks download cleanly via ytm::fetch_to
+        // the cache as they go); YouTube Music tracks download cleanly via ytm + JioSaavn fallback
         let prepared = match url.as_deref() {
             Some(u) if !path.exists() && !u.starts_with(sono_core::ytm::STREAM_PREFIX) => crate::web::stream(app, &engine, &path, u, expected),
-            _ => crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
+            _ => crate::web::fetch_with_meta(&path, url.as_deref(), Some(&title), Some(&artist), expected)
+                .and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
         };
         if needs_web && prepared.is_ok() {
             crate::connection::worked(app);

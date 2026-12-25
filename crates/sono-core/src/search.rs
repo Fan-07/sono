@@ -526,7 +526,7 @@ fn better_copy(a: &WebTrack, b: &WebTrack) -> bool {
 /// Two copies with the same title and artist are the same recording unless their lengths
 /// say otherwise (a 7-minute live take isn't the 3-minute single).
 fn same_recording(a: &WebTrack, b: &WebTrack) -> bool {
-    a.duration <= 0.0 || b.duration <= 0.0 || (a.duration - b.duration).abs() <= 20.0
+    a.duration <= 0.0 || b.duration <= 0.0 || (a.duration - b.duration).abs() <= 30.0
 }
 
 /// Put two copies of one song together. A catalog preview and a free full copy become
@@ -606,14 +606,17 @@ pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebT
         .into_iter()
         .map(|t| {
             let mut s = score(q, &Candidate::web(&t), popularity_of(&t, &most), taste);
-            if t.canonical {
+            if t.canonical && !t.stream.is_empty() {
                 // the released song, not an upload that shares its name
-                s.score += 0.1;
+                s.score += if t.preview { 0.04 } else { 0.1 };
             }
             if t.stream.is_empty() {
-                s.score -= 0.05; // known, but nothing to play
-            } else if !t.preview {
-                s.score += 0.03; // plays in full
+                s.score -= 0.15; // known, but nothing to play
+            } else if t.preview {
+                // prefer full playable tracks over 30s previews
+                s.score -= 0.12;
+            } else {
+                s.score += 0.08; // plays in full
             }
             (t, s)
         })

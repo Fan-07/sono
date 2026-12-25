@@ -42,6 +42,8 @@ const PROBE_RANGE_BYTES: u64 = 65_536;
 /// Prefix stored in `WebTrack::stream` so expiring googlevideo URLs are never persisted.
 pub const STREAM_PREFIX: &str = "ytm:";
 
+static DIRECT_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 static PREFER_YTDLP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -570,7 +572,7 @@ fn extract_audio_candidates(player: &Value) -> Vec<Candidate> {
             let Some(url) = f["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")) else {
                 continue;
             };
-            let ext = if mime.starts_with("audio/mp4") { "m4a" } else { "m4a" };
+            let ext = "m4a";
             let bitrate = f["averageBitrate"].as_i64().or_else(|| f["bitrate"].as_i64()).unwrap_or(0);
             let content_length = f["contentLength"].as_str().and_then(|s| s.parse::<u64>().ok()).filter(|&n| n > 0);
             out.push(Candidate { url: url.to_string(), mime: mime.to_string(), bitrate, duration_ms: format_duration_ms(f), content_length, ext });
@@ -776,11 +778,13 @@ fn download_with_ytdlp(video_id: &str, to: &Path) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd
+    let mut child = cmd
         .args(["-f", "140/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", "--no-playlist", "--no-warnings", "--no-progress", "--force-overwrites", "-o"])
         .arg(&tmp)
         .arg(&url)
-        .output()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "YouTube Music blocked the direct stream; install yt-dlp to play full tracks".to_string()
@@ -788,32 +792,101 @@ fn download_with_ytdlp(video_id: &str, to: &Path) -> Result<(), String> {
                 format!("couldn't run yt-dlp ({e})")
             }
         })?;
-    if !out.status.success() || !tmp.exists() {
+    let status = loop {
+        if net::blocked() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&tmp);
+            return Err(net::BLOCKED_WHY.into());
+        }
+        match child.try_wait().map_err(|e| format!("couldn't run yt-dlp ({e})"))? {
+            Some(s) => break s,
+            None => std::thread::sleep(Duration::from_millis(60)),
+        }
+    };
+    let mut stderr = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut e, &mut stderr);
+    }
+    if !status.success() || !tmp.exists() {
         let _ = std::fs::remove_file(&tmp);
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg = err.lines().last().unwrap_or("couldn't download that song");
+        let msg = stderr.lines().last().unwrap_or("couldn't download that song");
         return Err(format!("YouTube Music couldn't fetch that song ({msg})"));
     }
     std::fs::rename(&tmp, to).map_err(|e| format!("couldn't save the song ({e})"))
 }
 
-/// Fetch a full-length YouTube Music track into `to` (direct InnerTube clients first,
-/// falling back to `yt-dlp` on desktop when direct streams are bot-gated or 1 MB-capped).
-pub fn fetch_to(video_id: &str, to: &Path) -> Result<(), String> {
+/// Try JioSaavn first as a fast direct 320kbps AAC fallback (works on Android and desktop).
+fn fetch_via_saavn(title: &str, artist: &str, duration: f64, to: &Path) -> Result<(), String> {
+    if title.trim().is_empty() || net::blocked() {
+        return Err("no title for fallback".into());
+    }
+    let want = crate::catalog::Want { title: title.into(), artist: artist.into(), duration, ..Default::default() };
+    let q = crate::sources::plain_query(&want);
+    if q.is_empty() {
+        return Err("empty fallback query".into());
+    }
+    let found = crate::saavn::search_songs(&q, 10)?;
+    let (hit, _) = crate::online::best_match(&want, &found).ok_or_else(|| "not on JioSaavn".to_string())?;
     if net::blocked() {
         return Err(net::BLOCKED_WHY.into());
     }
+    let tmp = to.with_extension("saavn.part");
+    if let Err(e) = net::download(&hit.stream, &tmp, UA_WEB) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, to).map_err(|e| format!("couldn't save the song ({e})"))
+}
+
+/// Fetch a full-length YouTube Music track into `to` (direct InnerTube clients first,
+/// falling back to JioSaavn and `yt-dlp` on desktop when direct streams are bot-gated or 1 MB-capped).
+pub fn fetch_to(video_id: &str, to: &Path) -> Result<(), String> {
+    fetch_to_with_meta(video_id, None, None, 0.0, to)
+}
+
+/// Same as `fetch_to`, with optional title/artist/duration so a blocked InnerTube stream
+/// can immediately fall back to a matching full 320kbps track on JioSaavn (even on Android).
+pub fn fetch_to_with_meta(video_id: &str, title: Option<&str>, artist: Option<&str>, duration: f64, to: &Path) -> Result<(), String> {
+    if net::blocked() {
+        return Err(net::BLOCKED_WHY.into());
+    }
+    // If direct InnerTube is already known to be bot-gated on this network, skip the slow probe loop.
+    if DIRECT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(t) = title
+            && fetch_via_saavn(t, artist.unwrap_or(""), duration, to).is_ok()
+        {
+            return Ok(());
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return download_with_ytdlp(video_id, to);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return Err("couldn't get a playable full stream on this device".into());
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if PREFER_YTDLP.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(t) = title
+            && fetch_via_saavn(t, artist.unwrap_or(""), duration, to).is_ok()
+        {
+            return Ok(());
+        }
         return download_with_ytdlp(video_id, to);
     }
-    let direct_err = match resolve_stream(video_id, None, None, None) {
+    let direct_err = match resolve_stream(video_id, title, artist, (duration > 0.0).then_some(duration)) {
         Ok(stream) => match download_stream(&stream, to) {
             Ok(()) => return Ok(()),
             Err(e) => e,
         },
         Err(e) => e,
     };
+    if !net::blocked() {
+        DIRECT_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(t) = title
+        && fetch_via_saavn(t, artist.unwrap_or(""), duration, to).is_ok()
+    {
+        return Ok(());
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     match download_with_ytdlp(video_id, to) {
         Ok(()) => {

@@ -112,8 +112,17 @@ fn get_json(url: &str) -> Result<Value, String> {
 /// Download `url` to `to`, through a temporary file so a half-finished download never
 /// looks like a song.
 pub fn download(url: &str, to: &Path) -> Result<(), String> {
+    download_with_meta(url, None, None, 0.0, to)
+}
+
+/// Same as `download`, passing song metadata so blocked YouTube Music streams can fall back
+/// to JioSaavn's direct 320 kbps AAC copy.
+pub fn download_with_meta(url: &str, title: Option<&str>, artist: Option<&str>, duration: f64, to: &Path) -> Result<(), String> {
+    if crate::net::blocked() {
+        return Err(crate::net::BLOCKED_WHY.into());
+    }
     if let Some(video_id) = url.strip_prefix(crate::ytm::STREAM_PREFIX) {
-        return crate::ytm::fetch_to(video_id, to);
+        return crate::ytm::fetch_to_with_meta(video_id, title, artist, duration, to);
     }
     let url = &crate::sources::resolve_url(url)?;
     if let Some(dir) = to.parent() {
@@ -616,6 +625,8 @@ pub fn ccmixter_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, Strin
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Sources {
     #[serde(default = "yes")]
+    pub saavn: bool,
+    #[serde(default = "yes")]
     pub ytm: bool,
     #[serde(default = "yes")]
     pub audius: bool,
@@ -641,7 +652,7 @@ impl Default for Sources {
 
 impl Sources {
     pub fn all() -> Sources {
-        Sources { ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
+        Sources { saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
     }
 }
 
@@ -674,6 +685,9 @@ fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<Liv
     let mut jobs: Vec<LiveJob> = Vec::new();
     // who's who: real artists, their real songs and how popular they are
     jobs.push(("Catalog", Box::new(move || crate::catalog::search(query).map(|f| (f.tracks, f.artists)))));
+    if sources.saavn {
+        jobs.push(("JioSaavn", Box::new(move || crate::saavn::search_songs(query, 25).map(|t| (t, Vec::new())))));
+    }
     if sources.ytm {
         jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(query, 30).map(|t| (t, Vec::new())))));
     }
@@ -831,10 +845,13 @@ pub fn suggest(taste: &[String], keys: &Keys) -> Found {
     let taste: Vec<String> = taste.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(8).collect();
     let mut jobs: Vec<Job> = Vec::new();
     if taste.is_empty() {
-        jobs.push(("YouTube Music", Box::new(|| crate::ytm::home_songs())));
+        jobs.push(("JioSaavn", Box::new(crate::saavn::trending_songs)));
+        jobs.push(("YouTube Music", Box::new(crate::ytm::home_songs)));
         jobs.push(("Audius", Box::new(|| audius_trending(None))));
     }
     for word in &taste {
+        let w = word.clone();
+        jobs.push(("JioSaavn", Box::new(move || crate::saavn::search_songs(&w, 15))));
         let w = word.clone();
         jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(&w, 15))));
         match audius_genre(word) {
@@ -1334,8 +1351,8 @@ pub fn file_name_for(t: &WebTrack) -> String {
     let clean: String = base.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
-    // Apple's previews and YouTube Music streams are AAC in an MP4 box; everything else is MP3
-    let ext = if t.source == "itunes" || t.source == "ytm" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a")) { "m4a" } else { "mp3" };
+    // Apple's previews, JioSaavn, and YouTube Music streams are AAC in an MP4 box; everything else is MP3
+    let ext = if t.source == "itunes" || t.source == "ytm" || t.source == "saavn" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a") || u.ends_with(".mp4")) { "m4a" } else { "mp3" };
     format!("{}.{ext}", if clean.is_empty() { "song" } else { &clean })
 }
 

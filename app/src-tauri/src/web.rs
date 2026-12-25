@@ -164,6 +164,11 @@ impl WebState {
         self.keys.lock().unwrap().clone()
     }
 
+    /// Cancel any in-flight searches immediately (called when offline mode turns on).
+    pub fn abort_online_work(&self) {
+        self.search_seq.fetch_add(1_000_000, Ordering::SeqCst);
+    }
+
     /// Add playlists from another device: new ones are added, ones already here (same
     /// id) gain the songs they're missing. Returns how many playlists were new.
     pub fn merge_playlists(&self, incoming: Vec<Playlist>, app: &AppHandle) -> Res<usize> {
@@ -408,6 +413,7 @@ pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec
 
 fn source_name(s: &str) -> &str {
     match s {
+        "saavn" => "JioSaavn",
         "ytm" => "YouTube Music",
         "audius" => "Audius",
         "archive" => "Internet Archive",
@@ -428,6 +434,12 @@ static FETCHED: std::sync::Condvar = std::sync::Condvar::new();
 /// Before an online song plays: make sure it's in the cache. Called by the player.
 pub fn fetch_if_needed(path: &Path, url: Option<&str>) -> Result<(), String> {
     fetch_once(path, url, online::download)
+}
+
+/// Same as `fetch_if_needed`, passing title/artist/duration so blocked YouTube Music
+/// streams can fall back directly to JioSaavn's 320 kbps AAC copy.
+pub fn fetch_with_meta(path: &Path, url: Option<&str>, title: Option<&str>, artist: Option<&str>, duration: f64) -> Result<(), String> {
+    fetch_once(path, url, |u, p| online::download_with_meta(u, title, artist, duration, p))
 }
 
 fn fetch_once(path: &Path, url: Option<&str>, download: impl Fn(&str, &Path) -> Result<(), String>) -> Result<(), String> {
@@ -564,7 +576,7 @@ pub fn prefetch_next(app: &AppHandle) {
     // (no point trying while offline; it's fetched when it's played, if the internet's back)
     if let Some(item) = next.filter(|i| i.url.is_some() && !i.path.exists() && crate::connection::is_online()) {
         std::thread::spawn(move || {
-            let _ = fetch_if_needed(&item.path, item.url.as_deref());
+            let _ = fetch_with_meta(&item.path, item.url.as_deref(), Some(&item.title), Some(&item.artist), item.duration);
         });
     }
 }
@@ -1032,8 +1044,10 @@ fn full_version(web: &WebState, t: &WebTrack, keys: &Keys) -> Option<WebTrack> {
     if !t.preview && !t.stream.is_empty() {
         return Some(t.clone());
     }
-    if let Some(known) = web.full_copies.lock().unwrap().get(&t.id) {
-        return known.clone();
+    if let Some(known) = web.full_copies.lock().unwrap().get(&t.id)
+        && let Some(found) = known
+    {
+        return Some(found.clone());
     }
     let want = online::Wanted { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, isrc: t.isrc.clone() };
     let full = online::find_free(&want, keys).map(|(f, _)| sono_core::catalog::adopt(t, f));
@@ -1044,7 +1058,7 @@ fn full_version(web: &WebState, t: &WebTrack, keys: &Keys) -> Option<WebTrack> {
 /// Download a song to Music/Sono/Artist/Album with its name and cover written in. A song
 /// that's in the cache from playing it is copied from there instead of fetched again.
 fn save_file(web: &WebState, t: &WebTrack) -> Result<PathBuf, String> {
-    save_file_with(web, t, online::download, |u| online::get(u, &[]).ok())
+    save_file_with(web, t, |u, p| online::download_with_meta(u, Some(&t.title), Some(&t.artist), t.duration, p), |u| online::get(u, &[]).ok())
 }
 
 fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -> Result<(), String>, art: impl Fn(&str) -> Option<Vec<u8>>) -> Result<PathBuf, String> {
@@ -1137,6 +1151,9 @@ pub fn web_download_all(app: AppHandle, tracks: Vec<WebTrack>) -> Res<String> {
             for _ in 0..3.min(tracks.len()) {
                 scope.spawn(|| {
                     while let Some(t) = tracks.get(next.fetch_add(1, Ordering::SeqCst)) {
+                        if sono_core::net::blocked() {
+                            break;
+                        }
                         let got = fetch_song(&app2, &web, t, &keys);
                         if got == Ok(Got::Kept) {
                             let full = web.full_copy(t).unwrap_or_else(|| t.clone());
@@ -1484,7 +1501,7 @@ fn progress_of(web: &WebState, id: &str, failed: usize) -> Option<OfflineProgres
 /// Keep one online song in full for offline. Nothing to do if you already have a copy.
 /// A song that's in the cache from playing it is copied from there instead of fetched again.
 fn keep_song(web: &WebState, t: &WebTrack) -> Result<(), String> {
-    keep_song_with(web, t, online::download, |u| online::get(u, &[]).ok())
+    keep_song_with(web, t, |u, p| online::download_with_meta(u, Some(&t.title), Some(&t.artist), t.duration, p), |u| online::get(u, &[]).ok())
 }
 
 fn keep_song_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -> Result<(), String>, art: impl Fn(&str) -> Option<Vec<u8>>) -> Result<(), String> {
@@ -1567,6 +1584,9 @@ fn start_download(app: &AppHandle, id: &str) {
             std::thread::scope(|scope| {
                 for _ in 0..3.min(todo.len()) {
                     scope.spawn(|| loop {
+                        if sono_core::net::blocked() {
+                            break;
+                        }
                         let i = next.fetch_add(1, Ordering::SeqCst);
                         let Some(t) = todo.get(i) else { break };
                         // Remove download pressed meanwhile: stop

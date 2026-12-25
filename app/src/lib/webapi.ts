@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
+export type Source = "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
@@ -16,7 +16,7 @@ export type WebTrack = {
   mine?: string | null;
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
-export type Sources = { ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
+export type Sources = { saavn: boolean; ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
 export type Keys = { jamendo: string | null };
 export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null };
 export type Playlist = {
@@ -54,7 +54,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview", itunes: "Preview" };
+export const sourceNames: Record<Source, string> = { saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview", itunes: "Preview" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
