@@ -20,6 +20,11 @@ export function swipeDirection(dx: number, dy: number, ms: number): 1 | -1 | 0 {
   return dx < 0 ? 1 : -1;
 }
 
+/** True when a left-to-right swipe started on the right half of the screen (back gesture). */
+export function isRightSideBackSwipe(startX: number, viewWidth: number, dx: number, dy: number, ms: number): boolean {
+  return viewWidth > 0 && startX >= viewWidth * 0.5 && dx > 0 && swipeDirection(dx, dy, ms) === -1;
+}
+
 /** Svelte action: `<div use:swipe={{ onswipe }}>`. Touch only; mice keep clicking. */
 export function swipe(node: HTMLElement, opts: SwipeOptions) {
   let o = opts;

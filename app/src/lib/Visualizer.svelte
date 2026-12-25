@@ -39,7 +39,6 @@
     g.clearRect(0, 0, w, h);
 
     const v = skin.vis;
-    const rows = rowsProp ?? v.rows;
     const ink = v.color ?? cssVar("--ink");
     const accent = v.peakColor ?? cssVar("--red");
     const off = cssVar("--dot-off");
@@ -105,7 +104,7 @@
         g.fill(fill);
         g.globalAlpha = 1;
         g.strokeStyle = ink;
-        g.lineWidth = 2.5;
+        g.lineWidth = Math.max(1.5, Math.min(3.5, Math.min(w, h) / 140));
         g.lineJoin = "round";
         g.stroke(path);
       } else {
@@ -154,6 +153,10 @@
       return;
     }
 
+    // Auto-adjust row count and cell pitch so the visualizer fills any screen size cleanly.
+    const cell = Math.max(6, Math.min(w / cols, Math.max(10, Math.min(28, h / 12))));
+    const autoRows = Math.max(6, Math.min(40, Math.floor(h / cell)));
+    const rows = rowsProp ?? autoRows;
     const pitch = Math.min(w / cols, h / rows);
     const ox = (w - pitch * cols) / 2 + pitch / 2;
     const oy = (h - pitch * rows) / 2 + pitch / 2;
@@ -254,6 +257,6 @@
 </div>
 
 <style>
-  .vis { position: relative; width: 100%; height: 100%; min-height: 120px; }
+  .vis { position: relative; width: 100%; height: 100%; min-height: 48px; }
   canvas { position: absolute; inset: 0; display: block; }
 </style>

@@ -20,7 +20,8 @@
   import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
-  import { closeOnBack } from "./lib/back.svelte";
+  import { closeOnBack, goBackStep } from "./lib/back.svelte";
+  import { isRightSideBackSwipe } from "./lib/swipe";
   import { phone } from "./lib/platform";
   import { toHex } from "./lib/color";
   import { listen } from "@tauri-apps/api/event";
@@ -160,6 +161,30 @@
     return () => un?.();
   });
 
+  // Swipe left-to-right on the right half of the screen to go back a step.
+  let backSwipe: { x: number; y: number; t: number; id: number } | null = null;
+  function onBackSwipeDown(e: PointerEvent) {
+    if (e.pointerType !== "touch" && e.button !== 0) return;
+    if (e.clientX < window.innerWidth * 0.5) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, textarea, select, [role=slider], .shelf, .range")) return;
+    backSwipe = { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId };
+  }
+  function onBackSwipeUp(e: PointerEvent) {
+    if (!backSwipe || e.pointerId !== backSwipe.id) return;
+    const dx = e.clientX - backSwipe.x;
+    const dy = e.clientY - backSwipe.y;
+    const ms = e.timeStamp - backSwipe.t;
+    const startX = backSwipe.x;
+    backSwipe = null;
+    if (isRightSideBackSwipe(startX, window.innerWidth, dx, dy, ms)) {
+      if (!goBackStep()) app.back();
+    }
+  }
+  function onBackSwipeCancel() {
+    backSwipe = null;
+  }
+
   function onkey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     // the way out when a theme makes Sono unusable (CSS that hides everything, a window that
@@ -196,7 +221,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onkey} onpointerdown={onBackSwipeDown} onpointerup={onBackSwipeUp} onpointercancel={onBackSwipeCancel} />
 <svelte:document onvisibilitychange={() => (pageHidden = document.hidden)} />
 
 <!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
@@ -288,9 +313,10 @@
 
 {#if app.toast}
   {#key app.toast.id}
-    <div class="toast" role="status" in:fly={spring(36)} out:fade={gone()}>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <div class="toast" role="status" in:fly={spring(24)} out:fade={gone()} onclick={() => (app.toast = null)}>
       <span>{app.toast.text}</span>
-      {#if app.toast.act}{@const act = app.toast.act}<button onclick={() => { app.toast = null; act.run(); }}>{act.label}</button>{/if}
+      {#if app.toast.act}{@const act = app.toast.act}<button onclick={(e) => { e.stopPropagation(); app.toast = null; act.run(); }}>{act.label}</button>{/if}
     </div>
   {/key}
 {/if}

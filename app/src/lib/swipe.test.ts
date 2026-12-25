@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { swipeDirection } from "./swipe";
+import { isRightSideBackSwipe, swipeDirection } from "./swipe";
 
 describe("swipeDirection", () => {
   it("left is next, right is previous", () => {
@@ -15,5 +15,11 @@ describe("swipeDirection", () => {
   });
   it("mostly up or down is scrolling, not a swipe", () => {
     expect(swipeDirection(-90, 200, 200)).toBe(0);
+  });
+  it("right-side left-to-right swipe goes back", () => {
+    expect(isRightSideBackSwipe(320, 400, 90, 10, 200)).toBe(true);
+    expect(isRightSideBackSwipe(100, 400, 90, 10, 200)).toBe(false);
+    expect(isRightSideBackSwipe(320, 400, -90, 10, 200)).toBe(false);
+    expect(isRightSideBackSwipe(320, 400, 90, 140, 200)).toBe(false);
   });
 });

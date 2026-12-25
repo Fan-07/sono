@@ -23,7 +23,7 @@
   function wake() {
     awake = true;
     clearTimeout(timer);
-    timer = setTimeout(() => (awake = false), 2500);
+    timer = setTimeout(() => (awake = false), 1500);
   }
 
   $effect(() => {

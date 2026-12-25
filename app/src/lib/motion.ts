@@ -28,15 +28,15 @@ export function spring(y: number, x = 0) {
 
 /** Options for Svelte's `fade` on the way out: things leave faster than they arrive. */
 export function out() {
-  return { duration: moving() ? 130 : 1 };
+  return { duration: moving() ? 90 : 1 };
 }
 
 /** Leaving: menus shrink back a little, sheets on phones drop off the bottom. Whatever is
  *  leaving can't be tapped any more (Svelte makes it inert), so nothing has to wait for it. */
 export function leave(_node: Element, { sheet = false }: { sheet?: boolean } = {}) {
   if (!moving()) return { duration: 1 };
-  if (sheet) return { duration: 180, easing: cubicIn, css: (_t: number, u: number) => `transform: translateY(${u * 100}%)` };
-  return { duration: 130, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: scale(${1 - 0.06 * u})` };
+  if (sheet) return { duration: 120, easing: cubicIn, css: (_t: number, u: number) => `transform: translateY(${u * 100}%)` };
+  return { duration: 90, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: scale(${1 - 0.06 * u})` };
 }
 
 let zooming = 0;

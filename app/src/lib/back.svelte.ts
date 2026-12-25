@@ -25,20 +25,37 @@ if (phone && typeof window !== "undefined") {
 
 /** Make back call `close`. Returns what to call when it got closed another way. */
 export function onBack(close: () => void): () => void {
-  if (!phone) return () => {};
   const step: Step = { close, live: true };
   steps.push(step);
-  history.pushState({ sono: steps.length }, "");
+  if (phone) history.pushState({ sono: steps.length }, "");
   return () => {
     if (!step.live) return;
     step.live = false;
     if (steps[steps.length - 1] === step) {
       steps.pop();
-      quiet++;
-      history.back();
+      if (phone) {
+        quiet++;
+        history.back();
+      }
     }
     // a step further down stays as a dead entry; it's skipped when back reaches it
   };
+}
+
+/** Pop and run the newest back step (used by the right-side swipe-right gesture). */
+export function goBackStep(): boolean {
+  while (steps.length) {
+    const s = steps.pop()!;
+    if (!s.live) continue;
+    s.live = false;
+    if (phone) {
+      quiet++;
+      history.back();
+    }
+    s.close();
+    return true;
+  }
+  return false;
 }
 
 /** While `isOpen()` is true, back calls `close`. Call while a component is being set up. */

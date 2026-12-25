@@ -367,7 +367,7 @@ class App {
     this.toast = { text, id, act };
     setTimeout(() => {
       if (this.toast?.id === id) this.toast = null;
-    }, act ? 9000 : 3200);
+    }, act ? 3500 : 1200);
   }
 
   /** Songs' files were changed: show it, and say so (or say what went wrong). */
