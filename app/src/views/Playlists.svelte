@@ -106,14 +106,14 @@
           <h1>{open.name}</h1>
           {#if open.description}<div class="desc">{open.description}</div>{/if}
           <div class="faint">
-            {open.items.length} {open.items.length === 1 ? "song" : "songs"}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{stats.missing ? ` · ${stats.missing} not on free libraries` : ""}
+            {open.items.length} {open.items.length === 1 ? "song" : "songs"}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{stats.missing ? ` · ${stats.missing} not found online` : ""}
           </div>
           <div class="pbtns">
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
             {#if stats.missing}
-              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look for free copies of the missing songs again"><Icon name="refresh" size={18} />Find missing</button>
+              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look for missing songs again"><Icon name="refresh" size={18} />Find missing</button>
             {/if}
           </div>
         </div>
@@ -156,7 +156,7 @@
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
                 <span class="where">
-                  {#if kind === "missing"}Not on free libraries{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
+                  {#if kind === "missing"}Not found online{:else if kind === "local"}Your library{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -184,7 +184,7 @@
       {#if importOpen}
         <div class="import card">
           <h2>Bring a playlist over</h2>
-          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds each song on free music libraries; songs that aren't free anywhere are kept so you can see what's missing.</p>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono pulls full tracks from YouTube Music (plus Audius, Internet Archive and Jamendo) and keeps any unmatched songs listed.</p>
           <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
           {#if web.importing}
             <div class="importing">
@@ -213,7 +213,7 @@
       {#if !web.playlists.length && !importOpen}
         <div class="empty">
           <h2>No playlists yet</h2>
-          <p class="muted">Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music.</p>
+          <p class="muted">Make one and fill it from your library or Discover, or import one from Spotify or YouTube Music.</p>
         </div>
       {/if}
       <div class="grid">

@@ -165,6 +165,7 @@ pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
 
 fn source_name(s: &str) -> &str {
     match s {
+        "ytm" => "YouTube Music",
         "audius" => "Audius",
         "archive" => "Internet Archive",
         "jamendo" => "Jamendo",
@@ -173,9 +174,23 @@ fn source_name(s: &str) -> &str {
 }
 
 /// Before an online song plays: make sure it's in the cache. Called by the player.
-pub fn fetch_if_needed(path: &Path, url: Option<&str>) -> Result<(), String> {
+/// For YouTube Music (`"ytm:<videoId>"`), resolves a fresh InnerTube stream URL on demand
+/// so expiring googlevideo links never break saved playlists or restored sessions.
+pub fn fetch_track_if_needed(
+    path: &Path,
+    url: Option<&str>,
+    title: Option<&str>,
+    artist: Option<&str>,
+    duration: Option<f64>,
+) -> Result<(), String> {
     match url {
-        Some(url) if !path.exists() => online::download(url, path),
+        Some(url) if !path.exists() => {
+            if let Some(video_id) = url.strip_prefix("ytm:") {
+                sono_core::ytm::fetch_to(video_id, title, artist, duration, path)
+            } else {
+                online::download(url, path)
+            }
+        }
         _ => {
             // touch it, so the cache keeps songs that get played
             if url.is_some() {
@@ -195,7 +210,13 @@ pub fn prefetch_next(app: &AppHandle) {
     };
     if let Some(item) = next.filter(|i| i.url.is_some() && !i.path.exists()) {
         std::thread::spawn(move || {
-            let _ = fetch_if_needed(&item.path, item.url.as_deref());
+            let _ = fetch_track_if_needed(
+                &item.path,
+                item.url.as_deref(),
+                Some(&item.title),
+                Some(&item.artist),
+                Some(item.duration),
+            );
         });
     }
 }
@@ -260,11 +281,96 @@ fn remember_art(app: &AppHandle, found: Found) -> Found {
     found
 }
 
+fn remember_art_pair(app: &AppHandle, id: &str, art: Option<&str>) {
+    if let Some(a) = art {
+        let web = app.state::<WebState>();
+        let mut seen = web.seen_art.lock().unwrap();
+        if seen.len() > 5000 {
+            seen.clear();
+        }
+        seen.insert(id.to_string(), a.to_string());
+    }
+}
+
+fn remember_tracks(app: &AppHandle, tracks: &[WebTrack]) {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    if seen.len() > 5000 {
+        seen.clear();
+    }
+    for t in tracks {
+        if let Some(a) = &t.art {
+            seen.insert(t.id.clone(), a.clone());
+        }
+    }
+}
+
+fn remember_items(app: &AppHandle, items: &[sono_core::ytm::CatalogItem]) {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    if seen.len() > 5000 {
+        seen.clear();
+    }
+    for it in items {
+        if let Some(a) = &it.art {
+            seen.insert(it.id.clone(), a.clone());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn web_search(app: AppHandle, query: String, sources: Option<Sources>) -> Res<Found> {
     blocking(move || {
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
         Ok(remember_art(&app, online::search(&query, &sources.unwrap_or_else(Sources::all), &keys)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn web_catalog(app: AppHandle, query: String) -> Res<sono_core::ytm::Catalog> {
+    blocking(move || {
+        let cat = sono_core::ytm::search_catalog(&query);
+        remember_tracks(&app, &cat.songs);
+        remember_items(&app, &cat.albums);
+        remember_items(&app, &cat.artists);
+        remember_items(&app, &cat.playlists);
+        Ok(cat)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn web_album(app: AppHandle, id: String) -> Res<sono_core::ytm::AlbumPage> {
+    blocking(move || {
+        let page = sono_core::ytm::browse_album(&id).map_err(fail)?;
+        remember_art_pair(&app, &page.id, page.art.as_deref());
+        remember_tracks(&app, &page.tracks);
+        Ok(page)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn web_artist(app: AppHandle, id: String) -> Res<sono_core::ytm::ArtistPage> {
+    blocking(move || {
+        let page = sono_core::ytm::browse_artist(&id).map_err(fail)?;
+        remember_art_pair(&app, &page.id, page.art.as_deref());
+        remember_tracks(&app, &page.songs);
+        remember_items(&app, &page.albums);
+        remember_items(&app, &page.singles);
+        Ok(page)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn web_playlist(app: AppHandle, id: String) -> Res<sono_core::ytm::PlaylistPage> {
+    blocking(move || {
+        let page = sono_core::ytm::browse_playlist(&id).map_err(fail)?;
+        remember_art_pair(&app, &page.id, page.art.as_deref());
+        remember_tracks(&app, &page.tracks);
+        Ok(page)
     })
     .await
 }
@@ -345,7 +451,7 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
             // already played it? then it's in the cache: no need to download it twice
             let cached = cache_path(&web, &track);
             if !(cached.exists() && std::fs::copy(&cached, &to).is_ok()) {
-                online::download(&track.stream, &to).map_err(fail)?;
+                fetch_track_if_needed(&to, Some(&track.stream), Some(&track.title), Some(&track.artist), Some(track.duration)).map_err(fail)?;
             }
             let art = track.art.as_deref().and_then(|u| online::get(u, &[]).ok());
             online::tag_file(&to, &track, art);
@@ -543,7 +649,7 @@ pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> 
                 .iter()
                 .enumerate()
                 .filter(|(_, i)| i.local.is_none() && i.web.is_none())
-                .map(|(n, i)| (n, online::Wanted { title: i.title.clone(), artist: i.artist.clone(), duration: i.duration }))
+                .map(|(n, i)| (n, online::Wanted { title: i.title.clone(), artist: i.artist.clone(), duration: i.duration, track: None }))
                 .collect()
         };
         let keys = web.keys.lock().unwrap().clone();
@@ -588,7 +694,11 @@ fn match_all(app: &AppHandle, songs: &[online::Wanted], keys: &Keys) -> Vec<PIte
                 let Some(w) = songs.get(i) else { break };
                 let (nt, na) = (online::norm(&w.title), online::norm(&w.artist));
                 let mine = local.iter().find(|(t, a, _)| *t == nt && (na.is_empty() || *a == na || a.contains(&na) || na.contains(a.as_str()))).map(|l| l.2.clone());
-                let web = if mine.is_some() { None } else { online::find_free(&w.title, &w.artist, keys) };
+                let web = if mine.is_some() {
+                    None
+                } else {
+                    w.track.clone().or_else(|| online::find_free(&w.title, &w.artist, keys))
+                };
                 let hit = mine.is_some() || web.is_some();
                 out.lock().unwrap()[i] = Some(PItem { title: w.title.clone(), artist: w.artist.clone(), album: String::new(), duration: w.duration, local: mine, web });
                 let d = done.fetch_add(1, Ordering::SeqCst) + 1;

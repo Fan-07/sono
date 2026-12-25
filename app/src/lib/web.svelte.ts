@@ -19,6 +19,8 @@ class Web {
   importing = $state<ImportProgress | null>(null);
   /** The ⋯ menu on an online song, when open. */
   menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[] } | null>(null);
+  /** Browse stack target for Discover (album, artist, or playlist page). */
+  browseTarget = $state<{ kind: "album" | "artist" | "playlist"; id: string } | null>(null);
   forYou = $state<Found | null>(null);
   forYouFor = "";
   private started = false;
@@ -110,6 +112,11 @@ class Web {
     if (all) app.say(n === 1 ? `Added to ${name}` : `${n} songs added to ${name}`);
   }
 
+  openBrowse(kind: "album" | "artist" | "playlist", id: string) {
+    this.browseTarget = { kind, id };
+    app.screen = "discover";
+  }
+
   async importFrom(input: string) {
     this.importing = { done: 0, total: 0, found: 0 };
     const all = await app.run(webapi.import(input));
@@ -118,7 +125,7 @@ class Web {
     if (!all) return false;
     this.setPlaylists(all);
     this.openId = all[0]?.id ?? null;
-    if (p?.total) app.say(`Found ${p.found} of ${p.total} songs on free libraries`);
+    if (p?.total) app.say(`Found ${p.found} of ${p.total} songs`);
     return true;
   }
 
@@ -128,7 +135,7 @@ class Web {
     const p = this.importing;
     this.importing = null;
     this.setPlaylists(all);
-    if (all && p) app.say(p.found ? `Found ${p.found} more` : "Still no free copies of those");
+    if (all && p) app.say(p.found ? `Found ${p.found} more` : "Still couldn't find those");
   }
 }
 

@@ -320,21 +320,22 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let mut at = at;
     let mut last_err = String::from("nothing to play");
     for _ in 0..n.max(1) {
-        let (path, url) = {
+        let (path, url, title, artist, duration) = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
                 return Err(last_err);
             }
             q.at = at;
             match q.current() {
-                Some(i) => (i.path.clone(), i.url.clone()),
+                Some(i) => (i.path.clone(), i.url.clone(), i.title.clone(), i.artist.clone(), i.duration),
                 None => return Err(last_err),
             }
         };
         st.loading.store(true, Ordering::Relaxed);
         let _ = app.emit("sono://status", status(&st));
-        // online songs are fetched into the cache first
-        let prepared = crate::web::fetch_if_needed(&path, url.as_deref()).and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
+        // online songs are fetched into the cache first (ytm resolves fresh URLs on demand)
+        let prepared = crate::web::fetch_track_if_needed(&path, url.as_deref(), Some(&title), Some(&artist), Some(duration))
+            .and_then(|_| engine.prepare(&path).map_err(|e| e.to_string()));
         if !current() {
             // someone asked for a different track while this one was decoding
             return Ok(());

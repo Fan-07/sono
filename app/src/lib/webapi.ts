@@ -2,13 +2,29 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "audius" | "archive" | "jamendo";
+export type Source = "ytm" | "audius" | "archive" | "jamendo";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null;
+  album_id?: string | null; artist_id?: string | null;
+};
+export type CatalogItem = {
+  id: string; kind: "album" | "artist" | "playlist"; title: string; subtitle: string; art: string | null; year: string | null;
+};
+export type Catalog = {
+  query: string; songs: WebTrack[]; albums: CatalogItem[]; artists: CatalogItem[]; playlists: CatalogItem[]; failed: string[];
+};
+export type AlbumPage = {
+  id: string; title: string; artist: string; artist_id: string | null; year: string | null; art: string | null; tracks: WebTrack[];
+};
+export type ArtistPage = {
+  id: string; name: string; art: string | null; songs: WebTrack[]; albums: CatalogItem[]; singles: CatalogItem[];
+};
+export type PlaylistPage = {
+  id: string; title: string; author: string; art: string | null; tracks: WebTrack[];
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
-export type Sources = { audius: boolean; archive: boolean; jamendo: boolean };
+export type Sources = { ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean };
 export type Keys = { jamendo: string | null };
 export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null };
 export type Playlist = {
@@ -17,10 +33,14 @@ export type Playlist = {
 };
 export type ImportProgress = { done: number; total: number; found: number };
 
-export const sourceNames: Record<Source, string> = { audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo" };
+export const sourceNames: Record<Source, string> = { ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
+  catalog: (query: string) => invoke<Catalog>("web_catalog", { query }),
+  album: (id: string) => invoke<AlbumPage>("web_album", { id }),
+  artist: (id: string) => invoke<ArtistPage>("web_artist", { id }),
+  onlinePlaylist: (id: string) => invoke<PlaylistPage>("web_playlist", { id }),
   suggest: (taste: string[]) => invoke<Found>("web_suggest", { taste }),
   keysGet: () => invoke<Keys>("web_keys_get"),
   keysSet: (keys: Keys) => invoke<void>("web_keys_set", { keys }),

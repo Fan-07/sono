@@ -64,6 +64,12 @@
     {/if}
     <button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>
     {#if one}
+      {#if one.artist_id}
+        <button role="menuitem" onclick={() => then(() => web.openBrowse("artist", one.artist_id!))}><Icon name="library" size={20} />Go to artist</button>
+      {/if}
+      {#if one.album_id}
+        <button role="menuitem" onclick={() => then(() => web.openBrowse("album", one.album_id!))}><Icon name="music" size={20} />Go to album</button>
+      {/if}
       {#if one.downloadable}
         <button role="menuitem" disabled={web.saved.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : "Download"}
