@@ -184,7 +184,7 @@
 
       {#if !open.items.length}
         <div class="empty">
-          {#if skin.bar.tabs.includes("discover")}
+          {#if !net.offlineMode && skin.bar.tabs.includes("discover")}
             <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
             <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
           {:else}

@@ -25,6 +25,7 @@
   import { toHex } from "./lib/color";
   import { listen } from "@tauri-apps/api/event";
   import { web } from "./lib/web.svelte";
+  import { net } from "./lib/net.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
   import { fade, fly } from "svelte/transition";
@@ -119,6 +120,12 @@
     const has = skin.has("volume");
     if (phone && hadVolume && !has) app.setVolume(1);
     hadVolume = has;
+  });
+
+  $effect(() => {
+    if (net.offlineMode && (app.screen === "discover" || app.screen === "cipher")) {
+      app.screen = skin.home;
+    }
   });
 
   $effect(() => {
@@ -239,11 +246,11 @@
         <Listen />
       {:else if app.screen === "library"}
         <Library />
-      {:else if app.screen === "discover"}
+      {:else if app.screen === "discover" && !net.offlineMode}
         <Discover />
       {:else if app.screen === "playlists"}
         <Playlists />
-      {:else if app.screen === "cipher"}
+      {:else if app.screen === "cipher" && !net.offlineMode}
         <Cipher />
       {:else if app.screen === "themes"}
         <Themes />

@@ -20,9 +20,9 @@ class Net {
     listen<boolean>("sono://online", (e) => this.set(e.payload)).catch(() => {});
     // the computer's own idea: "no network at all" is certain; "network's back" needs a check
     // (wifi can be up with no internet behind it)
-    window.addEventListener("offline", () => this.check());
-    window.addEventListener("online", () => this.check());
-    if (!navigator.onLine) this.check();
+    window.addEventListener("offline", () => !this.offlineMode && this.check());
+    window.addEventListener("online", () => !this.offlineMode && this.check());
+    if (!this.offlineMode && !navigator.onLine) this.check();
     invoke<boolean>("offline_mode_get").then((on) => typeof on === "boolean" && this.keepMode(on)).catch(() => {});
   }
 
@@ -49,12 +49,17 @@ class Net {
 
   /** Ask the backend to check the connection now. */
   async check(): Promise<boolean> {
+    if (this.offlineMode) {
+      this.online = false;
+      return false;
+    }
     const ok = await invoke<boolean>("net_check").catch(() => navigator.onLine);
     this.set(ok);
     return ok;
   }
 
   set(ok: boolean) {
+    if (this.offlineMode) ok = false;
     const was = this.online;
     this.online = ok;
     if (!was && ok) for (const f of this.back) f();

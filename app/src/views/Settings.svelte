@@ -191,6 +191,7 @@
 
   {/if}
 
+  {#if !net.offlineMode}
   <div class="group" id="updates">
     <h2>Updates</h2>
     {#if standalone}
@@ -233,6 +234,7 @@
       </div>
     {/if}
   </div>
+  {/if}
 
   {#if !phone}
   <div class="group">

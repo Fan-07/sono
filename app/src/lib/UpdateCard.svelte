@@ -3,10 +3,11 @@
   // Settings → Updates offers the same thing for anyone who closed it.
   import { app } from "./store.svelte";
   import { api } from "./api";
+  import { net } from "./net.svelte";
   import Icon from "./Icon.svelte";
 </script>
 
-{#if app.updated}
+{#if !net.offlineMode && app.updated}
   <aside class="card" role="status" aria-label="Update installed">
     <div class="head">
       <span class="dot"></span>
@@ -19,7 +20,7 @@
       <button class="btn tonal small" onclick={() => (app.updated = null)}>Later</button>
     </div>
   </aside>
-{:else if app.update && app.updateCard}
+{:else if !net.offlineMode && app.update && app.updateCard}
   {@const u = app.update}
   <aside class="card" role="status" aria-label="Update available">
     <div class="head">

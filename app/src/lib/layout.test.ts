@@ -35,10 +35,13 @@ describe("buttons you take away", () => {
     expect(home(only, bar(only, false))).toBe("library");
   });
 
-  it("drops Discover in offline mode", () => {
+  it("drops Discover and Cipher in offline mode", () => {
     const l = { ...defaultLayout(), start: "discover" as const };
     expect(bar(l, true).tabs).not.toContain("discover");
+    expect(bar(l, true).tabs).not.toContain("cipher");
     expect(home(l, bar(l, true))).toBe("listen");
+    const c = { ...defaultLayout(), start: "cipher" as const };
+    expect(home(c, bar(c, true))).toBe("listen");
   });
 });
 

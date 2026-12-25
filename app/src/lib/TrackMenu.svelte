@@ -11,6 +11,7 @@
   import { web } from "./web.svelte";
   import { api } from "./api";
   import { phone } from "./platform";
+  import { net } from "./net.svelte";
   import { isPhonesOwn } from "./standalone";
   import { ask } from "@tauri-apps/plugin-dialog";
 
@@ -97,7 +98,7 @@
       <button role="menuitem" onclick={() => { close(); selection.start(ids); }}><Icon name="select" size={20} />Select</button>
     {/if}
     {#if oneFile}
-      {#if skin.has("menu-cipher")}
+      {#if skin.has("menu-cipher") && !net.offlineMode}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>

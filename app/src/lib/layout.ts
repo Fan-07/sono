@@ -151,7 +151,7 @@ export type Bar = {
  *  Library would be out of reach, the tab stays. */
 export function bar(l: Layout, offlineMode: boolean, narrow = false): Bar {
   const has = (id: string) => !l.hidden.includes(id);
-  const tabs = TABS.map((t) => t.id).filter((id) => has(id) && !(id === "discover" && offlineMode));
+  const tabs = TABS.map((t) => t.id).filter((id) => has(id) && !(offlineMode && (id === "discover" || id === "cipher")));
   const themes = has("themes") && !narrow; // (phones find Themes in Settings)
   const libraryInReach = tabs.includes("library") || !tabs.length;
   const settings = has("settings") || !libraryInReach;

@@ -104,17 +104,29 @@ class App {
     else this.screen = skin.home;
   }
 
-  /** Jump to search: Discover's, or Library's own when Discover isn't there. */
+  /** Search: Discover when online, Library when offline or Discover is hidden. */
   search() {
-    const online = skin.bar.tabs.includes("discover");
+    const online = !net.offlineMode && skin.bar.tabs.includes("discover");
     this.screen = online ? "discover" : "library";
     setTimeout(() => document.querySelector<HTMLInputElement>(online ? "form[role=search] input" : ".lib .search input")?.focus(), 60);
   }
 
   /** Offline mode, from Settings. */
   async setOfflineMode(on: boolean) {
+    if (on) {
+      // Strip online UIs immediately before the backend round-trip finishes.
+      net.offlineMode = true;
+      net.online = false;
+      this.updateCard = false;
+      this.update = null;
+      this.cipherFetching = null;
+      this.cipherFetchError = null;
+      if (this.screen === "discover" || this.screen === "cipher") {
+        this.screen = skin.home;
+      }
+    }
     const ok = await this.run(net.setOfflineMode(on).then(() => true));
-    if (ok) this.say(on ? "Offline mode is on. Sono won't touch the internet." : "Sono can use the internet again");
+    if (ok) this.say(on ? "Offline mode is on" : "Online again");
   }
 
   /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */
