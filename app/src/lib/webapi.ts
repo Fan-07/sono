@@ -32,6 +32,7 @@ export type OfflineProgress = { id: string; done: number; total: number; failed:
 /** A "Download all" on many songs (see web.rs Batch): saved to your music folder, kept inside
  *  Sono (streaming-only), no free copy anywhere, or failed just now. */
 export type Batch = { job: string; total: number; done: number; saved: number; kept: number; none: number; failed: number; running: boolean };
+export type DownloadsView = { songs: string[]; albums: string[]; playlists: string[]; music_dir: string };
 /** found: songs that play (in full or as a preview); full: in full. */
 export type ImportProgress = { done: number; total: number; found: number; full: number };
 /** What a taste transfer code brought in. */
@@ -97,6 +98,7 @@ export const webapi = {
   keep: (track: WebTrack) => invoke<void>("web_keep", { track }),
   unkeep: (id: string) => invoke<void>("web_unkeep", { id }),
   kept: () => invoke<string[]>("web_kept"),
+  downloads: () => invoke<DownloadsView>("web_downloads"),
   /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
   downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),
 };

@@ -1695,6 +1695,41 @@ pub fn web_unkeep(web: State<'_, WebState>, id: String) -> Res<()> {
     Ok(())
 }
 
+/// What has been downloaded for offline listening, separated by song, album and playlist.
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct DownloadsView {
+    pub songs: Vec<String>,
+    pub albums: Vec<String>,
+    pub playlists: Vec<String>,
+    pub music_dir: String,
+}
+
+/// Everything downloaded in Sono's offline folder (plus downloaded playlists), ready to
+/// browse and control cleanly in Library → Downloads and in offline mode.
+#[tauri::command]
+pub fn web_downloads(st: State<'_, AppState>, web: State<'_, WebState>) -> DownloadsView {
+    let dir = &web.music_dir;
+    let lib = st.library.lock().unwrap();
+    let song_set: HashSet<String> = lib.tracks.iter().filter(|t| t.path.starts_with(dir)).map(|t| t.id.clone()).collect();
+    let mut songs: Vec<String> = lib.tracks.iter().filter(|t| song_set.contains(&t.id)).map(|t| t.id.clone()).collect();
+    songs.sort();
+    let albums: Vec<String> = lib.albums().into_iter().filter(|a| a.tracks.iter().any(|id| song_set.contains(id))).map(|a| a.id).collect();
+    drop(lib);
+    let playlists: Vec<String> = web
+        .playlists
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| {
+            p.offline
+                || (!p.items.is_empty()
+                    && p.items.iter().all(|i| i.local.as_ref().is_some_and(|path| path.starts_with(dir) && path.is_file())))
+        })
+        .map(|p| p.id.clone())
+        .collect();
+    DownloadsView { songs, albums, playlists, music_dir: dir.to_string_lossy().into_owned() }
+}
+
 /// The songs saved for offline one at a time, by id.
 #[tauri::command]
 pub fn web_kept(web: State<'_, WebState>) -> Vec<String> {

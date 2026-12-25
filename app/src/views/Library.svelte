@@ -5,8 +5,13 @@
   import Cover from "../lib/Cover.svelte";
   import * as fmt from "../lib/format";
   import { phone } from "../lib/platform";
+  import { net } from "../lib/net.svelte";
   import { standalone } from "../lib/standalone";
   import { skin } from "../lib/skin.svelte";
+  import { web } from "../lib/web.svelte";
+  import { webapi, type DownloadsView, type Playlist } from "../lib/webapi";
+  import PlaylistArt from "../lib/PlaylistArt.svelte";
+  import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import { dialogs, selection } from "../lib/selection.svelte";
   import { snug } from "../lib/fit";
   import { fly } from "svelte/transition";
@@ -14,10 +19,26 @@
   import { zoomTo } from "../lib/zoom";
   import { closeOnBack } from "../lib/back.svelte";
 
-  let tab = $state<"albums" | "songs">(skin.s.layout.library);
+  let tab = $state<"albums" | "songs" | "downloads">(skin.s.layout.library);
+  let dlFilter = $state<"all" | "songs" | "albums" | "playlists">("all");
+  let downloads = $state<DownloadsView>({ songs: [], albums: [], playlists: [], music_dir: "" });
+  let newOfflinePl = $state<Playlist | null>(null);
   let query = $state("");
   let album = $state<Album | null>(null);
   closeOnBack(() => !!album, () => closeAlbum());
+
+  function loadDownloads() {
+    webapi.downloads().then((d) => (downloads = d)).catch(() => {});
+  }
+  $effect(() => {
+    void app.library.tracks.length;
+    void web.playlists.length;
+    void web.batch?.done;
+    loadDownloads();
+  });
+  $effect(() => {
+    web.init();
+  });
 
   // The cover flies from the grid to the album's page, and back to where it was. The grid stays
   // there underneath the whole time, so going back is instant and nothing is drawn twice.
@@ -94,10 +115,21 @@
     const all = sorted;
     return q ? all.filter((t) => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q)) : all;
   });
+  const dlSongSet = $derived(new Set(downloads.songs));
+  const dlAlbumSet = $derived(new Set(downloads.albums));
+  const dlPlaylistSet = $derived(new Set(downloads.playlists));
+  const dlSongs = $derived(songs.filter((t) => dlSongSet.has(t.id)));
+  const dlAlbums = $derived(albums.filter((a) => dlAlbumSet.has(a.id)));
+  const dlPlaylists = $derived(
+    web.playlists.filter((p) => dlPlaylistSet.has(p.id) && (!q || `${p.name} ${p.description}`.toLowerCase().includes(q))),
+  );
+  const dlCount = $derived(downloads.songs.length + downloads.playlists.length);
   const albumTracks = $derived(album ? album.tracks.map((id) => byId.get(id)).filter((t): t is Track => !!t) : []);
 
   /** Everything Select all would take: what's on screen now. */
-  const inView = $derived(album ? album.tracks : tab === "songs" ? songs.map((t) => t.id) : albums.flatMap((a) => a.tracks));
+  const inView = $derived(
+    album ? album.tracks : tab === "songs" ? songs.map((t) => t.id) : tab === "downloads" ? dlSongs.map((t) => t.id) : albums.flatMap((a) => a.tracks),
+  );
 
   // Songs can number in the thousands: only draw the rows on screen.
   // Two lines of text and some air, however big the phone's text setting makes them.
@@ -211,7 +243,7 @@
               <button class="btn tonal" onclick={() => app.addMusic(true)}><Icon name="plus" size={18} />Pick songs</button>
             </div>
           {:else if phone}
-            <p class="muted">Add songs from your phone and Sono will sort them into albums.{skin.bar.tabs.includes("discover") ? " Or find free music in Discover." : ""}</p>
+            <p class="muted">Add songs from your phone and Sono will sort them into albums.{!net.offlineMode && skin.bar.tabs.includes("discover") ? " Or find music in Discover." : ""}</p>
             <button class="btn" onclick={addFolder}><Icon name="plus" size={18} />Add songs</button>
           {:else}
             <p class="muted">Add a folder of music and Sono will sort it into albums. Nothing is copied or moved.</p>
@@ -224,6 +256,7 @@
       <div class="seg tabs" role="group" aria-label="Show">
         <button aria-pressed={tab === "albums"} onclick={() => ((fresh = tab !== "albums"), (tab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
         <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
+        <button aria-pressed={tab === "downloads"} onclick={() => ((tab = "downloads"), (scrollTop = 0), loadDownloads())}>Downloads{#if dlCount}<span class="dlcnt">{dlCount}</span>{/if}</button>
         <!-- without a tab of its own, Playlists is found here -->
         {#if !skin.bar.tabs.includes("playlists")}
           <button aria-pressed={false} onclick={() => (app.screen = "playlists")}>{skin.tabName("playlists", "Playlists")}</button>
@@ -250,6 +283,76 @@
               <p class="muted">No albums match “{query}”.</p>
             {/each}
           </div>
+        </div>
+      {:else if tab === "downloads"}
+        <div class="scroll body dlbody">
+          <div class="dlbar">
+            <div class="dlchips">
+              <button class="chip" aria-pressed={dlFilter === "all"} onclick={() => (dlFilter = "all")}>All</button>
+              <button class="chip" aria-pressed={dlFilter === "songs"} onclick={() => (dlFilter = "songs")}>Songs ({dlSongs.length})</button>
+              <button class="chip" aria-pressed={dlFilter === "albums"} onclick={() => (dlFilter = "albums")}>Albums ({dlAlbums.length})</button>
+              <button class="chip" aria-pressed={dlFilter === "playlists"} onclick={() => (dlFilter = "playlists")}>Playlists ({dlPlaylists.length})</button>
+            </div>
+            <button class="btn tonal small" onclick={() => (newOfflinePl = { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 })}><Icon name="plus" size={16} />New offline playlist</button>
+          </div>
+
+          {#if !dlSongs.length && !dlAlbums.length && !dlPlaylists.length}
+            <div class="empty">
+              <h2>No downloads yet</h2>
+              <p class="muted">Download any song, album, or playlist and it'll show up right here — ready to play offline and organize into your own offline playlists.</p>
+            </div>
+          {:else}
+            {#if (dlFilter === "all" || dlFilter === "playlists") && dlPlaylists.length}
+              <h2 class="dlsec">Playlists</h2>
+              <div class="grid">
+                {#each dlPlaylists as p (p.id)}
+                  <button class="album" onclick={() => { web.openId = p.id; app.screen = "playlists"; }}>
+                    <span class="art"><PlaylistArt playlist={p} /></span>
+                    <span class="aname">{p.name}</span>
+                    <span class="aartist">{p.items.length} {p.items.length === 1 ? "song" : "songs"} · Offline</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+
+            {#if (dlFilter === "all" || dlFilter === "albums") && dlAlbums.length}
+              <h2 class="dlsec">Albums</h2>
+              <div class="grid">
+                {#each dlAlbums as a, i (a.id)}
+                  <button class="album" style="--i:{i}" class:picked={picked(a.tracks)} onclick={(e) => (selection.on ? selection.toggleAll(a.tracks) : openAlbum(a, e))} oncontextmenu={(e) => app.openMenu(e, a.tracks, a.id)}>
+                    <span class="art" data-zoom="album-{a.id}"><Cover id={a.id} /></span>
+                    <span class="aname">{a.title}</span>
+                    <span class="aartist">{a.artist}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+
+            {#if (dlFilter === "all" || dlFilter === "songs") && dlSongs.length}
+              <div class="dlhead">
+                <h2 class="dlsec">Songs</h2>
+                <div class="dlbtns">
+                  <button class="btn small" onclick={() => playList(dlSongs, 0)}><Icon name="play" size={16} />Play all</button>
+                  <button class="btn tonal small" onclick={() => shuffleAlbum(dlSongs)}><Icon name="shuffle" size={16} />Shuffle</button>
+                </div>
+              </div>
+              <ol class="tracks">
+                {#each dlSongs as t, i (t.id)}
+                  <li class="hasmore dlrow">
+                    <button class="trow" class:current={t.id === playingId} class:picked={selection.ids.has(t.id)} onclick={(e) => (selection.on ? selection.toggle(t.id, dlSongs.map((x) => x.id), e.shiftKey) : playList(dlSongs, i))} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
+                      {#if selection.on}<span class="tick" class:on={selection.ids.has(t.id)}><Icon name="check" size={14} /></span>{/if}
+                      <Cover id={t.album_id} size="40px" radius="10px" />
+                      <span class="stext"><span class="st">{t.title}</span><span class="sa">{t.artist}</span></span>
+                      <span class="salb">{t.album}</span>
+                      <span class="td">{fmt.time(t.duration)}</span>
+                    </button>
+                    <button class="dladd" onclick={() => { web.init(); web.picker = { localIds: [t.id], tracks: [] }; }} aria-label="Add {t.title} to playlist" title="Add to playlist"><Icon name="playlist-add" size={18} /></button>
+                    <button class="more" onclick={(e) => app.openMenu(e, [t.id])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+          {/if}
         </div>
       {:else}
         <div
@@ -298,6 +401,10 @@
     </div>
   {/if}
 </section>
+
+{#if newOfflinePl}
+  <PlaylistEditor playlist={newOfflinePl} onclose={() => { newOfflinePl = null; loadDownloads(); }} />
+{/if}
 
 <style>
   .gear { position: relative; flex: none; }
@@ -415,6 +522,21 @@
   @media (hover: none) { .more { opacity: 1; } }
   /* times end on one line down the list, right before the ⋯ */
   .td { flex: none; min-width: 2.6em; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .dlcnt { margin-left: 6px; font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .dlbody { display: flex; flex-direction: column; gap: 12px; }
+  .dlbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }
+  .dlchips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { height: 32px; padding: 0 14px; border-radius: var(--pill); background: var(--surface-3); color: var(--ink-2); font-weight: 500; font-size: 13px; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+  .dlhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+  .dlbtns { display: flex; gap: 8px; }
+  .dlsec { font-size: 16px; font-weight: 600; margin: 14px 0 6px; }
+  .dlhead .dlsec { margin: 0; }
+  .dlrow .trow { padding-right: 92px; }
+  .dladd { position: absolute; right: 48px; top: 50%; translate: 0 -50%; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-2); opacity: 0; transition: opacity 120ms var(--ease); }
+  .dladd:hover { background: var(--surface-2); color: var(--ink); }
+  .dlrow:hover .dladd, .dladd:focus-visible { opacity: 1; }
+  @media (hover: none) { .dladd { opacity: 1; } }
 
   .vlist { position: relative; }
   .srow { position: absolute; left: 0; right: 0; }
