@@ -4,7 +4,8 @@ package io.github.fan07.sono
 //  - a "now playing" notification with play/pause, previous and next, also on the lock screen
 //    and in the quick settings media player (through a MediaSession)
 //  - a foreground service while music plays, so Android doesn't stop Sono with the screen off
-//  - pausing for phone calls and other apps (audio focus) and when headphones are unplugged
+//  - fading out for phone calls and other apps, and back in after (audio focus), and pausing
+//    when headphones are unplugged
 //  - headset and Bluetooth buttons
 // The music itself is played by Sono's Rust engine; this only shows it and passes buttons back.
 
@@ -31,6 +32,7 @@ import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
 import android.util.Log
 import android.media.session.MediaSession
@@ -260,6 +262,7 @@ object NowPlaying {
 
     if (args.playing) {
       gainFocus(ctx)
+      countAlone(ctx)
       holdAwake(ctx, true)
       listenForUnplug(ctx, true)
     } else {
@@ -271,7 +274,8 @@ object NowPlaying {
     if (svc == null) {
       if (args.playing) startService(ctx)
     } else {
-      svc.show(args.playing)
+      // (kept running while it waits to come back: Android would freeze it otherwise)
+      svc.show(args.playing || waiting || resumeAfterFocus)
     }
   }
 
@@ -350,41 +354,122 @@ object NowPlaying {
 
   // ------------------------------------------------------------------ audio focus
 
+  /** Turned down under a short sound (a direction, a notification). */
+  private var ducked = false
+
   private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+    Log.i("Sono", "audio focus: $change")
     when (change) {
       AudioManager.AUDIOFOCUS_LOSS -> {
-        // another app is playing now: stop for good
+        // another app is playing now: fade out, and come back only if it was a short clip
+        val was = current.playing
         resumeAfterFocus = false
+        ducked = false
         focus = null
-        send("pause")
+        send("fadeout")
+        if (was) waitForQuiet()
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-        // a call or a voice message: pause, and carry on after
-        resumeAfterFocus = current.playing
-        send("pause")
+        // a call or a voice message: fade out, and carry on after
+        resumeAfterFocus = current.playing || resumeAfterFocus
+        ducked = false
+        send("fadeout")
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        ducked = true
+        send("duck")
       }
       AudioManager.AUDIOFOCUS_GAIN -> {
-        if (resumeAfterFocus) send("play")
+        if (ducked) send("unduck")
+        if (resumeAfterFocus) send("fadein")
+        ducked = false
         resumeAfterFocus = false
       }
-      // a navigation voice: Android turns Sono down by itself
-      else -> {}
     }
   }
 
   private fun gainFocus(ctx: Context) {
+    stopWaiting(false)
     if (focus != null) return
     val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
       .setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
       )
-      .setOnAudioFocusChangeListener(focusListener)
+      // Android would turn Sono down for short sounds by itself, but not every kind of player:
+      // asking to be told instead means Sono always does it, with its own fade
+      .setWillPauseWhenDucked(true)
+      .setOnAudioFocusChangeListener(focusListener, main)
       .build()
     if (am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = req
   }
 
+  // Apps that play a clip often take the sound over "for good", so Android never says when
+  // they're done. Sono watches how many players are going: once it's back to as many as when
+  // only Sono played, and it didn't take long, the music comes back. After a longer while
+  // (you're watching a film, or using another music app) it stays off until you press play.
+
+  private const val SHORT_CLIP_MS = 60_000L
+  private const val QUIET_MS = 1_500L
+  private val main = Handler(Looper.getMainLooper())
+  private var audio: AudioManager? = null
+  private var playersAlone = Int.MAX_VALUE
+  @Volatile private var waiting = false
+  private var othersHeard = false
+
+  private fun players(): Int = audio?.activePlaybackConfigurations?.count {
+    val usage = it.audioAttributes.usage
+    usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME || usage == AudioAttributes.USAGE_UNKNOWN
+  } ?: 0
+
+  /** How many players there are with only Sono playing (looked at while it has the sound). */
+  private fun countAlone(ctx: Context) {
+    if (audio == null) audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    if (focus != null) playersAlone = minOf(playersAlone, players())
+  }
+
+  private val giveUp = Runnable { stopWaiting() }
+  private val comeBack = Runnable {
+    val ctx = service
+    if (waiting && !current.playing && ctx != null && audio?.mode == AudioManager.MODE_NORMAL) {
+      // (the sound first: until it's Sono's again, Android keeps Sono muted)
+      gainFocus(ctx)
+      if (focus != null) send("fadein") else ctx.show(false)
+    }
+  }
+  private val playersChanged = object : AudioManager.AudioPlaybackCallback() {
+    override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = lookForQuiet()
+  }
+
+  private fun lookForQuiet() {
+    main.removeCallbacks(comeBack)
+    if (!waiting) return
+    if (players() > playersAlone) othersHeard = true
+    else if (othersHeard) main.postDelayed(comeBack, QUIET_MS)
+  }
+
+  private fun waitForQuiet() {
+    val am = audio ?: return
+    if (waiting || playersAlone == Int.MAX_VALUE) return
+    waiting = true
+    othersHeard = false
+    am.registerAudioPlaybackCallback(playersChanged, main)
+    main.postDelayed(giveUp, SHORT_CLIP_MS)
+    lookForQuiet()
+  }
+
+  private fun stopWaiting(dismiss: Boolean = true) {
+    if (!waiting) return
+    waiting = false
+    playersAlone = Int.MAX_VALUE
+    main.removeCallbacks(giveUp)
+    main.removeCallbacks(comeBack)
+    audio?.unregisterAudioPlaybackCallback(playersChanged)
+    if (dismiss && !current.playing) service?.show(false)
+  }
+
   private fun loseFocus(ctx: Context) {
+    stopWaiting()
     val req = focus ?: return
     val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     am.abandonAudioFocusRequest(req)
