@@ -30,6 +30,7 @@ pub enum Error {
     Invalid(String),
 }
 pub mod engine;
+pub mod known;
 pub mod library;
 pub mod online;
 pub mod catalog;

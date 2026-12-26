@@ -101,14 +101,14 @@ const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 // ------------------------------------------------------------------ routes
 
 // a song or artist from the index, in Deezer's shape. Listens become Deezer's 0-1,000,000
-// popularity, on a log scale (the most played songs have a few hundred thousand listens)
+// popularity, on a log scale (the most played songs have a million or two)
 function fromRow(r: any) {
   return {
     id: r.mbid,
     mbid: r.mbid,
     title: r.title,
     duration: r.duration,
-    rank: Math.round(Math.min(1, Math.log1p(r.listens) / 13) ** 2 * 1_000_000),
+    rank: Math.round(Math.min(1, Math.log1p(r.listens) / 14.5) ** 2 * 1_000_000),
     link: "https://musicbrainz.org/recording/" + r.mbid,
     preview: "",
     readable: true,
@@ -140,8 +140,8 @@ function edits(a: string, b: string): number {
 // the well-known artist this search is a misspelling of, if it is one
 function meant(q: string, artists: any[]): string | null {
   const k = fold(q);
-  if (artists.some((a) => fold(a.name) === k && a.listens >= 1000)) return null;
-  const near = artists.filter((a) => a.listens >= 20000 && k.length >= 5 && edits(k, fold(a.name)) <= (k.length >= 8 ? 2 : 1));
+  if (artists.some((a) => fold(a.name) === k && a.listens >= 20_000)) return null;
+  const near = artists.filter((a) => a.listens >= 500_000 && k.length >= 5 && edits(k, fold(a.name)) <= (k.length >= 8 ? 2 : 1));
   near.sort((x, y) => y.listens - x.listens);
   return near[0]?.name ?? null;
 }
@@ -207,7 +207,7 @@ const SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json?algorith
 const UA = { "User-Agent": "Sono index (+https://github.com/Fan-07/sono)", Accept: "application/json" };
 const BATCH = 60;
 /** Artists fewer people than this listen to aren't worth the room. */
-const MIN_LISTENS = 300;
+const MIN_LISTENS = 1000;
 
 async function lb(url: string, init: RequestInit = {}): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -224,18 +224,31 @@ async function lb(url: string, init: RequestInit = {}): Promise<any> {
   throw new Error("listenbrainz busy");
 }
 
+/** Add these artists (id to name) with how much they're listened to. */
+async function addArtists(names: Map<string, string>): Promise<number> {
+  const ids = [...names.keys()];
+  let added = 0;
+  for (let i = 0; i < ids.length; i += 500) {
+    const counts: any[] = await lb(`${LB}/popularity/artist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artist_mbids: ids.slice(i, i + 500) }) });
+    const rows = counts.filter((c) => (c.total_listen_count ?? 0) >= MIN_LISTENS && names.get(c.artist_mbid)).map((c) => ({ mbid: c.artist_mbid, name: names.get(c.artist_mbid)!, listens: c.total_listen_count }));
+    if (rows.length) await db.from("catalog_artists").upsert(rows, { onConflict: "mbid", ignoreDuplicates: true });
+    added += rows.length;
+  }
+  return added;
+}
+
+// the first artists: the most played of all time and lately
 async function seed() {
+  const names = new Map<string, string>();
   for (const range of ["all_time", "year", "month"]) {
     const v = await lb(`${LB}/stats/sitewide/artists?range=${range}&count=1000`);
-    const rows = (v.payload?.artists ?? []).filter((a: any) => a.artist_mbid && a.artist_name)
-      .map((a: any) => ({ mbid: a.artist_mbid, name: a.artist_name, listens: range === "all_time" ? a.listen_count : 0 }));
-    const unique = [...new Map(rows.map((r: any) => [r.mbid, r])).values()];
-    await db.from("catalog_artists").upsert(unique, { onConflict: "mbid", ignoreDuplicates: range !== "all_time" });
+    for (const a of v.payload?.artists ?? []) if (a.artist_mbid && a.artist_name && !a.artist_name.startsWith("[")) names.set(a.artist_mbid, a.artist_name);
   }
+  await addArtists(names);
 }
 
 /** How many of an artist's songs to keep: more for the ones people search for most. */
-const songsFor = (listens: number) => (listens > 500_000 ? 60 : listens > 100_000 ? 25 : listens > 20_000 ? 10 : 3);
+const songsFor = (listens: number) => (listens > 10_000_000 ? 60 : listens > 2_000_000 ? 25 : listens > 200_000 ? 10 : 3);
 
 async function crawlOne(a: any, found: Map<string, string>) {
   const recs: any[] = await lb(`${LB}/popularity/top-recordings-for-artist/${a.mbid}`);
@@ -298,13 +311,7 @@ async function crawl() {
     const have = new Set((data ?? []).map((r: any) => r.mbid));
     fresh.push(...ids.slice(i, i + 150).filter((x) => !have.has(x)));
   }
-  let added = 0;
-  for (let i = 0; i < fresh.length; i += 500) {
-    const counts: any[] = await lb(`${LB}/popularity/artist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artist_mbids: fresh.slice(i, i + 500) }) }).catch(() => []);
-    const rows = counts.filter((c) => (c.total_listen_count ?? 0) >= MIN_LISTENS).map((c) => ({ mbid: c.artist_mbid, name: found.get(c.artist_mbid)!, listens: c.total_listen_count })).filter((r) => r.name);
-    if (rows.length) await db.from("catalog_artists").upsert(rows, { onConflict: "mbid", ignoreDuplicates: true });
-    added += rows.length;
-  }
+  const added = await addArtists(new Map(fresh.map((id) => [id, found.get(id)!]))).catch(() => 0);
   console.log(`crawled ${ok}, failed ${failed}, found ${added} new artists`);
 }
 

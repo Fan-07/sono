@@ -81,9 +81,13 @@ pub struct WebState {
     /// Playlists being downloaded right now, by id.
     jobs: Mutex<HashSet<String>>,
     /// Cover art fetched this session, by album id.
-    art: Mutex<HashMap<String, Option<String>>>,
+    art: Mutex<HashMap<String, String>>,
+    /// Pictures that couldn't be had, by album id, and when: asked for again after a while.
+    no_art: Mutex<HashMap<String, std::time::Instant>>,
     /// Where the art is for songs that searches turned up, by song id.
     seen_art: Mutex<HashMap<String, String>>,
+    /// What those songs are (title, artist, album), to look for a picture when they have none.
+    seen_names: Mutex<HashMap<String, (String, String, String)>>,
     /// The newest search asked for: older ones still running stop reporting.
     search_seq: AtomicU64,
     /// What recent searches found.
@@ -120,7 +124,9 @@ impl WebState {
             kept_path: data_dir.join("offline").join("kept.json"),
             jobs: Mutex::new(HashSet::new()),
             art: Mutex::new(HashMap::new()),
+            no_art: Mutex::new(HashMap::new()),
             seen_art: Mutex::new(HashMap::new()),
+            seen_names: Mutex::new(HashMap::new()),
             search_seq: AtomicU64::new(0),
             search_cache: Mutex::new(search::Cache::default()),
             full_copies: Mutex::new(
@@ -424,7 +430,7 @@ fn source_name(s: &str) -> &str {
         "jamendo" => "Jamendo",
         "openverse" => "Openverse",
         "ccmixter" => "ccMixter",
-        "deezer" | "itunes" => "Catalog",
+        "deezer" | "itunes" | "musicbrainz" => "Catalog",
         other => other,
     }
 }
@@ -585,54 +591,101 @@ pub fn prefetch_next(app: &AppHandle) {
     }
 }
 
+/// How long until a picture that couldn't be had is asked for again.
+const ART_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Cover art for online songs (album ids starting "web:"), as a `data:` URL.
 /// `None` means "not an online song": the caller looks in files instead.
+///
+/// Tried in turn: this session's pictures, the song's own picture (on disk, then online),
+/// the one inside a song kept for offline, and last whatever the catalog has for that song
+/// or its artist.
 pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     let id = album_id.strip_prefix("web:")?;
     let web = app.state::<WebState>();
     if let Some(hit) = web.art.lock().unwrap().get(album_id) {
-        return Some(hit.clone());
+        return Some(Some(hit.clone()));
     }
-    let url = web.seen_art.lock().unwrap().get(id).cloned().or_else(|| {
-        let q = app.state::<AppState>();
-        let q = q.queue.lock().unwrap();
+    let got = |data: String| {
+        web.no_art.lock().unwrap().remove(album_id);
+        web.art.lock().unwrap().insert(album_id.to_string(), data.clone());
+        Some(Some(data))
+    };
+    let url = art_url(app, &web, id);
+    // found before, maybe in an earlier session: it's on disk, and shows offline too
+    let found = found_art_path(&web, id);
+    for p in url.as_ref().map(|u| art_path(&web, u)).iter().chain([&found]) {
+        if let Some(data) = std::fs::read_to_string(p).ok().filter(|d| d.starts_with("data:image/")) {
+            return got(data);
+        }
+    }
+    // a song kept for offline has its cover inside it (the cache may have dropped the picture)
+    if let Some(data) = kept_cover(&web, id) {
+        return got(data);
+    }
+    if !crate::connection::is_online() {
+        return Some(None); // tried again once we're back online
+    }
+    if let Some(u) = &url
+        && let Some(data) = image_data_url(u)
+    {
+        let _ = write_atomic(&art_path(&web, u), data.as_bytes());
+        return got(data);
+    }
+    // no picture, or its link is dead: see what the catalog has, but not over and over
+    if web.no_art.lock().unwrap().get(album_id).is_some_and(|at| at.elapsed() < ART_RETRY) {
+        return Some(None);
+    }
+    let (title, artist, album) = match id.strip_prefix("artist:") {
+        Some(name) => (String::new(), web.seen_names.lock().unwrap().get(id).map_or_else(|| name.to_string(), |n| n.1.clone()), String::new()),
+        None => song_names(app, &web, id).unwrap_or_default(),
+    };
+    if (!title.is_empty() || !artist.is_empty())
+        && let Some(data) = sono_core::catalog::picture_for(&title, &artist, &album).and_then(|u| image_data_url(&u))
+    {
+        let _ = write_atomic(&found, data.as_bytes());
+        return got(data);
+    }
+    let mut none = web.no_art.lock().unwrap();
+    if none.len() > 5000 {
+        none.clear();
+    }
+    none.insert(album_id.to_string(), std::time::Instant::now());
+    Some(None)
+}
+
+/// Where an online song's picture is, from wherever Sono has met the song.
+fn art_url(app: &AppHandle, web: &WebState, id: &str) -> Option<String> {
+    let seen = web.seen_art.lock().unwrap().get(id).cloned();
+    seen.or_else(|| {
+        let st = app.state::<AppState>();
+        let q = st.queue.lock().unwrap();
         q.items.iter().find(|i| i.id == id).and_then(|i| i.art.clone())
     })
     .or_else(|| app.try_state::<crate::history::History>().and_then(|h| h.art_of(id)))
     .or_else(|| {
         let pl = web.playlists.lock().unwrap();
         pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).and_then(|w| w.art.clone())
-    });
-    // fetched before, maybe in an earlier session: it's on disk, and shows offline too
-    let on_disk = url.as_ref().map(|u| art_path(&web, u));
-    if let Some(data) = on_disk.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).filter(|d| d.starts_with("data:image/")) {
-        web.art.lock().unwrap().insert(album_id.to_string(), Some(data.clone()));
-        return Some(Some(data));
-    }
-    // a song kept for offline has its cover inside it (the cache may have dropped the picture)
-    if let Some(data) = kept_cover(&web, id) {
-        web.art.lock().unwrap().insert(album_id.to_string(), Some(data.clone()));
-        return Some(Some(data));
-    }
-    let (Some(url), Some(on_disk)) = (url, on_disk) else {
-        web.art.lock().unwrap().insert(album_id.to_string(), None);
-        return Some(None);
-    };
-    if !crate::connection::is_online() {
-        return Some(None); // not remembered as missing: it's tried again once we're back online
-    }
-    let data = image_data_url(&url);
-    match &data {
-        Some(d) => {
-            let _ = write_atomic(&on_disk, d.as_bytes());
-        }
-        // a picture that didn't come: only remember that if the internet is fine (the
-        // picture's really not there), not when it was the connection
-        None if !crate::connection::check(app) => return Some(None),
-        None => {}
-    }
-    web.art.lock().unwrap().insert(album_id.to_string(), data.clone());
-    Some(data)
+    })
+}
+
+/// An online song's title, artist and album, from wherever Sono has met it.
+fn song_names(app: &AppHandle, web: &WebState, id: &str) -> Option<(String, String, String)> {
+    let seen = web.seen_names.lock().unwrap().get(id).cloned();
+    seen.or_else(|| {
+        let st = app.state::<AppState>();
+        let q = st.queue.lock().unwrap();
+        q.items.iter().find(|i| i.id == id).map(|i| (i.title.clone(), i.artist.clone(), i.album.clone()))
+    })
+    .or_else(|| {
+        let pl = web.playlists.lock().unwrap();
+        pl.iter().flat_map(|p| &p.items).filter_map(|i| i.web.as_ref()).find(|w| w.id == id).map(|w| (w.title.clone(), w.artist.clone(), w.album.clone()))
+    })
+}
+
+/// Where a picture found for a song that came without one is kept, by the song's id.
+fn found_art_path(web: &WebState, id: &str) -> PathBuf {
+    art_path(web, &format!("found:{id}"))
 }
 
 /// The cover written into a song kept for offline, as a `data:` URL.
@@ -688,16 +741,7 @@ fn offline_check(app: &AppHandle, found: Found) -> Res<Found> {
 }
 
 fn remember_art(app: &AppHandle, found: Found) -> Found {
-    let web = app.state::<WebState>();
-    let mut seen = web.seen_art.lock().unwrap();
-    if seen.len() > 5000 {
-        seen.clear();
-    }
-    for t in &found.tracks {
-        if let Some(a) = &t.art {
-            seen.insert(t.id.clone(), a.clone());
-        }
-    }
+    remember_art_of(app, &found.tracks);
     found
 }
 
@@ -782,7 +826,13 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
                     }
                     t.missing = no_free_copy(&web, t);
                 }
-                let mut results = search::results(&q, tracks, artists, local.clone(), &taste);
+                // the famous ones Sono knows by heart, so the right artist is there from the
+                // first answer (offline, only what can play is shown)
+                let mut artists = artists.to_vec();
+                if !offline {
+                    artists.extend(sono_core::known::like(&q));
+                }
+                let mut results = search::results(&q, tracks, &artists, local.clone(), &taste);
                 mark_mine(&st, &mut results.tracks);
                 if let Some(search::Top::Song(t)) = &mut results.top {
                     mark_mine(&st, std::slice::from_mut(t));
@@ -873,10 +923,13 @@ fn find_full_copies(web: &WebState, shown: &[WebTrack], current: &(dyn Fn() -> b
 fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
     let web = app.state::<WebState>();
     let mut seen = web.seen_art.lock().unwrap();
-    if seen.len() > 5000 {
+    let mut names = web.seen_names.lock().unwrap();
+    if names.len() > 20_000 {
         seen.clear();
+        names.clear();
     }
     for t in tracks {
+        names.insert(t.id.clone(), (t.title.clone(), t.artist.clone(), t.album.clone()));
         if let Some(a) = &t.art {
             seen.insert(t.id.clone(), a.clone());
         }
@@ -887,11 +940,34 @@ fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
 fn remember_artist_art(app: &AppHandle, artists: &[ArtistHit]) {
     let web = app.state::<WebState>();
     let mut seen = web.seen_art.lock().unwrap();
+    let mut names = web.seen_names.lock().unwrap();
     for a in artists {
-        if let Some(art) = &a.art {
-            seen.insert(format!("artist:{}", search::squash(&a.name)), art.clone());
+        let key = format!("artist:{}", search::squash(&a.name));
+        // a famous artist's cover from one of their songs isn't their picture: the real
+        // one gets looked up by name when there's none
+        if let Some(art) = a.art.as_ref().filter(|_| !(a.verified && a.id.is_none())) {
+            seen.insert(key.clone(), art.clone());
         }
+        names.insert(key, (String::new(), a.name.clone(), String::new()));
     }
+}
+
+/// Artists to start from on the search page: the ones you play most, then the ones
+/// everyone's playing just now.
+#[tauri::command]
+pub async fn web_top_artists(app: AppHandle) -> Res<Vec<ArtistHit>> {
+    blocking(move || {
+        let yours = app.state::<crate::history::History>().top_artists(6);
+        let chart = if crate::connection::is_online() { sono_core::catalog::chart_artists(20).unwrap_or_default() } else { Vec::new() };
+        let known = if chart.is_empty() { sono_core::known::top(20) } else { Vec::new() };
+        let mut seen = HashSet::new();
+        let yours = yours.into_iter().map(|name| ArtistHit { name, verified: true, ..Default::default() });
+        let mut all: Vec<ArtistHit> = yours.chain(chart).chain(known).filter(|a| seen.insert(search::squash(&a.name))).collect();
+        all.truncate(20);
+        remember_artist_art(&app, &all);
+        Ok(all)
+    })
+    .await
 }
 
 /// An artist's page: their songs, most played first. Artists with a page on Audius list
@@ -910,7 +986,14 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
         // copy where a library has one (found among their songs on the libraries)
         let top = match id.as_deref().filter(|i| i.starts_with("deezer:")) {
             Some(cid) => sono_core::catalog::artist_top(cid, 50).map_err(|e| crate::connection::explain(&app, e))?,
-            None => Vec::new(),
+            // known by name only: look them up, or ask Sono's own index
+            None => match sono_core::catalog::artist_named(&name) {
+                Some(a) => {
+                    remember_artist_art(&app, std::slice::from_ref(&a));
+                    a.id.and_then(|cid| sono_core::catalog::artist_top(&cid, 50).ok()).unwrap_or_default()
+                }
+                None => id.as_deref().filter(|i| i.starts_with("musicbrainz:")).and_then(|i| sono_core::catalog::artist_top(i, 50).ok()).unwrap_or_default(),
+            },
         };
         let p = online::search_live(&name, &Sources::all(), &keys, |_| true);
         let want = search::squash(&name);

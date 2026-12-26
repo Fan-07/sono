@@ -93,7 +93,7 @@ as $$
   with f as (select public.sono_fold(q) as k)
   select t.* from public.catalog_tracks t, f
   where f.k <> '' and (t.search_key operator(extensions.%) f.k or t.search_key like '%' || f.k || '%')
-  order by extensions.similarity(t.search_key, f.k) * 0.6 + ln(1 + t.listens) / 14.0 * 0.4 desc
+  order by extensions.similarity(t.search_key, f.k) * 0.6 + ln(1 + t.listens) / 15.0 * 0.4 desc
   limit max
 $$;
 
@@ -108,7 +108,7 @@ as $$
   where f.k <> '' and (a.name_key operator(extensions.%) f.k or a.aka_key operator(extensions.%) f.k
     or a.name_key like f.k || '%' or a.aka_key like f.k || '%')
   order by greatest(extensions.similarity(a.name_key, f.k), extensions.similarity(a.aka_key, f.k)) * 0.6
-    + ln(1 + a.listens) / 16.0 * 0.4 desc
+    + ln(1 + a.listens) / 19.0 * 0.4 desc
   limit max
 $$;
 
