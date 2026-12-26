@@ -18,6 +18,7 @@
   import { swipe } from "../lib/swipe";
   import { skin } from "../lib/skin.svelte";
   import { net } from "../lib/net.svelte";
+  import { css, tint } from "../lib/tint.svelte";
   import { leavePlayer, zoomTo } from "../lib/zoom";
   import { fly } from "svelte/transition";
   import { enter, leave, spring } from "../lib/motion";
@@ -79,7 +80,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<section class="listen" class:empty={!t} data-zoom="player">
+<section class="listen" class:empty={!t} class:tinted={!!tint.colors} style:--glow={tint.colors ? css(tint.colors[0], app.dark ? 0.3 : 0.24) : undefined} data-zoom="player">
   <div class="top">
     {#if away}
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
@@ -104,7 +105,7 @@
     {/if}
   </div>
 
-  <div class="stage">
+  <div class="stage" class:bleed={skin.vis.style === "wave" && !lyricsOn && skin.s.player.stage !== "cover"}>
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
     {#if t && lyricsOn}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
@@ -116,7 +117,7 @@
       <div class="song" in:enter={{ x: 48 * app.skipped }}>
       {#if skin.s.player.stage !== "cover" || lyricsOn}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
-        <h1 class="title">{t.title}</h1>
+        <h1 class="title" class:long={t.title.length > 26} class:longer={t.title.length > 52}>{t.title}</h1>
         <div class="by"><span>{t.artist}</span>{#if t.album}<span class="alb">{t.album}</span>{/if}</div>
       </div>
       </div>
@@ -195,6 +196,10 @@
     background: var(--surface); /* solid, so it reads as one box when it grows out of the song bar */
   }
   .top { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-height: 40px; }
+  /* the cover's colour as soft light behind the picture. It fades out before the edges, so the
+     phone's own bars above and below still match the page */
+  .tinted { background: radial-gradient(95% 42% at 50% 36%, var(--glow), transparent) var(--surface); }
+  .stage.bleed { padding: 0; margin: 0 -44px; }
   .down { margin: 0 auto 0 -8px; }
   /* the album cover in place of the visualizer: as big a square as fits */
   .bigcover { height: 100%; container-type: size; display: grid; place-items: center; }
@@ -290,6 +295,11 @@
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
     .title { font-size: 28px; }
+    /* long names get smaller letters instead of pushing the buttons off the screen */
+    .title.long { font-size: 22px; }
+    .title.longer { font-size: 18px; }
+    .stage { min-height: 90px; padding: 0; }
+    .stage.bleed { margin: 0 -16px; }
     .now { gap: 14px; }
     /* over the whole player: the buttons at the top would peek out above it */
     .queue { width: auto; left: 8px; right: 8px; top: 8px; bottom: 8px; }
@@ -308,7 +318,9 @@
     .stage { grid-column: 1; grid-row: 1 / span 4; height: 100%; min-height: 0; padding: 0; }
     .top { min-height: 0; margin-bottom: -6px; }
     .now :global(.cover) { width: 52px !important; height: 52px !important; border-radius: 14px !important; }
-    .title { font-size: 22px; }
+    .title, .title.long { font-size: 20px; }
+    .title.longer { font-size: 16px; }
+    .stage.bleed { margin: 0 0 0 -20px; -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); }
     .by { font-size: 13px; margin-top: 2px; }
   }
   /* phones: swipe the song sideways to skip; it springs back when let go */

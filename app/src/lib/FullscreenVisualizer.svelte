@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Visualizer from "./Visualizer.svelte";
   import { phone } from "./platform";
+  import { skin } from "./skin.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -66,7 +67,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="full" data-zoom="fullscreen" class:asleep={!awake} onpointermove={wake} ondblclick={onclose}>
-  <div class="vis"><Visualizer /></div>
+  <div class="vis" class:bleed={skin.vis.style === "wave"}><Visualizer /></div>
   <div class="bottom">
     {#if t}
       <div class="who">
@@ -109,6 +110,7 @@
   .full.asleep { cursor: none; }
   @keyframes in { from { opacity: 0; transform: scale(1.02); } }
   .vis { flex: 1; min-height: 0; }
+  .vis.bleed { margin: 0 -5vw; }
   .bottom {
     display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
     padding-top: 3vh;

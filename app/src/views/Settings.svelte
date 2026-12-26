@@ -72,8 +72,8 @@
 
   async function rescan() {
     forgetCovers();
-    await app.withLibrary(api.libraryRescan());
-    app.say(`Library updated: ${app.library.tracks.length} songs`);
+    if (await app.withLibrary(api.libraryRescan()))
+      app.say(`Library updated: ${app.library.tracks.length} songs`);
   }
 </script>
 

@@ -3,9 +3,13 @@
   // The dot-matrix spectrum. Each column is a band of frequencies, low on the left.
   // Lit dots climb with loudness; a small dot holds each column's peak, and the single
   // loudest peak is red, so one point of colour follows the music around.
+  // Phones get the wave instead: soft hills in the cover's colours (wave.ts has their shape).
   // Its look (style, colours, size, smoothing...) comes from Themes → Visualizer (skin.vis).
   import { app } from "./store.svelte";
-  import { skin } from "./skin.svelte";
+  import { parseColor, skin } from "./skin.svelte";
+  import { heights, HILLS } from "./wave";
+  import { css, tint } from "./tint.svelte";
+  import type { RGB } from "./tint";
 
   // rows: force a height in dots; leave it out to use the Themes setting
   let { rows: rowsProp }: { rows?: number } = $props();
@@ -23,6 +27,81 @@
   let drawn: { frame: unknown; dark: boolean; rev: number; w: number; h: number } | null = null;
   let settled = false; // every dot has finished easing to where the last frame put it
 
+  // the wave: how far it has drifted, and its colours on their way to the next cover's
+  let drift = 0;
+  let level = 0; // 0 while paused, 1 while playing, eased
+  let beat = 0; // how hard the bass is hitting, quick up and slow down
+  let shade: RGB[] | null = null;
+
+  function wave(g: CanvasRenderingContext2D, dt: number) {
+    const v = skin.vis;
+    const frame = app.frame;
+    const n = frame.bands.length || 48;
+    if (lit.length !== n) lit = new Float32Array(n);
+    // quick to rise and slow to fall, so it breathes with the music instead of flickering
+    const soft = 1 - v.smoothing;
+    let busy = false;
+    for (let i = 0; i < n; i++) {
+      const target = Math.min(1, ((frame.bands[i] ?? 0) / 255) * v.sensitivity);
+      const rate = target > lit[i] ? 16 * soft + 3 : 5 * soft + 1.2;
+      const k = lit[i] + (target - lit[i]) * (1 - Math.exp(-dt * rate));
+      if (Math.abs(target - k) > 0.004) busy = true;
+      lit[i] = k;
+    }
+    const playing = frame.playing;
+    level += ((playing ? 1 : 0) - level) * (1 - Math.exp(-dt * 2.5));
+    const bass = (lit[0] + lit[1] + lit[2] + lit[3]) / 4;
+    beat = Math.max(bass, beat - dt * 0.9);
+    drift += dt * (0.25 + 0.75 * level) * level * (0.7 + beat * 0.6);
+
+    const want: RGB[] = v.color
+      ? [parseColor(v.color), parseColor(v.color), parseColor(v.peakColor ?? v.color)]
+      : (tint.colors ?? [parseColor(cssVar("--ink")), parseColor(cssVar("--ink")), parseColor(cssVar("--ink"))]);
+    if (!shade) shade = want.map((c) => [...c] as RGB);
+    for (let c = 0; c < 3; c++)
+      for (let i = 0; i < 3; i++) {
+        const d = want[c][i] - shade[c][i];
+        if (Math.abs(d) > 1) busy = true;
+        shade[c][i] = Math.abs(d) <= 1 ? want[c][i] : shade[c][i] + d * (1 - Math.exp(-dt * 3));
+      }
+    const color = (i: number) => shade![i].map(Math.round) as RGB;
+
+    const base = h * 0.94;
+    const span = base - Math.max(10, h * 0.05);
+    HILLS.forEach((hill, i) => {
+      const top = heights(lit, hill, drift + i * 1.7).map((y) => base - y * span * (0.86 + 0.14 * beat));
+      const line = new Path2D();
+      const step = w / (top.length - 1);
+      line.moveTo(0, top[0]);
+      for (let p = 0; p < top.length - 1; p++) line.quadraticCurveTo(p * step, top[p], (p + 0.5) * step, (top[p] + top[p + 1]) / 2);
+      line.lineTo(w, top[top.length - 1]);
+      const body = new Path2D(line);
+      body.lineTo(w, h);
+      body.lineTo(0, h);
+      body.closePath();
+      // light at the crest, gone at the bottom: it melts into the page instead of ending in an edge
+      const high = Math.min(...top);
+      const fill = g.createLinearGradient(0, high, 0, h);
+      fill.addColorStop(0, css(color(i), 0.62));
+      fill.addColorStop(0.45, css(color(i), 0.24));
+      fill.addColorStop(1, css(color(i), 0));
+      g.fillStyle = fill;
+      g.fill(body);
+      if (v.glow) {
+        g.shadowBlur = 18;
+        g.shadowColor = css(color(i), 0.9);
+      }
+      g.strokeStyle = css(color(i), 0.95);
+      g.lineWidth = i === HILLS.length - 1 ? 2.5 : 1.5;
+      g.lineJoin = "round";
+      g.stroke(line);
+      g.shadowBlur = 0;
+    });
+    // it keeps flowing while music plays, then settles and lets the phone rest
+    settled = !busy && !playing && level < 0.01 && beat - bass < 0.01;
+  }
+
+  let lastWave = 0;
   function draw() {
     if (!canvas || w === 0) return;
     const frame = app.frame;
@@ -39,6 +118,13 @@
     g.clearRect(0, 0, w, h);
 
     const v = skin.vis;
+    if (v.style === "wave") {
+      const now = performance.now();
+      const dt = lastWave ? Math.min(0.1, (now - lastWave) / 1000) : 1 / 30;
+      wave(g, dt);
+      lastWave = settled ? 0 : now;
+      return;
+    }
     const ink = v.color ?? cssVar("--ink");
     const accent = v.peakColor ?? cssVar("--red");
     const off = cssVar("--dot-off");
@@ -245,6 +331,8 @@
     void app.frame;
     void app.dark;
     void skin.rev;
+    void tint.colors;
+    settled = false;
     pending = true;
     if (!raf) raf = requestAnimationFrame(tick);
   });

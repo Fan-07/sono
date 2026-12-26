@@ -146,6 +146,9 @@ fn album_id_of(album: &str, artist: &str, album_artist: &str) -> String {
     id_of(&format!("{}\u{1}{}", album.to_lowercase(), lead(owner).to_lowercase()))
 }
 
+/// What a song that doesn't say who it's by shows as.
+pub const UNKNOWN_ARTIST: &str = "Unknown artist";
+
 /// Read one file's tags. Files without tags still get sensible names from the path.
 pub fn read_track(path: &Path) -> Track {
     let tagged = lofty::read_from_path(path).ok();
@@ -155,7 +158,7 @@ pub fn read_track(path: &Path) -> Track {
     };
     let folder = path.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned());
     let title = get(|t| t.title()).unwrap_or_else(|| stem(path));
-    let artist = get(|t| t.artist()).unwrap_or_else(|| "Unknown artist".into());
+    let artist = get(|t| t.artist()).unwrap_or_else(|| UNKNOWN_ARTIST.into());
     let album = get(|t| t.album()).or(folder).unwrap_or_else(|| "Unknown album".into());
     let album_artist = tag.and_then(|t| t.get_string(ItemKey::AlbumArtist)).map(|s| s.trim().to_string()).unwrap_or_default();
     let album_id = album_id_of(&album, &artist, &album_artist);

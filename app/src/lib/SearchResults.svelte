@@ -260,7 +260,8 @@
   .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
   .live { display: grid; place-items: center; width: 32px; height: 32px; }
   .warn { margin: 10px 6px 0; color: var(--ink-2); }
-  .topgrid { display: grid; grid-template-columns: minmax(240px, 0.8fr) 1.6fr; gap: 18px; align-items: start; }
+  .topgrid { display: grid; grid-template-columns: minmax(240px, 0.8fr) 1.6fr; gap: 18px; align-items: start; margin: 0 6px; }
+  .topgrid h3 { margin-left: 0; }
   .topcard {
     position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; width: 100%;
     padding: 20px; border-radius: 22px; background: var(--surface-2); border: 1px solid var(--line); text-align: left;

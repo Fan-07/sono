@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|playlists|cipher|settings &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -163,6 +163,7 @@ mockIPC(
       case "status": return status;
       case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
       case "library_import": return library;
+      case "library_rescan": if (!q.get("fail")) return library; throw { code: "error", message: 'task 119 panicked with message "end byte index 18 is not a char boundary"' }; // to see how errors look
       // &nosongs=1: a phone that hasn't shown its music yet
       case "phone_music": if (!a.ask) return null; hidden = false; return library;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
@@ -277,6 +278,22 @@ mockIPC(
         return playlists;
       }
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
+      // bringing a playlist over: there at once by name, then a song every 300 ms
+      case "playlist_import": {
+        const names = webTracks.map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: null as any }));
+        const id = `p${Date.now()}`;
+        playlists = [{ id, name: "Rock Classics", icon: "🎵", picture: art("rock"), description: "", source: a.input, created: 9, items: names }, ...playlists];
+        let done = 0;
+        const step = () => {
+          emit("sono://import", { id, done, total: names.length, found: done, full: done, running: done < names.length });
+          if (done >= names.length) return;
+          playlists = playlists.map((p) => (p.id === id ? { ...p, items: p.items.map((x: any, i: number) => (i === done ? { ...x, web: { ...webTracks[i], stream: "x" } } : x)) } : p));
+          done++;
+          setTimeout(step, 300);
+        };
+        setTimeout(step, 50);
+        return playlists;
+      }
       // downloading a playlist: a song every 700 ms (?dl=slow stops halfway, for screenshots)
       case "playlists_offline": return mockOffline;
       case "web_download_all": {
@@ -293,6 +310,7 @@ mockIPC(
         return "j1";
       }
       case "web_kept": return [];
+      case "web_downloads": return { songs: ["t1", "t2"], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music" };
       case "playlist_download": {
         if (offline) throw { code: "offline", message: "You're offline." };
         playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: true } : x));
@@ -327,10 +345,11 @@ await import("../src/main");
 const { app } = await import("../src/lib/store.svelte");
 const screen = q.get("screen");
 if (screen) app.screen = screen as typeof app.screen;
+if (q.get("tab")) app.libraryTab = q.get("tab") as typeof app.libraryTab;
 if (q.get("open")) {
   const { web } = await import("../src/lib/web.svelte");
   await web.init();
-  web.openId = q.get("open");
+  web.show(q.get("open")!);
 }
 if (offline) {
   const { net } = await import("../src/lib/net.svelte");

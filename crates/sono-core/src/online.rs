@@ -1087,7 +1087,9 @@ pub fn split_artist_title(text: &str, fallback_artist: &str) -> Wanted {
             return Wanted { title: t.trim().to_string(), artist: a.trim().to_string(), duration: 0.0, ..Default::default() };
         }
     }
-    if let Some((t, a)) = clean.rsplit_once(" by ")
+    // (with an artist given, "Stand by Me" is a title)
+    if fallback_artist.trim().is_empty()
+        && let Some((t, a)) = clean.rsplit_once(" by ")
         && !t.trim().is_empty()
         && !a.trim().is_empty()
     {
@@ -1096,7 +1098,7 @@ pub fn split_artist_title(text: &str, fallback_artist: &str) -> Wanted {
     Wanted { title: clean.trim().to_string(), artist: fallback_artist.trim().to_string(), duration: 0.0, ..Default::default() }
 }
 
-fn strip_video_words(text: &str) -> String {
+pub(crate) fn strip_video_words(text: &str) -> String {
     let mut t = text.to_string();
     for (open, close) in [('(', ')'), ('[', ']')] {
         let mut from = 0;
@@ -1302,6 +1304,11 @@ pub fn youtube_list_id(link: &str) -> Option<String> {
 
 fn youtube(link: &str) -> Result<Imported, String> {
     let id = youtube_list_id(link).ok_or("that YouTube link isn't a playlist (it needs a list=… part)")?;
+    if let Ok((name, picture, songs)) = crate::ytm::playlist_names(&id)
+        && !songs.is_empty()
+    {
+        return Ok(Imported { name, picture, songs, note: None });
+    }
     let page = get(
         &format!("https://www.youtube.com/playlist?list={}&hl=en", enc(&id)),
         // skip the cookie consent page shown in some countries
@@ -1392,8 +1399,14 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
     use lofty::config::WriteOptions;
     use lofty::file::TaggedFileExt;
     use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::probe::Probe;
     use lofty::tag::{Accessor, Tag, TagExt};
-    let Ok(mut file) = lofty::read_from_path(path) else {
+    // what kind of file it is comes from what's inside, not its name: a download is still
+    // called "….part" at this point, and going by the name left every one of them untagged
+    let Ok(mut on_disk) = std::fs::File::options().read(true).write(true).open(path) else {
+        return;
+    };
+    let Some(mut file) = Probe::new(std::io::BufReader::new(&mut on_disk)).guess_file_type().ok().and_then(|p| p.read().ok()) else {
         return;
     };
     let kind = file.primary_tag_type();
@@ -1418,7 +1431,8 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
         let mime = if jpg.starts_with(&[0x89, b'P']) { MimeType::Png } else { MimeType::Jpeg };
         tag.push_picture(Picture::unchecked(jpg).pic_type(PictureType::CoverFront).mime_type(mime).build());
     }
-    let _ = tag.save_to_path(path, WriteOptions::default());
+    let _ = std::io::Seek::rewind(&mut on_disk);
+    let _ = tag.save_to(&mut on_disk, WriteOptions::default());
 }
 
 #[cfg(test)]
@@ -1756,6 +1770,23 @@ mod tests {
         assert!(read_playlist("https://soundcloud.com/x/sets/y").is_err());
         assert!(read_playlist("   ").is_err());
         assert_eq!(read_playlist("A - B\nC - D").unwrap().songs.len(), 2);
+    }
+
+    #[test]
+    fn a_download_is_tagged_before_it_has_its_real_name() {
+        let dir = std::env::temp_dir().join(format!("sono-tag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, part) = (dir.join("Song.wav"), dir.join("Song.part"));
+        crate::audio::write_wav(&real, &crate::audio::Audio { samples: vec![0.0; 9600], channels: 2, sample_rate: 48000 }, 16).unwrap();
+        std::fs::rename(&real, &part).unwrap();
+        let t = WebTrack { album: "Human Clay".into(), ..wt("Higher", "Creed", true) };
+        tag_file(&part, &t, Some(vec![0xff, 0xd8, 0xff, 0xe0]));
+        std::fs::rename(&part, &real).unwrap();
+        let got = crate::library::read_track(&real);
+        assert_eq!((got.title.as_str(), got.artist.as_str(), got.album.as_str()), ("Higher", "Creed", "Human Clay"));
+        assert!(crate::library::cover(&real).is_some());
+        assert!(crate::audio::decode(&real).is_ok(), "still plays");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

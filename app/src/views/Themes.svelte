@@ -48,6 +48,7 @@
   ];
 
   const styles: { id: VisStyle; label: string }[] = [
+    { id: "wave", label: "Wave" },
     { id: "dots", label: "Dots" },
     { id: "bars", label: "Bars" },
     { id: "mirror", label: "Mirror" },
@@ -328,7 +329,7 @@
       </div>
     {/each}
     {@render choose("Open Sono on", TABS.filter((t) => skin.bar.tabs.includes(t.id) || t.id === skin.home).map((t) => [t.id, skin.tabName(t.id, t.label)]), skin.home, (v) => setLayout("start", v as Layout["start"]), "the first thing you see")}
-    {@render choose("Library shows", [["albums", "Albums"], ["songs", "Songs"]], s.layout.library, (v) => setLayout("library", v as Layout["library"]), "when you open it")}
+    {@render choose("Library shows", [["albums", "Albums"], ["songs", "Songs"]], s.layout.library, (v) => (setLayout("library", v as Layout["library"]), (app.libraryTab = v as Layout["library"])), "when you open it")}
     {@render onoff("Words under the tabs", s.layout.labels, (v) => setLayout("labels", v), "off leaves just the icons")}
     <details class="names">
       <summary>Rename the tabs</summary>
@@ -450,7 +451,7 @@
     </div>
     <div class="row">
       <span class="lbl">Style</span>
-      <div class="seg" role="group" aria-label="Visualizer style">
+      <div class="seg vstyles" role="group" aria-label="Visualizer style">
         {#each styles as st}
           <button aria-pressed={s.vis.style === st.id} onclick={() => skin.set((x) => (x.vis.style = st.id))}>{st.label}</button>
         {/each}
@@ -633,4 +634,5 @@
     .slide { flex: 1; justify-content: flex-end; min-width: 0; }
     .slide input { flex: 1; min-width: 60px; max-width: 220px; }
   }
+  @media (max-width: 420px) { .vstyles button { padding: 0 10px; } }
 </style>

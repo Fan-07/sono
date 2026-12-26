@@ -360,6 +360,31 @@ pub fn now(st: &AppState) -> Now {
     }
 }
 
+/// A song was picked, but what to play for it still has to be looked up online: the song
+/// you're leaving stops now, not when the answer arrives. Hand the ticket to `still_wanted`
+/// once it has: a newer pick may have been made meanwhile.
+pub fn hush(app: &AppHandle) -> u64 {
+    let st = app.state::<AppState>();
+    let ticket = st.starts.begin();
+    st.starts.if_current(ticket, || {
+        if let Some(e) = st.engine_if_open() {
+            e.pause();
+        }
+        st.loading.store(true, Ordering::Relaxed);
+    });
+    let _ = app.emit("sono://status", status(&st));
+    ticket
+}
+
+/// The look-up after a `hush` came to nothing: stop showing "loading" (the old song is still
+/// there, paused).
+pub fn unhush(app: &AppHandle, ticket: u64) {
+    let st = app.state::<AppState>();
+    if st.starts.if_current(ticket, || st.loading.store(false, Ordering::Relaxed)).is_some() {
+        let _ = app.emit("sono://status", status(&st));
+    }
+}
+
 /// Decode and start the track at queue position `at`. Unplayable files are skipped.
 pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let st = app.state::<AppState>();

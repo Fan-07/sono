@@ -1,5 +1,6 @@
 // Typed wrappers around the backend commands (app/src-tauri/src/commands.rs).
 import { invoke } from "@tauri-apps/api/core";
+import { plain } from "./plain";
 
 export type Track = {
   id: string; path: string; title: string; artist: string; album: string; album_id: string;
@@ -53,15 +54,15 @@ export type HideResult = { out: string; copies: number; message_bytes: number; c
 export type CliStatus = { path: string | null; version: string };
 export type UpdateInfo = { current: string; latest: string; newer: boolean; page: string; command: string | null };
 
-/** What the backend sends when something goes wrong. */
+/** What the backend sends when something goes wrong. (asFail puts it in plain words.) */
 export type Fail = { code: string; message: string };
 
 export function asFail(e: unknown): Fail {
   if (e && typeof e === "object" && "message" in e) {
     const f = e as Partial<Fail>;
-    return { code: f.code ?? "error", message: String(f.message) };
+    return { code: f.code ?? "error", message: plain(String(f.message)) };
   }
-  return { code: "error", message: String(e) };
+  return { code: "error", message: plain(String(e)) };
 }
 
 export const api = {

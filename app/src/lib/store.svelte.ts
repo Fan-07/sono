@@ -1,6 +1,7 @@
 // App-wide state, shared by every screen. Svelte 5 runes keep it reactive.
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { plain, readingTime } from "./plain";
 import { api, asFail, type CipherInfo, type Edited, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
 import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
@@ -10,7 +11,7 @@ import { webapi, type WebTrack } from "./webapi";
 import { net } from "./net.svelte";
 import { forgetCovers, moveCover } from "./Cover.svelte";
 
-export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
+export type Screen = "listen" | "library" | "discover" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
@@ -30,7 +31,7 @@ class App {
   libraryBusy = $state(false);
   theme = $state<ThemeChoice>((localStorage.getItem("sono.theme") as ThemeChoice) ?? "system");
   systemDark = $state(true);
-  toast = $state<{ text: string; id: number; act?: { label: string; run: () => void } } | null>(null);
+  toast = $state<{ text: string; id: number; bad?: boolean; act?: { label: string; run: () => void } } | null>(null);
   /** The "Play next / Add to queue" menu, when it's open. */
   menu = $state<{ x: number; y: number; ids: string[]; album?: string } | null>(null);
   /** A file handed to the Cipher screen (from drag and drop, a menu, or after hiding). */
@@ -57,6 +58,9 @@ class App {
    *  rest of the window is hidden under it, so a see-through theme never shows a second
    *  visualizer (or anything else) behind it. */
   fullscreenVis = $state(false);
+
+  /** What Library is showing. */
+  libraryTab = $state<"albums" | "songs" | "playlists" | "downloads">(skin.s.layout.library);
 
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
@@ -157,7 +161,8 @@ class App {
     await listen<Status>("sono://status", (e) => {
       this.status = e.payload;
     });
-    await listen<string>("sono://toast", (e) => this.say(e.payload));
+    await listen<string>("sono://toast", (e) => (plain(e.payload) === e.payload ? this.say(e.payload) : this.oops(e.payload)));
+    await listen("sono://library", () => api.libraryGet().then((l) => ((this.library = l), forgetCovers(l.albums.map((a) => a.id)))).catch(() => {}));
     await listen<string>("sono://menu", (e) => this.menuAction(e.payload));
     if (!this.blend) await this.run(api.setBlend(false));
     const saved = localStorage.getItem("sono.volume");
@@ -230,7 +235,7 @@ class App {
       }
       this.update = null;
     } catch (e) {
-      this.say(asFail(e).message);
+      this.oops(asFail(e).message);
     } finally {
       this.updating = false;
     }
@@ -371,12 +376,17 @@ class App {
   }
 
   /** Say something at the bottom of the screen, with a button if there's one thing to do. */
-  say(text: string, act?: { label: string; run: () => void }) {
+  say(text: string, act?: { label: string; run: () => void }, bad = false) {
     const id = Date.now();
-    this.toast = { text, id, act };
+    this.toast = { text, id, act, bad };
     setTimeout(() => {
       if (this.toast?.id === id) this.toast = null;
-    }, act ? 3500 : 1200);
+    }, readingTime(text, !!act));
+  }
+
+  /** Say that something didn't work, in plain words. */
+  oops(error: string) {
+    this.say(plain(error), undefined, true);
   }
 
   /** Songs' files were changed: show it, and say so (or say what went wrong). */
@@ -389,7 +399,7 @@ class App {
     if (!r.failed.length) this.say(said, act);
     else {
       const [title, why] = r.failed[0];
-      this.say(r.failed.length === 1 ? `“${title}” couldn't be changed: ${why}` : `${r.failed.length} songs couldn't be changed. “${title}”: ${why}`, act);
+      this.say(r.failed.length === 1 ? `“${title}” couldn't be changed: ${plain(why)}` : `${r.failed.length} songs couldn't be changed. “${title}”: ${plain(why)}`, act);
     }
   }
 
@@ -410,7 +420,7 @@ class App {
     const now = new Set(this.library.albums.map((a) => a.id));
     forgetCovers(r.library.albums.map((a) => a.id).filter((x) => !now.has(x)));
     this.library = r.library;
-    this.say(r.failed.length ? `${r.failed.length} ${r.failed.length === 1 ? "song" : "songs"} couldn't be put back: ${r.failed[0][1]}` : "Undone: the albums are separate again");
+    this.say(r.failed.length ? `${r.failed.length} ${r.failed.length === 1 ? "song" : "songs"} couldn't be put back: ${plain(r.failed[0][1])}` : "Undone: the albums are separate again");
   }
 
   /** Run a backend call; show its error as a toast instead of throwing. */
@@ -429,7 +439,7 @@ class App {
       // offline mode was picked on purpose: nothing Sono does by itself needs to bring it up
       if (f.code === "offline-mode" && Date.now() - this.saidOffline < 5_000) return undefined;
       if (f.code === "offline-mode") this.saidOffline = Date.now();
-      this.say(f.message);
+      this.oops(f.message);
       return undefined;
     }
   }
@@ -445,6 +455,7 @@ class App {
     const v = await this.run(p);
     if (v) this.library = v;
     this.libraryBusy = false;
+    return !!v;
   }
 }
 
