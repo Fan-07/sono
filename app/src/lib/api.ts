@@ -133,4 +133,8 @@ export const api = {
   phoneBars: (background: string, dark: boolean) => invoke<void>("phone_bars", { background, dark }),
   /** Phones: hide the bars and keep the screen on (fullscreen visualizer). */
   phoneImmersive: (on: boolean) => invoke<void>("phone_immersive", { on }),
+  /** Phones: whether Android's own player shows Sono's wave; pass true or false to change it. */
+  phoneWave: (on: boolean | null = null) => invoke<boolean>("phone_wave", { on }),
+  /** Phones: ask the home screen to add a Sono widget. False: it has to be added by hand. */
+  phoneAddWidget: (cover: boolean) => invoke<boolean>("phone_add_widget", { cover }),
 };

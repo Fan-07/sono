@@ -165,6 +165,8 @@ mockIPC(
       case "library_import": return library;
       // &nosongs=1: a phone that hasn't shown its music yet
       case "phone_music": if (!a.ask) return null; hidden = false; return library;
+      case "phone_wave": return a.on ?? true;
+      case "phone_add_widget": return true;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
       case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
