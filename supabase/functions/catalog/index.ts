@@ -273,11 +273,18 @@ async function apple(path: string): Promise<any[]> {
 // MusicBrainz wants a second between questions
 let nextMb = 0;
 async function mb(path: string): Promise<any> {
-  const at = Math.max(Date.now(), nextMb);
-  if (at - Date.now() > 3000) throw new Error("musicbrainz: too many waiting");
-  nextMb = at + 1100;
-  await new Promise((r) => setTimeout(r, at - Date.now()));
-  return await get("musicbrainz", "https://musicbrainz.org/ws/2" + path + "&fmt=json");
+  for (let attempt = 0; ; attempt++) {
+    const at = Math.max(Date.now(), nextMb);
+    if (at - Date.now() > 3000) throw new Error("musicbrainz: too many waiting");
+    nextMb = at + 1100;
+    await new Promise((r) => setTimeout(r, at - Date.now()));
+    try {
+      return await get("musicbrainz", "https://musicbrainz.org/ws/2" + path + "&fmt=json");
+    } catch (e) {
+      // it's often too busy for a moment
+      if (attempt >= 2 || !/ 503$/.test(String((e as Error).message))) throw e;
+    }
+  }
 }
 
 const DISCOGS_TOKEN = (Deno.env.get("DISCOGS_TOKEN") ?? "").trim();
@@ -377,7 +384,7 @@ async function albumsOnDiscogs(q: string): Promise<Album[]> {
 }
 
 async function albums(q: string) {
-  return await cached("albums:" + q.toLowerCase().trim(), async () => {
+  return await cached("albums2:" + q.toLowerCase().trim(), async () => {
     const own = (await db.rpc("sono_search_artists", { q, max: 20 })).data?.map(artistRow) ?? [];
     const famous = meant(q, own);
     const who = famous ?? q;
@@ -411,10 +418,10 @@ async function albums(q: string) {
     const scored = [...by.values()].map((a) => {
       const [title, artist] = [core(albumName(a.title)), lead(a.artist)];
       const text = " " + sonoFold(a.title + " " + a.artist) + " ";
-      const hit = title === want ? 3 : artist === them ? (famous ? 3 : 1.5) : words.every((w) => text.includes(" " + w)) ? (title.startsWith(want) ? 1.5 : 1) : 0;
-      const fame = Math.log10(1 + (known.get(sonoFold(a.artist.split(/,\s/)[0])) ?? 0)) / 4 + (famous ? Math.log10(1 + a.fans) / 3 : 0);
+      const hit = title === want ? 3 : artist === them ? (!famous ? 1.5 : them === want ? 3 : 2) : words.every((w) => text.includes(" " + w)) ? (title.startsWith(want) ? 1.5 : 1) : 0;
+      const fame = Math.log10(1 + (known.get(sonoFold(a.artist.split(/,\s/)[0])) ?? 0)) / 4 + (famous ? Math.log10(1 + a.fans) / (them === want ? 1 : 3) : 0);
       const small = a.kind === "single" || a.count === 1 ? 2 : 0;
-      return { a, hit, score: hit + fame - small + a.from.length * 0.2 - a.order * 0.01 };
+      return { a, hit, score: hit + fame - small + a.from.length * 0.1 - a.order * 0.01 };
     });
     // only listed somewhere without a song count: worth showing when it's plainly what was asked
     const fits = scored.filter((x) => x.hit > 0 && (x.a.count > 0 || x.a.from.length > 1));
@@ -514,7 +521,7 @@ async function album(title: string, artist: string, id: string, track: string) {
     const lists = (await Promise.all([
       within(5000, listOnDeezer(title, artist, id, track)),
       within(3500, listOnApple(title, artist)),
-      within(4500, listOnMusicBrainz(title, artist)),
+      within(5000, listOnMusicBrainz(title, artist)),
       within(3500, listOnDiscogs(title, artist)),
     ])).filter((l): l is List => !!l?.songs.length);
     if (!lists.length) return { error: "no place lists this album", data: [] };
