@@ -166,6 +166,8 @@ mockIPC(
       case "library_rescan": if (!q.get("fail")) return library; throw { code: "error", message: 'task 119 panicked with message "end byte index 18 is not a char boundary"' }; // to see how errors look
       // &nosongs=1: a phone that hasn't shown its music yet
       case "phone_music": if (!a.ask) return null; hidden = false; return library;
+      case "phone_wave": return a.on ?? true;
+      case "phone_add_widget": return true;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
       case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };

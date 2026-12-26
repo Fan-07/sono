@@ -287,6 +287,7 @@ jobs:
             bash .github/scripts/android-smoke.sh out/Sono-x86_64.apk
             PKG=io.github.fan07.sono.offline OUT=out/phone-test/offline bash .github/scripts/android-smoke.sh out/Sono-Offline-x86_64.apk
             python3 .github/scripts/android-edit.py out/phone-test/edit
+            python3 .github/scripts/android-widgets.py out/phone-test/widgets
 
       - uses: actions/upload-artifact@v4
         if: always()

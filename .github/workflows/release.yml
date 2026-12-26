@@ -161,6 +161,17 @@ jobs:
           Compress-Archive -Path target/release/sono.exe -DestinationPath $name
           gh release upload "$env:TAG" $name --clobber
 
+      # the Windows installer again under a name that never changes, like the Mac one below: the
+      # README links to releases/latest/download/Sono-windows-setup.exe
+      - name: Attach the Windows installer's steady name
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item (Get-Item target/release/bundle/nsis/Sono_*_x64-setup.exe | Select-Object -First 1) Sono-windows-setup.exe
+          gh release upload "$env:TAG" Sono-windows-setup.exe --clobber
+
       # the Mac app again under a name that never changes, so a link to
       # releases/latest/download/Sono-mac.dmg always gets the newest one; plus `sono` on its own
       - name: Attach the Mac extras
@@ -288,11 +299,36 @@ jobs:
   # Only now, with every installer attached, does the release go public (and get offered).
   publish:
     needs: [version, build, arch, android]
-    # waits for the phone app, but a phone build that fails doesn't hold up the computer ones
-    if: always() && needs.build.result == 'success' && needs.arch.result == 'success'
+    # All of them, the phone apps too. A release without them would become "the newest", and the
+    # links to the newest phone app would lead nowhere. If one fails, the release before it stays
+    # the newest, with everything working; re-run the failed job to finish this one.
     runs-on: ubuntu-latest
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: gh release edit "$TAG" --draft=false --latest -R "$GITHUB_REPOSITORY"
+
+      # what a person clicking a link in the README gets, seen from outside
+      - name: Every install link gets this version
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE != '' }}
+        run: |
+          latest="https://github.com/$GITHUB_REPOSITORY/releases/latest"
+          files="Sono-windows-setup.exe Sono-mac.dmg"
+          if [ "$HAS_KEY" = true ]; then files="$files Sono-android.apk Sono-Offline-android.apk"; fi
+          for try in 1 2 3 4 5 6; do
+            bad=""
+            [ "$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$latest" | sed 's#.*/##')" = "$TAG" ] || bad="$bad the-newest-release"
+            for f in $files; do
+              # where the link goes first names the version, then the file has to be there
+              curl -fsSI "$latest/download/$f" | grep -i '^location:' | grep -qF "/download/$TAG/" || bad="$bad $f(version)"
+              curl -fsSLI -o /dev/null "$latest/download/$f" || bad="$bad $f(missing)"
+            done
+            [ -z "$bad" ] && { echo "all links get $TAG"; exit 0; }
+            echo "try $try:$bad"
+            sleep 20
+          done
+          echo "::error::These install links don't get $TAG:$bad"
+          exit 1
