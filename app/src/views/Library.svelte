@@ -18,6 +18,7 @@
   import { fly } from "svelte/transition";
   import { spring } from "../lib/motion";
   import { zoomTo } from "../lib/zoom";
+  import { pull } from "../lib/pull.svelte";
   import { closeOnBack } from "../lib/back.svelte";
 
   // (kept in the store: Library opens where you left it, and a playlist can be opened from anywhere)
@@ -41,6 +42,14 @@
   $effect(() => {
     web.init();
   });
+  // pulled down at the top: look for new and deleted songs, and read playlists and downloads again
+  $effect(() =>
+    pull.onRefresh(async () => {
+      await app.withLibrary(api.libraryRescan());
+      web.setPlaylists(await webapi.playlists().catch(() => undefined));
+      loadDownloads();
+    }),
+  );
 
   // The cover flies from the grid to the album's page, and back to where it was. The grid stays
   // there underneath the whole time, so going back is instant and nothing is drawn twice.

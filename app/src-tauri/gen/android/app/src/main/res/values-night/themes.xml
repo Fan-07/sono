@@ -1,6 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.sono_app" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- dark while Sono opens, like Sono itself: no white flash on a phone in light mode -->
+        <item name="android:windowBackground">@color/sono_start</item>
     </style>
 </resources>

@@ -426,5 +426,9 @@
     .pinfo h1 { font-size: 28px; }
     .pbtns { flex-wrap: wrap; }
     .where { display: none; }
+    /* the file button and the tick box, then Cancel and Import sharing a line of their own */
+    .ibtns { flex-wrap: wrap; row-gap: 14px; }
+    .ibtns .grow { flex: 1 0 100%; }
+    .ibtns .grow ~ .btn { flex: 1; justify-content: center; }
   }
 </style>
