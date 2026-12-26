@@ -923,13 +923,17 @@ pub fn group_albums(q: &Query, ranked: &[(WebTrack, Scored)]) -> Vec<AlbumHit> {
         if a.is_empty() || matches!(a, "Audius" | "Openverse" | "ccMixter" | "Jamendo" | "Internet Archive") {
             continue;
         }
-        let key = format!("{}|{}", squash(a), squash(&t.artist));
+        // (by the main artist: a song with a guest is on the same album)
+        let key = format!("{}|{}", squash(a), squash(&crate::catalog::primary_artist(&t.artist)));
         let e = by.entry(key.clone()).or_insert_with(|| {
             order.push(key.clone());
             AlbumHit { title: a.to_string(), artist: t.artist.clone(), ..Default::default() }
         });
         if e.art.is_none() {
             e.art = t.art.clone();
+        }
+        if t.artist.len() < e.artist.len() {
+            e.artist = t.artist.clone();
         }
         e.tracks.push(t.clone());
         e.score = e.score.max(s.score * 0.5);
@@ -1568,5 +1572,16 @@ mod tests {
         let kept = one_copy_each(tracks);
         assert_eq!(kept.len(), 2);
         assert!(kept[0].preview, "the studio song is still only a preview");
+    }
+
+    #[test]
+    fn a_song_with_a_guest_is_on_the_same_album() {
+        let song = |id: &str, title: &str, artist: &str| {
+            let t = WebTrack { id: id.into(), title: title.into(), artist: artist.into(), album: "GNX".into(), canonical: true, ..Default::default() };
+            (t, Scored::default())
+        };
+        let albums = group_albums(&Query::new("kendrick lamar"), &[song("1", "luther", "Kendrick Lamar, SZA"), song("2", "squabble up", "Kendrick Lamar")]);
+        assert_eq!(albums.len(), 1);
+        assert_eq!((albums[0].artist.as_str(), albums[0].tracks.len()), ("Kendrick Lamar", 2));
     }
 }
