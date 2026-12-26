@@ -976,7 +976,8 @@ pub fn web_open(url: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
-    let items: Vec<QItem> = blocking({
+    let ticket = crate::state::hush(&app);
+    let items: Res<Vec<QItem>> = blocking({
         let app = app.clone();
         move || {
             let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
@@ -995,8 +996,23 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
                 .collect())
         }
     })
-    .await?;
-    crate::commands::replace_queue(app, items, start).await
+    .await;
+    play_looked_up(app, ticket, items.map(|items| (items, start))).await
+}
+
+/// Play what a look-up came back with, unless another song was picked while it ran.
+async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>) -> Res<Status> {
+    let st = app.state::<AppState>();
+    if !st.starts.is_current(ticket) {
+        return Ok(crate::state::status(&st));
+    }
+    match found {
+        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first).await,
+        other => {
+            crate::state::unhush(&app, ticket);
+            Err(other.err().unwrap_or_else(|| fail("none of these songs can play yet")))
+        }
+    }
 }
 
 /// "Play next" or "Add to queue" for online songs.
@@ -1413,7 +1429,8 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
 pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
-    let (items, first) = blocking({
+    let ticket = crate::state::hush(&app);
+    let found = blocking({
         let app = app.clone();
         move || {
             let st = app.state::<AppState>();
@@ -1442,12 +1459,8 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
             Ok((items, first))
         }
     })
-    .await?;
-    if items.is_empty() {
-        return Err(fail("none of these songs can play yet"));
-    }
-    let first = first.min(items.len() - 1);
-    crate::commands::replace_queue(app, items, first).await
+    .await;
+    play_looked_up(app, ticket, found).await
 }
 
 // ---------------------------------------------------------------- downloaded playlists
