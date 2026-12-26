@@ -6,6 +6,8 @@
 //   Never audio.
 // - Searches: the index works out who was meant (typos, capitals and all), Deezer's free
 //   public API is asked for them, and its answer is kept for a day.
+// - Albums: Deezer, Apple, MusicBrainz and Discogs are all asked, and their answers put
+//   together: one entry per album, and a song list the others can fill gaps in.
 // - Whole Spotify playlists (their embed page only shows 100 songs), when Spotify lets
 //   this project's Spotify app read them (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).
 // - Taste transfer codes: leave a bundle under a short code, collect it on another device.
@@ -17,6 +19,10 @@
 // Routes (GET unless said):
 //   /search?q=            artists + songs (+ the artist's top songs when q is their name)
 //   /search?strict=1&q=   songs only, for Deezer's advanced syntax (artist:"x" track:"y")
+//   /search?v=2&q=        the same, with songs from Apple (and MusicBrainz when there are few)
+//   /albums?q=            albums, best match first, with how many songs each has
+//   /album?title=&artist= one album's songs in order (&deezer=, &track=: ids that are known)
+//   /sources              which of the places it asks are answering
 //   /artist?id=&limit=    an artist's top songs
 //   /isrc?code=           the song with this ISRC
 //   /spotify?kind=&id=    a Spotify playlist or album as a list of songs
@@ -94,9 +100,9 @@ async function deezerSearch(path: string): Promise<any> {
 }
 
 // `good`: whether an answer is worth keeping for a day
-async function cached(key: string, make: () => Promise<unknown>, good: (payload: any) => boolean = () => true): Promise<unknown> {
+async function cached(key: string, make: () => Promise<unknown>, good: (payload: any) => boolean = () => true, keep = DAY): Promise<unknown> {
   const { data } = await db.from("lookup_cache").select("payload, created_at").eq("key", key).maybeSingle();
-  if (data && Date.now() - new Date(data.created_at).getTime() < DAY) return data.payload;
+  if (data && Date.now() - new Date(data.created_at).getTime() < keep) return data.payload;
   const payload = await make();
   if (!good(payload)) return payload;
   await db.from("lookup_cache").upsert({ key, payload, created_at: new Date().toISOString() });
@@ -168,8 +174,8 @@ function meant(q: string, artists: any[]): string | null {
   return near[0]?.name ?? null;
 }
 
-async function search(q: string, strict: boolean) {
-  const key = (strict ? "strict2:" : "find2:") + q.toLowerCase().trim();
+async function search(q: string, strict: boolean, more = false) {
+  const key = (strict ? "strict2:" : more ? "all:" : "find2:") + q.toLowerCase().trim();
   if (strict) {
     return await cached(key, async () => {
       const t = await deezerSearch(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
@@ -182,10 +188,11 @@ async function search(q: string, strict: boolean) {
       const own = await known;
       // both what was typed and who it probably means
       const who = meant(q, own.artists) ?? q;
-      const [a, t, w] = await Promise.all([
+      const [a, t, w, apple] = await Promise.all([
         deezerSearch(`/search/artist?q=${encodeURIComponent(q)}&limit=6`),
         deezerSearch(`/search/track?q=${encodeURIComponent(q)}&limit=30`),
         fold(who) === fold(q) ? { data: [] } : deezerSearch(`/search/artist?q=${encodeURIComponent(who)}&limit=3`),
+        more ? within(1800, appleSongs(q)) : null,
       ]);
       const seen = new Set<number>();
       const artists = [...(w.data ?? []), ...(a.data ?? [])].map(slimArtist).filter((x: any) => x && !seen.has(x.id) && seen.add(x.id));
@@ -200,6 +207,17 @@ async function search(q: string, strict: boolean) {
       const names = new Set(artists.map((x: any) => fold(x.name)));
       artists.push(...own.artists.slice(0, 6).filter((x: any) => !names.has(fold(x.name))));
       tracks.push(...own.tracks);
+      if (more) {
+        const have = new Set(tracks.map((x: any) => songKey(x.title) + "|" + lead(x.artist.name)));
+        const add = (list: any[] | null) => {
+          for (const x of list ?? []) {
+            const k = songKey(x.title) + "|" + lead(x.artist.name);
+            if (!have.has(k)) have.add(k), tracks.push(x);
+          }
+        };
+        add(apple);
+        if (tracks.length < 8) add(await within(2500, mbSongs(q)));
+      }
       return { artists: { data: artists }, tracks: { data: tracks } };
       // (without a single song from Deezer, it was having a bad moment)
     }, (p) => p.tracks.data.some((x: any) => !x.mbid));
@@ -220,6 +238,299 @@ async function artistTop(id: string, limit: number): Promise<any> {
     const v = await deezer(`/artist/${encodeURIComponent(id)}/top?limit=${limit}`);
     return { data: (v.data ?? []).map(slimTrack).filter(Boolean) };
   }, (p) => p.data.length > 0);
+}
+
+// ------------------------------------------------------------------ the other places
+
+/** What a place says, or null when it takes too long or fails: the others still answer. */
+function within<T>(ms: number, p: Promise<T>): Promise<T | null> {
+  return Promise.race([p.catch((e) => (console.log(String(e?.message ?? e)), null)), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+}
+
+/** Each place allows only so many questions a minute: past that it's left out for a while. */
+const asked: Record<string, number[]> = {};
+function room(place: string, aMinute: number) {
+  const now = Date.now();
+  const recent = (asked[place] ?? []).filter((t) => now - t < 60_000);
+  asked[place] = recent;
+  if (recent.length >= aMinute) throw new Error(`${place}: enough for this minute`);
+  recent.push(now);
+}
+
+const APP = "Sono/1 (+https://github.com/Fan-07/sono)";
+
+async function get(place: string, url: string, headers: Record<string, string> = {}): Promise<any> {
+  const res = await fetch(url, { headers: { "User-Agent": APP, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`${place} ${res.status}`);
+  return await res.json();
+}
+
+async function apple(path: string): Promise<any[]> {
+  room("apple", 18);
+  return (await get("apple", "https://itunes.apple.com" + path)).results ?? [];
+}
+
+// MusicBrainz wants a second between questions
+let nextMb = 0;
+async function mb(path: string): Promise<any> {
+  const at = Math.max(Date.now(), nextMb);
+  if (at - Date.now() > 3000) throw new Error("musicbrainz: too many waiting");
+  nextMb = at + 1100;
+  await new Promise((r) => setTimeout(r, at - Date.now()));
+  return await get("musicbrainz", "https://musicbrainz.org/ws/2" + path + "&fmt=json");
+}
+
+const DISCOGS_TOKEN = (Deno.env.get("DISCOGS_TOKEN") ?? "").trim();
+async function discogs(path: string): Promise<any> {
+  if (!DISCOGS_TOKEN) throw new Error("discogs: no DISCOGS_TOKEN");
+  room("discogs", 50);
+  return await get("discogs", "https://api.discogs.com" + path, { Authorization: `Discogs token=${DISCOGS_TOKEN}` });
+}
+
+const enc = encodeURIComponent;
+/** Quoted for MusicBrainz's search. */
+const quoted = (s: string) => '"' + s.replace(/[\\"]/g, " ").trim() + '"';
+const big = (u?: string) => (u ? u.replace("100x100bb", "600x600bb") : null);
+
+const appleSong = (x: any) => ({
+  id: x.trackId,
+  src: "itunes",
+  title: x.trackName,
+  duration: Math.round((x.trackTimeMillis ?? 0) / 1000),
+  link: x.trackViewUrl ?? null,
+  readable: true,
+  artist: { name: x.artistName },
+  album: { title: x.collectionName ?? "", cover_xl: big(x.artworkUrl100) },
+});
+async function appleSongs(q: string) {
+  return (await apple(`/search?term=${enc(q)}&entity=song&media=music&limit=25`)).filter((x) => x.kind === "song" && x.trackId && x.trackName).map(appleSong);
+}
+
+const credit = (c: any[]) => (c ?? []).map((a) => a.name + (a.joinphrase ?? "")).join("");
+const mbCover = (kind: string, id: string) => `https://coverartarchive.org/${kind}/${id}/front-500`;
+async function mbSongs(q: string) {
+  const v = await mb(`/recording?query=${enc(q)}&limit=15`);
+  return (v.recordings ?? []).filter((x: any) => x.score >= 85 && !x.video).map((x: any) => ({
+    id: x.id,
+    mbid: x.id,
+    title: x.title,
+    duration: Math.round((x.length ?? 0) / 1000),
+    link: "https://musicbrainz.org/recording/" + x.id,
+    readable: true,
+    artist: { name: credit(x["artist-credit"]) },
+    album: { title: x.releases?.[0]?.title ?? "", cover_xl: x.releases?.[0] ? mbCover("release", x.releases[0].id) : null },
+  }));
+}
+
+// ------------------------------------------------------------------ albums
+
+/** The main artist, for telling whose album it is. */
+const lead = (s: string) => core(s.replace(/\s\(\d+\)/g, "").replace(/\*/g, "").split(/,\s|\s(?:feat\.?|ft\.?|featuring)\s/i)[0]);
+/** An album's name, without the "- EP" and "- Single" Apple adds. */
+const albumName = (s: string) => s.replace(/\s+-\s+(EP|Single)$/i, "").trim();
+/** A song's name, without "(feat. …)", "[Remastered 2009]" and the like. */
+const songKey = (s: string) => fold(s.replace(/[([{][^)\]}]*[)\]}]/g, " ").replace(/\s-\s(?:\d{4}\s)?(?:remaster|live|radio edit|single version|mono|stereo).*$/i, "").replace(/\s(?:feat\.|ft\.|featuring)\s.*$/i, "")) || fold(s);
+
+type Album = { title: string; artist: string; count: number; year: number; cover: string | null; deezer?: number; kind?: string; fans: number; from: string[]; order: number };
+
+const year = (d: any) => Number(String(d ?? "").slice(0, 4)) || 0;
+
+async function albumsOnDeezer(q: string, who: string): Promise<Album[]> {
+  const [typed, known, people] = await Promise.all([
+    deezerSearch(`/search/album?q=${enc(q)}&limit=50`),
+    fold(who) === fold(q) ? { data: [] } : deezerSearch(`/search/album?q=${enc(who)}&limit=50`),
+    deezerSearch(`/search/artist?q=${enc(who)}&limit=5`),
+  ]);
+  const them = (people.data ?? []).filter((a: any) => core(a.name) === core(who)).sort((a: any, b: any) => b.nb_fan - a.nb_fan)[0];
+  // their albums' own fan counts say which are the famous ones
+  const theirs = new Map<number, any>(((them && (await deezer(`/artist/${them.id}/albums?limit=100`)).data) || []).map((a: any) => [a.id, a]));
+  const out: Album[] = [];
+  const seen = new Set<number>();
+  for (const a of [...(known.data ?? []), ...(typed.data ?? [])]) {
+    if (!a.id || !a.title || seen.has(a.id)) continue;
+    seen.add(a.id);
+    const t = theirs.get(a.id);
+    out.push({ title: a.title, artist: a.artist?.name ?? "", count: a.nb_tracks ?? 0, year: year(t?.release_date), cover: a.cover_xl ?? a.cover_big ?? null, deezer: a.id, kind: a.record_type, fans: t?.fans ?? 0, from: ["Deezer"], order: out.length });
+  }
+  return out;
+}
+
+async function albumsOnApple(q: string): Promise<Album[]> {
+  return (await apple(`/search?term=${enc(q)}&entity=album&media=music&limit=40`)).filter((x) => x.collectionName).map((x, i) => ({
+    title: albumName(x.collectionName), artist: x.artistName ?? "", count: x.trackCount ?? 0, year: year(x.releaseDate), cover: big(x.artworkUrl100), kind: / - Single$/.test(x.collectionName) ? "single" : "album", fans: 0, from: ["Apple Music"], order: i,
+  }));
+}
+
+async function albumsOnMusicBrainz(q: string, who: string): Promise<Album[]> {
+  const v = await mb(`/release-group?query=${enc(`(releasegroup:${quoted(q)} OR artist:${quoted(who)}) AND (primarytype:album OR primarytype:ep)`)}&limit=50`);
+  return (v["release-groups"] ?? []).filter((g: any) => !g["secondary-types"]?.length).map((g: any, i: number) => ({
+    title: g.title, artist: credit(g["artist-credit"]), count: 0, year: year(g["first-release-date"]), cover: mbCover("release-group", g.id), kind: "album", fans: 0, from: ["MusicBrainz"], order: i,
+  }));
+}
+
+async function albumsOnDiscogs(q: string): Promise<Album[]> {
+  const v = await discogs(`/database/search?type=master&q=${enc(q)}&per_page=30`);
+  return (v.results ?? []).filter((x: any) => x.title?.includes(" - ") && !(x.format ?? []).includes("Single")).map((x: any, i: number) => {
+    const at = x.title.indexOf(" - ");
+    return { title: x.title.slice(at + 3), artist: x.title.slice(0, at).replace(/\s\(\d+\)/g, "").replace(/\*/g, ""), count: 0, year: year(x.year), cover: null, kind: "album", fans: (x.community?.have ?? 0), from: ["Discogs"], order: i };
+  });
+}
+
+async function albums(q: string) {
+  return await cached("albums:" + q.toLowerCase().trim(), async () => {
+    const own = (await db.rpc("sono_search_artists", { q, max: 20 })).data?.map(artistRow) ?? [];
+    const famous = meant(q, own);
+    const who = famous ?? q;
+    const lists = await Promise.all([
+      within(5000, albumsOnDeezer(q, who)),
+      within(2500, albumsOnApple(who === q ? q : who)),
+      within(2500, albumsOnMusicBrainz(q, who)),
+      within(2500, albumsOnDiscogs(q)),
+    ]);
+    // one entry per album. The first place that has it gives the details; the others fill in
+    const by = new Map<string, Album>();
+    for (const a of lists.flatMap((l) => l ?? [])) {
+      const k = fold(albumName(a.title)) + "|" + lead(a.artist);
+      const e = by.get(k);
+      if (!e) {
+        by.set(k, a);
+      } else if (e.from[0] !== a.from[0]) {
+        e.year ||= a.year;
+        e.cover ??= a.cover;
+        e.count ||= a.count;
+        e.fans = Math.max(e.fans, a.fans);
+        if (!e.from.includes(a.from[0])) e.from.push(a.from[0]);
+      }
+    }
+    // how much each artist is listened to, for telling Weezer's Pinkerton from a stranger's
+    const names = [...new Set([...by.values()].map((a) => sonoFold(a.artist.split(/,\s/)[0])))].filter(Boolean).slice(0, 80);
+    const known = new Map<string, number>();
+    for (const r of (await db.from("catalog_artists").select("name_key, aka_key, listens").in("name_key", names)).data ?? []) known.set(r.name_key, Math.max(known.get(r.name_key) ?? 0, r.listens));
+    const words = sonoFold(q).split(" ").filter(Boolean);
+    const [want, them] = [core(q), core(who)];
+    const scored = [...by.values()].map((a) => {
+      const [title, artist] = [core(albumName(a.title)), lead(a.artist)];
+      const text = " " + sonoFold(a.title + " " + a.artist) + " ";
+      const hit = title === want ? 3 : artist === them ? (famous ? 3 : 1.5) : words.every((w) => text.includes(" " + w)) ? (title.startsWith(want) ? 1.5 : 1) : 0;
+      const fame = Math.log10(1 + (known.get(sonoFold(a.artist.split(/,\s/)[0])) ?? 0)) / 4 + (famous ? Math.log10(1 + a.fans) / 3 : 0);
+      const small = a.kind === "single" || a.count === 1 ? 2 : 0;
+      return { a, hit, score: hit + fame - small + a.from.length * 0.2 - a.order * 0.01 };
+    });
+    // only listed somewhere without a song count: worth showing when it's plainly what was asked
+    const fits = scored.filter((x) => x.hit > 0 && (x.a.count > 0 || x.a.from.length > 1));
+    const best = (fits.length ? fits : scored.filter((x) => x.a.deezer).slice(0, 10)).sort((x, y) => y.score - x.score).slice(0, 40);
+    return { data: best.map(({ a }) => ({ title: a.title, artist: a.artist, count: a.count, year: a.year || null, cover: a.cover, deezer: a.deezer ?? null, from: a.from })) };
+  }, (p) => p.data.length > 0, SIX_HOURS);
+}
+
+/** Discogs asks that nothing of theirs is kept for longer. */
+const SIX_HOURS = 6 * 60 * 60 * 1000;
+/** Like the database's sono_fold: words stay apart. */
+const sonoFold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+type List = { from: string; link: string | null; cover: string | null; songs: any[] };
+
+async function listOnDeezer(title: string, artist: string, id: string, track: string): Promise<List | null> {
+  if (!id && track) {
+    const t = await deezer(`/track/${enc(track)}`).catch(() => null);
+    if (t && fold(t.album?.title ?? "") === fold(title)) id = String(t.album.id);
+  }
+  if (!id) {
+    const v = await deezerSearch(`/search/album?q=${enc(`${artist.split(/,\s/)[0]} ${title}`)}&limit=25`);
+    id = String((v.data ?? []).find((a: any) => fold(a.title) === fold(title) && lead(a.artist?.name ?? "") === lead(artist))?.id ?? "");
+  }
+  if (!id) return null;
+  const [about, songs] = await Promise.all([deezer(`/album/${enc(id)}`), deezer(`/album/${enc(id)}/tracks?limit=500`)]);
+  // (songs not played in this country are on the album all the same)
+  return { from: "Deezer", link: about.link ?? null, cover: about.cover_xl ?? null, songs: (songs.data ?? []).map((t: any) => slimTrack({ ...t, readable: true, album: about })).filter(Boolean) };
+}
+
+async function listOnApple(title: string, artist: string): Promise<List | null> {
+  const found = await apple(`/search?term=${enc(`${artist.split(/,\s/)[0]} ${title}`)}&entity=album&media=music&limit=15`);
+  const a = found.find((x) => fold(albumName(x.collectionName ?? "")) === fold(albumName(title)) && lead(x.artistName ?? "") === lead(artist));
+  if (!a) return null;
+  const songs = (await apple(`/lookup?id=${a.collectionId}&entity=song&limit=200`)).filter((x) => x.kind === "song").map(appleSong);
+  return { from: "Apple Music", link: a.collectionViewUrl ?? null, cover: big(a.artworkUrl100), songs };
+}
+
+async function listOnMusicBrainz(title: string, artist: string): Promise<List | null> {
+  const v = await mb(`/release?query=${enc(`release:${quoted(title)} AND artist:${quoted(artist.split(/,\s/)[0])} AND status:official`)}&limit=50`);
+  const same = (v.releases ?? []).filter((x: any) => fold(x.title) === fold(title) && lead(credit(x["artist-credit"])) === lead(artist) && x["track-count"]);
+  if (!same.length) return null;
+  // the edition with the usual number of songs
+  const often = new Map<number, number>();
+  for (const x of same) often.set(x["track-count"], (often.get(x["track-count"]) ?? 0) + 1);
+  const usual = [...often].sort((a, b) => b[1] - a[1])[0][0];
+  const it = await mb(`/release/${same.find((x: any) => x["track-count"] === usual).id}?inc=recordings+artist-credits`);
+  const cover = mbCover("release", it.id);
+  const songs = (it.media ?? []).flatMap((m: any) => m.tracks ?? []).filter((t: any) => t.recording).map((t: any) => ({
+    id: t.recording.id, mbid: t.recording.id, title: t.title, duration: Math.round((t.length ?? t.recording.length ?? 0) / 1000), link: "https://musicbrainz.org/recording/" + t.recording.id, readable: true,
+    artist: { name: credit(t["artist-credit"] ?? it["artist-credit"]) }, album: { title, cover_xl: cover },
+  }));
+  return { from: "MusicBrainz", link: "https://musicbrainz.org/release/" + it.id, cover, songs };
+}
+
+async function listOnDiscogs(title: string, artist: string): Promise<List | null> {
+  const by = artist.split(/,\s/)[0];
+  const v = await discogs(`/database/search?type=master&release_title=${enc(title)}&artist=${enc(by)}&per_page=10`);
+  const hit = (v.results ?? []).find((x: any) => fold(x.title.slice(x.title.indexOf(" - ") + 3)) === fold(title));
+  if (!hit) return null;
+  const m = await discogs(`/masters/${hit.id}`);
+  const all = (m.tracklist ?? []).flatMap((t: any) => (t.type_ === "index" && t.sub_tracks?.length ? t.sub_tracks : [t])).filter((t: any) => t.title && t.type_ !== "heading");
+  const secs = (d: string) => (d ? d.split(":").reduce((n, x) => n * 60 + (Number(x) || 0), 0) : 0);
+  const songs = all.map((t: any, i: number) => ({
+    id: `${hit.id}-${i + 1}`, src: "discogs", title: t.title, duration: secs(t.duration), link: m.uri ?? null, readable: true,
+    artist: { name: t.artists?.length ? t.artists.map((a: any) => a.name.replace(/\s\(\d+\)$/, "")).join(", ") : by }, album: { title, cover_xl: null },
+  }));
+  return { from: "Discogs", link: m.uri ?? null, cover: null, songs };
+}
+
+/** One list out of several: the first is the album, and a song it lacks goes in where it
+ *  belongs when at least two of the others have it. */
+function putTogether(lists: List[]): any[] {
+  const [first, ...rest] = lists;
+  const out = [...first.songs];
+  const have = new Set(out.map((s) => songKey(s.title)));
+  for (const l of rest) {
+    let after = -1;
+    for (const s of l.songs) {
+      const k = songKey(s.title);
+      const at = out.findIndex((o) => songKey(o.title) === k);
+      if (at >= 0) {
+        after = at;
+        out[at].duration ||= s.duration;
+      } else if (!have.has(k) && rest.filter((r) => r.songs.some((x) => songKey(x.title) === k)).length >= 2) {
+        out.splice(++after, 0, s);
+        have.add(k);
+      }
+    }
+  }
+  const cover = lists.map((l) => l.cover).find(Boolean) ?? null;
+  return out.map((s) => ({ ...s, album: { ...s.album, cover_xl: s.album?.cover_xl ?? cover } }));
+}
+
+async function album(title: string, artist: string, id: string, track: string) {
+  return await cached(`album:${id || fold(title) + "|" + lead(artist)}`, async () => {
+    const lists = (await Promise.all([
+      within(5000, listOnDeezer(title, artist, id, track)),
+      within(3500, listOnApple(title, artist)),
+      within(4500, listOnMusicBrainz(title, artist)),
+      within(3500, listOnDiscogs(title, artist)),
+    ])).filter((l): l is List => !!l?.songs.length);
+    if (!lists.length) return { error: "no place lists this album", data: [] };
+    return { data: putTogether(lists), from: lists.map((l) => ({ name: l.from, link: l.link, count: l.songs.length })) };
+  }, (p) => p.data.length > 0, SIX_HOURS);
+}
+
+async function sources() {
+  const ask: [string, () => Promise<any>][] = [
+    ["deezer", () => deezer("/album/287798")],
+    ["apple", () => apple("/search?term=weezer&entity=album&limit=1")],
+    ["musicbrainz", () => mb("/release-group?query=pinkerton&limit=1")],
+    ["discogs", () => discogs("/database/search?q=pinkerton&type=master&per_page=1")],
+  ];
+  const said = await Promise.all(ask.map(async ([name, f]) => [name, await f().then(() => "ok", (e) => String(e?.message ?? e))]));
+  return Object.fromEntries(said);
 }
 
 async function byIsrc(code: string) {
@@ -494,8 +805,20 @@ Deno.serve(async (req) => {
       case "/search": {
         const q = (p.get("q") ?? "").trim().slice(0, 200);
         if (!q) return json({ artists: { data: [] }, tracks: { data: [] } });
-        return json(await search(q, p.get("strict") === "1"));
+        return json(await search(q, p.get("strict") === "1", p.get("v") === "2"));
       }
+      case "/albums": {
+        const q = (p.get("q") ?? "").trim().slice(0, 200);
+        return json(q ? await albums(q) : { data: [] });
+      }
+      case "/album": {
+        const [title, artist] = [p.get("title") ?? "", p.get("artist") ?? ""].map((x) => x.trim().slice(0, 300));
+        const [id, track] = [p.get("deezer") ?? "", p.get("track") ?? ""].map((x) => x.replace(/\D/g, ""));
+        if (!title || !artist) return json({ error: "title and artist, please" }, 400);
+        return json(await album(title, artist, id, track));
+      }
+      case "/sources":
+        return json(await sources());
       case "/artist":
         return json(await artistTop(p.get("id") ?? "", Math.min(100, Number(p.get("limit") ?? 50) || 50)));
       case "/isrc":
