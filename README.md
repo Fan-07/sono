@@ -58,11 +58,11 @@ Sono needs a 64-bit PC (x86_64). On Arch you can also build the package yourself
 
 ### Windows 10 / 11
 
-Download `Sono_x.y.z_x64-setup.exe` from the [releases page](https://github.com/Fan-07/sono/releases/latest) and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
+Download **[Sono-windows-setup.exe](https://github.com/Fan-07/sono/releases/latest/download/Sono-windows-setup.exe)** (always the newest version) and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
 
 ### Android phone
 
-On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md).
+On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser). Needs Android 8 or newer. Updating, uninstalling and what's different on a phone: [docs/phone.md](docs/phone.md). It comes with two home screen widgets, a player and a cover, with Sono's wave moving in them.
 
 **Only want your own music?** **[Sono Offline](https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk)** is a separate app that opens straight on your library, has no Cipher or Discover, and can't go online at all. It shows the music that's already on your phone and can fix the artist or album of lots of those files at once. You can have both. How it works and how to update it: [docs/offline-app.md](docs/offline-app.md).
 
@@ -258,7 +258,7 @@ On a Mac, `npm run tauri build` makes `Sono.app` and a `.dmg` for your kind of M
 
 `cargo run -p sono-cli -- --help` runs the terminal version from source.
 
-**Releases happen by themselves.** Every push to `main` that changes more than text gets the next version number (1.3.0 → 1.3.1), its installers are built on GitHub, and once they're all there everyone's Sono offers the update. That takes about 20 minutes. A push that only touches README, `.md` files or `docs/` doesn't make a release, and neither does a push with `[skip release]` in its commit message. For a bigger jump, run `python3 scripts/set-version.py 1.4.0` and push that.
+**Releases happen by themselves.** Every push to `main` that changes more than text gets the next version number (1.3.0 → 1.3.1), its installers are built on GitHub, and once they're all there everyone's Sono offers the update, and every download link here gets the new one. If one of them fails to build, the version before it stays the newest until that's fixed. That takes about 20 minutes. A push that only touches README, `.md` files or `docs/` doesn't make a release, and neither does a push with `[skip release]` in its commit message. For a bigger jump, run `python3 scripts/set-version.py 1.4.0` and push that.
 
 | folder | what's in it |
 |---|---|

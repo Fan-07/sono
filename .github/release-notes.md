@@ -8,7 +8,7 @@ Already have Sono? Run `sono update` instead.
 
 **macOS, without a terminal:** download `Sono-mac.dmg`, open it and drag Sono into Applications. The first time, right-click Sono and pick **Open** (it isn't signed by Apple, which costs money), then **Open** again. After that it opens normally.
 
-**Windows:** download `Sono_…_x64-setup.exe` and run it. You get the Sono app, and its terminal version (the `sono` command; open a new terminal after installing).
+**Windows:** download `Sono-windows-setup.exe` and run it. You get the Sono app, and its terminal version (the `sono` command; open a new terminal after installing).
 
 **Android (8 or newer):** download `Sono-android.apk` and install it. Only want your own local files with no internet permission at all? Download `Sono-Offline-android.apk` instead (you can install both).
 
