@@ -489,7 +489,7 @@ pub fn primary_artist(artists: &str) -> String {
 }
 
 /// Every artist named, folded and squashed.
-pub(crate) fn artist_set(artists: &str) -> Vec<String> {
+fn artist_set(artists: &str) -> Vec<String> {
     let mut out = vec![squash(&primary_artist(artists))];
     let lower = artists.to_lowercase().replace(" featuring ", ",").replace(" feat. ", ",").replace(" feat ", ",").replace(" ft. ", ",").replace(" x ", ",");
     for part in lower.split([',', '&', ';', '/']) {

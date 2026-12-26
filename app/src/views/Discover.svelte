@@ -40,7 +40,7 @@
   async function openMood(m: Mood) {
     mood = { is: m, found: null };
     const found = await webapi.suggest(m.words).catch(() => null);
-    if (mood?.is === m) mood = { is: m, found: found ?? { tracks: [], failed: [] }, failed: !found?.tracks.length };
+    if (mood?.is.name === m.name) mood = { is: m, found: found ?? { tracks: [], failed: [] }, failed: !found?.tracks.length };
   }
   function openArtist(a: ArtistHit) {
     search.query = a.name;

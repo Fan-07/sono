@@ -725,10 +725,10 @@ fn names_a_hit(q: &Query, tracks: &[WebTrack], rank: u64) -> bool {
     tracks.iter().any(|t| t.canonical && t.plays.unwrap_or(0) >= rank && squash(&t.title) == q.squashed)
 }
 
-/// Whether a song is by this artist (or features them).
+/// Whether a song is by this artist (not one they're only a guest on).
 fn is_by(t: &WebTrack, artist: &str) -> bool {
     let a = squash(artist);
-    squash(&t.artist) == a || crate::catalog::artist_set(&t.artist).contains(&a)
+    squash(&t.artist) == a || squash(&crate::catalog::primary_artist(&t.artist)) == a
 }
 
 /// An album (or concert, or collection) found by a search.
@@ -887,15 +887,17 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
     let song = ranked.first();
     let artist = artists.first();
     let songs: Vec<WebTrack> = ranked.iter().take(20).map(|(t, _)| t.clone()).collect();
+    // a small band named after a hit doesn't hide it ("blinding lights", "thriller")
+    let hit = names_a_hit(q, &songs, 400_000);
     if let Some((a, how)) = meant(q, artists)
         && renown(a) >= 1000
-        && (how == Close::Exact || !names_a_hit(q, &songs, 700_000))
+        && ((how == Close::Exact && renown(a) >= 250_000) || !hit)
     {
         // a well-known artist is the top result even when some song shares the name
         // ("weezer" is Weezer, not a song called "Weezer")
         return Some(Top::Artist(a.clone()));
     }
-    if let Some(a) = artist {
+    if let Some(a) = artist.filter(|a| !hit || renown(a) >= 250_000) {
         let named = relevance(q, &Fields::new("", &a.name, "", ""));
         let exact = squash(&a.name) == q.squashed;
         let song_exact = song.is_some_and(|(t, _)| squash(&t.title) == q.squashed);
@@ -1374,6 +1376,11 @@ mod tests {
         let q = submitted("queens");
         let r = results(&q, vec![catalog("1", "Queens", "Someone", 800_000, 200.0)], &[star("Queen", 12_000_000)], Vec::new(), &Taste::default());
         assert!(matches!(&r.top, Some(Top::Song(t)) if t.title == "Queens"), "{:?}", r.top);
+        // a small band named after the hit
+        let q = submitted("blinding lights");
+        let songs = vec![catalog("1", "Zombie", "Blinding Lights", 300_000, 200.0), catalog("2", "Blinding Lights", "The Weeknd", 950_000, 200.0)];
+        let r = results(&q, songs, &[star("Blinding Lights", 1446)], Vec::new(), &Taste::default());
+        assert!(matches!(&r.top, Some(Top::Song(t)) if t.artist == "The Weeknd"), "{:?}", r.top);
         // small artists are still found by their own name
         let q = submitted("mira vale");
         let r = results(&q, vec![wt("1", "Relay", "Mira Vale", Some(5), 200.0)], &crate::known::like(&q), Vec::new(), &Taste::default());

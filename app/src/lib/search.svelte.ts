@@ -143,7 +143,7 @@ class Search {
     const page: Page = { kind: "artist", artist: a, tracks: null };
     this.page = page;
     const tracks = await webapi.artist(a.name, a.id).catch(() => null);
-    if (this.page?.kind === "artist" && this.page.artist === a) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
+    if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
   }
 
   openAlbum(al: AlbumHit) {
