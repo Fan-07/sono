@@ -138,7 +138,7 @@ let mockOffline: any[] = [];
 let playlists: any[] = q.get("playlists") === "0" ? [] : [
   { id: "p1", name: "Rainy day", icon: "🌧️", picture: null, description: "Soft songs for grey afternoons", source: null, created: 1,
     items: [
-      ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: w })),
+      ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: { ...w, stream: w.stream || "https://x/song", preview: false } })),
       { title: tracks[2].title, artist: tracks[2].artist, album: tracks[2].album, duration: tracks[2].duration, local: tracks[2].path, web: null },
       { title: "Blinding Lights", artist: "The Weeknd", album: "", duration: 200, local: null, web: null },
     ] },

@@ -1763,7 +1763,9 @@ fn count_songs(web: &WebState, p: &Playlist, failed: usize) -> OfflineProgress {
     let not_found = p.items.iter().filter(|i| i.local.is_none() && i.web.is_none()).count();
     let local = p.items.iter().filter(|i| i.local.as_ref().is_some_and(|f| f.is_file())).count();
     let done = songs.iter().filter(|t| have_copy(web, t)).count();
-    let none = not_found + songs.iter().filter(|t| !have_copy(web, t) && no_free_copy(web, t)).count();
+    // (known by name only counts as not found, as on screen; a download still looks for it)
+    let nowhere = |t: &WebTrack| no_free_copy(web, t) || (t.stream.is_empty() && web.full_copy(t).is_none());
+    let none = not_found + songs.iter().filter(|t| !have_copy(web, t) && nowhere(t)).count();
     let running = web.jobs.lock().unwrap().contains(&p.id);
     OfflineProgress { id: p.id.clone(), done, total: songs.len() + not_found, failed, none, local, running }
 }
@@ -2377,6 +2379,10 @@ mod tests {
         p.items.push(PItem { local: Some(yours), ..Default::default() });
         p.items.push(PItem { title: "nobody has it".into(), ..Default::default() });
         keep_song_with(&web, &song("a"), |_, to| std::fs::write(to, b"music").map_err(|e| e.to_string()), |_| None).unwrap();
+        let c = count_songs(&web, &p, 0);
+        assert_eq!((c.done, c.total, c.none, c.local), (1, 3, 1, 1));
+        // known by name, but nobody has it: as good as not found
+        p.items[3].web = Some(WebTrack { stream: String::new(), preview: true, ..song("c") });
         let c = count_songs(&web, &p, 0);
         assert_eq!((c.done, c.total, c.none, c.local), (1, 3, 1, 1));
         // looked for again: the missing one turned up, and still has to be downloaded
