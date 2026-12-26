@@ -263,7 +263,7 @@ fn handle_key(term: &mut DefaultTerminal, s: &mut Session, code: KeyCode, mods: 
             s.next(term, false)?;
         }
         KeyCode::Char('p') => {
-            if s.engine.position() > 3.0 || s.at == 0 {
+            if s.at == 0 {
                 s.engine.seek_to(0.0);
             } else {
                 s.open(term, s.at - 1, -1)?;

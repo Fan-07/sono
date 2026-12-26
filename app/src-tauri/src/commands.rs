@@ -521,16 +521,17 @@ pub fn go_next(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-/// Back to the start of the track, or to the previous one if we're near the start already.
+/// Back to the previous song, wherever this one is. The first song has none before it, so it
+/// starts over (or goes round to the last one, with repeat on). Shared with the media keys.
 pub fn go_prev(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let at = st.queue.lock().unwrap().at;
-    let e = st.engine()?;
-    if e.position() > 3.0 || at == 0 {
-        e.seek_to(0.0);
-        Ok(())
-    } else {
-        state::start(app, at - 1)
+    let to = st.queue.lock().unwrap().prev_index();
+    match to {
+        Some(to) => state::start(app, to),
+        None => {
+            st.engine()?.seek_to(0.0);
+            Ok(())
+        }
     }
 }
 
