@@ -8,6 +8,7 @@
   import { keys, phone } from "../lib/platform";
   import WebRow from "../lib/WebRow.svelte";
   import OfflineNote from "../lib/OfflineNote.svelte";
+  import { pull } from "../lib/pull.svelte";
   import { net } from "../lib/net.svelte";
 
   import { search } from "../lib/search.svelte";
@@ -59,6 +60,19 @@
       loadArtists();
       if (mood?.failed) openMood(mood.is);
       if (query.trim() && (!search.update || search.update.offline)) search.run(false, sources);
+    }),
+  );
+
+  // pulled down at the top: the search again, or new picks
+  $effect(() =>
+    pull.onRefresh(async () => {
+      if (!(await net.check())) return app.say("Still offline");
+      if (query.trim()) {
+        search.run(false, sources);
+        const until = Date.now() + 8000;
+        do await new Promise((ok) => setTimeout(ok, 200));
+        while (search.searching && Date.now() < until);
+      } else await Promise.all([web.loadForYou(true), loadArtists(), search.loadRecent(), mood && openMood(mood.is)]);
     }),
   );
 

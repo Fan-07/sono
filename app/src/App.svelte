@@ -29,6 +29,7 @@
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
   import { tint } from "./lib/tint.svelte";
+  import { FAR_ENOUGH, pull, pullDown } from "./lib/pull.svelte";
   import { fade, fly } from "svelte/transition";
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
@@ -265,7 +266,13 @@
         <button class="icon-btn" onclick={() => app.back()} aria-label="Back" title="Back"><Icon name="back" /></button>
       </div>
     {/if}
-    <div class="view">
+    <div class="view" use:pullDown>
+      {#if pull.busy || pull.at > 0}
+        <div class="pulled" class:held={pull.held} class:busy={pull.busy} class:go={pull.busy || pull.at >= FAR_ENOUGH}
+          style:translate="0 {pull.busy ? 56 : pull.at}px" out:fade={gone()} role="status" aria-label={pull.busy ? "Refreshing" : undefined}>
+          <span style:rotate={pull.busy ? undefined : `${pull.at * 3}deg`}><Icon name="refresh" size={20} /></span>
+        </div>
+      {/if}
       {#key app.screen}
       <div class="screen" in:enter={cameFrom()}>
       {#if app.screen === "listen"}
@@ -396,6 +403,23 @@
   }
   .view { flex: 1; min-height: 0; position: relative; }
   .screen { position: absolute; inset: 0; }
+
+  /* pull to refresh: a round arrow that comes down with the finger, lights up once letting go
+     will refresh, and turns while it does */
+  .pulled {
+    position: absolute; z-index: 8; top: -44px; left: 50%; margin-left: -20px; width: 40px; height: 40px;
+    display: grid; place-items: center; border-radius: 50%; pointer-events: none;
+    background: var(--surface-3); color: var(--ink-2); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+    transition: translate var(--spring-time) var(--spring), background 160ms var(--ease), color 160ms var(--ease);
+  }
+  .pulled.held { transition: background 160ms var(--ease), color 160ms var(--ease); }
+  .pulled.go { background: var(--ink); color: var(--on-ink); }
+  .pulled span { display: grid; }
+  .pulled.busy { animation: none; }
+  .pulled.busy span { animation: turn 800ms linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  /* the page itself doesn't also stretch (Android) */
+  .screen :global(.scroll) { overscroll-behavior-y: contain; }
 
   .drop { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; }
   .drop-card {
