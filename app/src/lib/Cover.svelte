@@ -1,8 +1,9 @@
 <script lang="ts" module>
   import { api } from "./api";
   import { net } from "./net.svelte";
-  // One request per album for the whole session. Online songs' covers that didn't come
-  // (maybe there was no internet) are asked for again once the internet's back.
+  // One request per album for the whole session. Online songs' covers that didn't come are
+  // asked for again: a little later while they're on screen (the search may have turned up a
+  // picture since), and once the internet's back.
   const covers = new Map<string, Promise<string | null>>();
   const missingWeb = new Set<string>();
   net.onBack(() => {
@@ -20,7 +21,10 @@
       p.then((u) => {
         if (covers.get(id) !== asked) return; // forgotten meanwhile
         if (u) here.set(id, u);
-        else if (id.startsWith("web:")) missingWeb.add(id);
+        else if (id.startsWith("web:")) {
+          missingWeb.add(id);
+          setTimeout(() => covers.get(id) === asked && covers.delete(id), 2000);
+        }
       });
     }
     return p;
@@ -51,16 +55,15 @@
     return () => stop(el);
   }
 
-  // the dots of an album without a cover, as one shape: a library can have hundreds of these
-  const dot = (c: number, r: number, size: number) => `M${22 + c * 14 - size} ${22 + r * 14}a${size} ${size} 0 1 0 ${2 * size} 0a${size} ${size} 0 1 0 ${-2 * size} 0`;
-  const OFF = Array.from({ length: 25 }, (_, i) => dot(i % 5, Math.floor(i / 5), 2)).join("");
+  /** How long to wait before asking again for a picture that didn't come, in ms. */
+  const AGAIN = [2500, 8000, 65_000];
 </script>
 
 <script lang="ts">
   import { untrack } from "svelte";
-  // Album art, or, when there is none, a dot pattern drawn from the album's id so every
-  // album still looks like itself.
-  let { id, size = "100%", radius = "var(--r-m)" }: { id: string; size?: string; radius?: string } = $props();
+  // Album art or an artist's picture. When there is none: the first letter of `name`, or a
+  // music note, on a plain tile.
+  let { id, size = "100%", radius = "var(--r-m)", name = "" }: { id: string; size?: string; radius?: string; name?: string } = $props();
 
   let shown = untrack(() => id);
   let url = $state<string | null>(untrack(() => here.get(id) ?? null));
@@ -77,31 +80,22 @@
     void net.online; // runs again when the internet's back, for a cover that's still missing
     if (untrack(() => url)) return;
     let live = true;
-    const stop = whenNear(el, () =>
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (tries: number) =>
       coverFor(want).then((u) => {
-        if (live) url = u;
-      }),
-    );
+        if (!live) return;
+        url = u;
+        if (!u && want.startsWith("web:") && net.online && tries < AGAIN.length) timer = setTimeout(() => ask(tries + 1), AGAIN[tries]);
+      });
+    const stop = whenNear(el, () => ask(0));
     return () => {
       live = false;
+      clearTimeout(timer);
       stop();
     };
   });
 
-  // 5x5 mirrored pattern from a hash of the id
-  const dots = $derived.by(() => {
-    if (url) return "";
-    let h = 2166136261;
-    for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
-    let out = "";
-    for (let r = 0; r < 5; r++)
-      for (let c = 0; c < 3; c++) {
-        if (!((h >>> (r * 3 + c)) & 1)) continue;
-        out += dot(c, r, 5);
-        if (c < 2) out += dot(4 - c, r, 5);
-      }
-    return out;
-  });
+  const letter = $derived([...name.trim()].find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? "");
 </script>
 
 <div class="cover" bind:this={el} style="width:{size};border-radius:{radius}">
@@ -109,8 +103,11 @@
     <img src={url} alt="" draggable="false" />
   {:else}
     <svg viewBox="0 0 100 100" aria-hidden="true">
-      <path d={OFF} class="off" />
-      <path d={dots} class="on" />
+      {#if letter}
+        <text x="50" y="50" dy="0.36em" text-anchor="middle">{letter}</text>
+      {:else}
+        <path d="M40 68V33l28-6v35" /><circle cx="33" cy="68" r="7" /><circle cx="61" cy="62" r="7" />
+      {/if}
     </svg>
   {/if}
 </div>
@@ -125,6 +122,7 @@
   }
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
   svg { width: 100%; height: 100%; display: block; }
-  .off { fill: var(--ink-3); opacity: 0.45; }
-  .on { fill: var(--ink-2); }
+  text { fill: var(--ink-2); font-size: 42px; font-weight: 600; }
+  path { fill: none; stroke: var(--ink-3); stroke-width: 5; stroke-linejoin: round; }
+  circle { fill: var(--ink-3); }
 </style>

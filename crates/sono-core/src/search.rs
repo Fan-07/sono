@@ -650,8 +650,85 @@ pub struct ArtistHit {
     pub id: Option<String>,
     /// A real, released artist (from the catalog), not just an account on a library.
     pub verified: bool,
+    /// How many times they've been listened to, for artists from Sono's own lists (0
+    /// otherwise): says how well known they are, like `followers` does elsewhere.
+    #[serde(skip)]
+    pub listens: u64,
     #[serde(skip)]
     pub score: f64,
+}
+
+// ---------------------------------------------------------------- who was meant
+
+/// How a search names an artist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Close {
+    /// Exactly, but for capitals, accents, spaces and punctuation.
+    Exact,
+    /// A typo or two off ("kayne west").
+    Typo,
+    /// The first word or words of it, at least half of the name ("kanye").
+    Start,
+}
+
+/// How closely a search names an artist, if it does.
+pub fn closeness(q: &Query, name: &str) -> Option<Close> {
+    let folded = fold(name);
+    let name = folded.replace(' ', "");
+    if name.is_empty() || q.squashed.is_empty() {
+        return None;
+    }
+    if name == q.squashed {
+        return Some(Close::Exact);
+    }
+    let (ql, nl) = (q.squashed.chars().count(), name.chars().count());
+    if ql >= 4 && ql * 2 >= nl && folded.strip_prefix(q.folded.as_str()).is_some_and(|rest| rest.starts_with(' ')) {
+        return Some(Close::Start);
+    }
+    let typos = match ql {
+        0..=4 => 0,
+        5..=7 => 1,
+        _ => 2,
+    };
+    (typos > 0 && typo_distance(&q.squashed, &name, typos) <= typos).then_some(Close::Typo)
+}
+
+/// How well known a real artist is, about as many as they have fans. An account on a
+/// library that isn't in the catalog counts for nothing, whatever it calls itself.
+fn renown(a: &ArtistHit) -> u64 {
+    if a.verified { a.followers.unwrap_or(0).max(a.listens / 5) } else { 0 }
+}
+
+/// The artist a search means, and how it named them. A famous artist named with a typo is
+/// meant rather than a nobody whose name really is spelled that way.
+pub fn meant<'a>(q: &Query, artists: &'a [ArtistHit]) -> Option<(&'a ArtistHit, Close)> {
+    let best = |want: Close| artists.iter().filter(|a| closeness(q, &a.name) == Some(want)).max_by_key(|a| renown(a));
+    let exact = best(Close::Exact);
+    let enough = exact.map_or(0, renown).saturating_mul(1000);
+    // short names are easily one letter from another: only the very famous count then
+    let famous = if q.squashed.chars().count() < 8 { 1_000_000 } else { 100_000 };
+    if let Some(a) = best(Close::Typo).filter(|a| renown(a) >= famous.max(enough)) {
+        return Some((a, Close::Typo));
+    }
+    if exact.is_some_and(|a| renown(a) >= 1000) {
+        return exact.map(|a| (a, Close::Exact));
+    }
+    if let Some(a) = best(Close::Start).filter(|a| renown(a) >= 1_000_000) {
+        return Some((a, Close::Start));
+    }
+    exact.map(|a| (a, Close::Exact))
+}
+
+/// Whether a well-known song is called exactly what was searched for: then the search
+/// means the song, not an artist with a similar name.
+fn names_a_hit(q: &Query, tracks: &[WebTrack], rank: u64) -> bool {
+    tracks.iter().any(|t| t.canonical && t.plays.unwrap_or(0) >= rank && squash(&t.title) == q.squashed)
+}
+
+/// Whether a song is by this artist (not one they're only a guest on).
+fn is_by(t: &WebTrack, artist: &str) -> bool {
+    let a = squash(artist);
+    squash(&t.artist) == a || squash(&crate::catalog::primary_artist(&t.artist)) == a
 }
 
 /// An album (or concert, or collection) found by a search.
@@ -696,14 +773,18 @@ pub struct Results {
 pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[ArtistHit]) -> Vec<ArtistHit> {
     let mut by: HashMap<String, ArtistHit> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
+    let real: HashSet<String> = profiles.iter().map(|p| squash(&p.name)).collect();
     for (t, s) in ranked {
         if t.artist.trim().is_empty() {
             continue;
         }
-        let key = squash(&t.artist);
+        // "Kanye West, Dwele" is one more song by Kanye West, not another artist
+        let first = crate::catalog::primary_artist(&t.artist);
+        let name = if !real.contains(&squash(&t.artist)) && real.contains(&squash(&first)) { first } else { t.artist.clone() };
+        let key = squash(&name);
         let e = by.entry(key.clone()).or_insert_with(|| {
             order.push(key.clone());
-            ArtistHit { name: t.artist.clone(), ..Default::default() }
+            ArtistHit { name, ..Default::default() }
         });
         e.songs += 1;
         e.plays += t.plays.unwrap_or(0);
@@ -719,7 +800,12 @@ pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[Artis
                 // the same name on a library and in the catalog: one artist, wearing the
                 // better-known identity (Kanye West, not a 3-follower "KANYE WEST" account)
                 let better = (p.verified, p.followers.unwrap_or(0)) > (e.verified, e.followers.unwrap_or(0));
-                if better || e.id.is_none() {
+                e.listens = e.listens.max(p.listens);
+                if p.verified && !e.verified {
+                    // nothing of a stranger's account stays on the real artist
+                    (e.id, e.followers, e.art) = (None, None, None);
+                }
+                if better || (e.id.is_none() && (p.verified || !e.verified)) {
                     e.id = p.id.clone().or(e.id.take());
                     e.followers = p.followers.or(e.followers);
                     e.verified |= p.verified;
@@ -727,7 +813,7 @@ pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[Artis
                         e.name = p.name.clone();
                     }
                 }
-                if p.art.is_some() && (better || e.art.is_none()) {
+                if p.art.is_some() && (better || (e.art.is_none() && (p.verified || !e.verified))) {
                     e.art = p.art.clone();
                 }
             }
@@ -744,10 +830,10 @@ pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[Artis
             let f = Fields::new("", &a.name, "", "");
             let r = relevance(q, &f);
             // the name has to be what was typed, or close: not just share one word
-            if r.coverage < 0.75 && r.whole < 0.2 {
+            if r.coverage < 0.75 && r.whole < 0.2 && closeness(q, &a.name).is_none() {
                 return None;
             }
-            let fame = (a.followers.unwrap_or(0) as f64).ln_1p() / 16.0 + (a.plays as f64).ln_1p() / 40.0;
+            let fame = (a.followers.unwrap_or(0).max(renown(&a)) as f64).ln_1p() / 16.0 + (a.plays as f64).ln_1p() / 40.0;
             a.score = r.score() + fame.min(0.4) + (a.songs as f64).min(5.0) * 0.01;
             Some(a)
         })
@@ -800,15 +886,21 @@ pub fn group_albums(q: &Query, ranked: &[(WebTrack, Scored)]) -> Vec<AlbumHit> {
 pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit], local_best: Option<(&str, f64)>) -> Option<Top> {
     let song = ranked.first();
     let artist = artists.first();
-    if let Some(a) = artist {
+    let songs: Vec<WebTrack> = ranked.iter().take(20).map(|(t, _)| t.clone()).collect();
+    // a small band named after a hit doesn't hide it ("blinding lights", "thriller")
+    let hit = names_a_hit(q, &songs, 400_000);
+    if let Some((a, how)) = meant(q, artists)
+        && renown(a) >= 1000
+        && ((how == Close::Exact && renown(a) >= 250_000) || !hit)
+    {
+        // a well-known artist is the top result even when some song shares the name
+        // ("weezer" is Weezer, not a song called "Weezer")
+        return Some(Top::Artist(a.clone()));
+    }
+    if let Some(a) = artist.filter(|a| !hit || renown(a) >= 250_000) {
         let named = relevance(q, &Fields::new("", &a.name, "", ""));
         let exact = squash(&a.name) == q.squashed;
         let song_exact = song.is_some_and(|(t, _)| squash(&t.title) == q.squashed);
-        // a well-known artist named exactly is the top result even when some song shares
-        // the name ("weezer" is Weezer, not a song called "Weezer")
-        if exact && a.verified && a.followers.unwrap_or(0) >= 1000 {
-            return Some(Top::Artist(a.clone()));
-        }
         // an exact artist name wins unless a song is called exactly that too and is the
         // better match overall; a half-typed name wins when nothing matches as well
         if (exact && !song_exact) || (named.whole >= 0.25 && song.is_none_or(|(t, s)| squash(&t.artist) == squash(&a.name) || s.relevance.whole < named.whole))
@@ -827,10 +919,23 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
 /// Rank and group everything a search found. `local` are your own songs that matched,
 /// already scored (see `score`), best first.
 pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: Vec<(String, f64)>, taste: &Taste) -> Results {
-    let ranked = rank_tracks(q, tracks, taste);
+    // a famous artist's name with a typo in it, or run together ("kanyewest"): everything's
+    // ranked as if it was spelled right
+    let fixed = match meant(q, profiles) {
+        Some((a, Close::Typo | Close::Exact)) if renown(a) >= 1000 && fold(&a.name) != q.folded && !names_a_hit(q, &tracks, 300_000) => Some(Query { typing: q.typing, ..Query::new(&a.name) }),
+        _ => None,
+    };
+    let q = fixed.as_ref().unwrap_or(q);
+    let mut ranked = rank_tracks(q, tracks, taste);
     let artists = group_artists(q, &ranked, profiles);
     let albums = group_albums(q, &ranked);
     let top = pick_top(q, &ranked, &artists, local.first().map(|(id, s)| (id.as_str(), *s)));
+    if let Some(Top::Artist(a)) = &top
+        && a.verified
+    {
+        // their own songs, then everyone else's that share the name
+        ranked.sort_by_key(|(t, _)| !(is_by(t, &a.name) && !modified(q, &t.title)));
+    }
     let mut tracks: Vec<WebTrack> = ranked.into_iter().map(|(t, _)| t).collect();
     tracks.truncate(80);
     Results { top, tracks, artists, albums, local: local.into_iter().map(|(id, _)| id).collect() }
@@ -1235,6 +1340,59 @@ mod tests {
         let flip = titles.iter().position(|t| t.contains("FLIP")).unwrap();
         let run = titles.iter().position(|t| t.contains("Run This Town")).unwrap();
         assert!(flip > 2 && run > 2, "features and remixes after his songs: {titles:?}");
+    }
+
+    /// Kanye's own songs, a stranger's song named after him, and the stranger.
+    fn kanye_songs() -> Vec<WebTrack> {
+        vec![
+            wt("au:1", "KANYE WEST FREESTYLE", "KANYE WEST", Some(9), 200.0),
+            wt("au:2", "Kanye West", "lil random", Some(90_000), 200.0),
+            catalog("1", "Stronger", "Kanye West", 880_000, 311.0),
+            catalog("2", "Heartless", "Kanye West", 840_000, 211.0),
+        ]
+    }
+
+    #[test]
+    fn however_its_typed_kanye_west_is_kanye_west() {
+        for text in ["KANYE WEST", "kanye west", "Kanye  West!", "kanyewest", "kayne west", "kanya west", "kanye wst", "kanye"] {
+            let q = submitted(text);
+            // someone really is called "Kayne West", with one fan
+            let mut who = vec![account("KANYE WEST", 3), star("Kayne West", 1), star("Kanye West", 4_500_000)];
+            for lookup in ["answered", "failed"] {
+                let r = results(&q, kanye_songs(), &who, Vec::new(), &Taste::default());
+                assert!(matches!(&r.top, Some(Top::Artist(a)) if a.name == "Kanye West" && a.verified), "{text}, lookup {lookup}: {:?}", r.top);
+                assert!(r.artists.iter().all(|a| a.id.as_deref() != Some("audius:KANYE WEST")), "{text}: not the stranger's page");
+                assert_eq!(&r.tracks[..2].iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), &["Stronger", "Heartless"], "{text}, lookup {lookup}");
+                // the catalog didn't answer: Sono's own list still knows him
+                who = vec![account("KANYE WEST", 3)];
+                who.extend(crate::known::like(&q));
+            }
+        }
+    }
+
+    #[test]
+    fn a_hit_song_isnt_mistaken_for_an_artist() {
+        // one letter from Queen, and a famous song's name
+        let q = submitted("queens");
+        let r = results(&q, vec![catalog("1", "Queens", "Someone", 800_000, 200.0)], &[star("Queen", 12_000_000)], Vec::new(), &Taste::default());
+        assert!(matches!(&r.top, Some(Top::Song(t)) if t.title == "Queens"), "{:?}", r.top);
+        // a small band named after the hit
+        let q = submitted("blinding lights");
+        let songs = vec![catalog("1", "Zombie", "Blinding Lights", 300_000, 200.0), catalog("2", "Blinding Lights", "The Weeknd", 950_000, 200.0)];
+        let r = results(&q, songs, &[star("Blinding Lights", 1446)], Vec::new(), &Taste::default());
+        assert!(matches!(&r.top, Some(Top::Song(t)) if t.artist == "The Weeknd"), "{:?}", r.top);
+        // small artists are still found by their own name
+        let q = submitted("mira vale");
+        let r = results(&q, vec![wt("1", "Relay", "Mira Vale", Some(5), 200.0)], &crate::known::like(&q), Vec::new(), &Taste::default());
+        assert!(matches!(&r.top, Some(Top::Artist(a)) if a.name == "Mira Vale"), "{:?}", r.top);
+    }
+
+    #[test]
+    fn songs_with_guests_count_for_the_artist() {
+        let q = submitted("kanye west");
+        let r = results(&q, vec![catalog("1", "Flashing Lights", "Kanye West, Dwele", 850_000, 237.0)], &[star("Kanye West", 4_500_000)], Vec::new(), &Taste::default());
+        assert_eq!(r.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Kanye West"]);
+        assert_eq!(r.artists[0].songs, 1);
     }
 
     #[test]

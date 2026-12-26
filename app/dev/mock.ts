@@ -172,7 +172,7 @@ mockIPC(
       case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
       case "library_delete_own": return library;
-      case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
+      case "cover": if (q.get("nocovers") || a.albumId === "web:artist:nameless") return null; return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       case "lyrics_get": if (q.get("nolyrics")) return null; return {
@@ -261,6 +261,7 @@ mockIPC(
         send(songs.length, true, q.get("slow") ? 60_000 : 500);
         return null;
       }
+      case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
       case "web_artist": return webTracks.filter((t) => t.artist === a.name);
       case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
         mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]

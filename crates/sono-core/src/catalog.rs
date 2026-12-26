@@ -27,10 +27,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::online::{WebTrack, enc};
-use crate::search::{ArtistHit, squash};
+use crate::search::{ArtistHit, Close, Query, meant, squash};
 
 /// Sono's shared index (see the `supabase/` folder in the repository).
-pub const SHARED: &str = "https://qqbisizzjvbghhagzxut.supabase.co/functions/v1/catalog";
+pub const SHARED: &str = "https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog";
 const DEEZER: &str = "https://api.deezer.com";
 const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
 
@@ -66,11 +66,11 @@ pub fn track(v: &Value) -> Option<WebTrack> {
         artist = s(&v["artist"]["name"]);
     }
     let art = ["cover_xl", "cover_big", "cover_medium"].iter().map(|k| s(&v["album"][*k])).find(|u| u.starts_with("http"));
-    let has_preview = s(&v["preview"]).starts_with("http");
-    let _ = has_preview;
+    // songs only Sono's own index has go by their MusicBrainz id
+    let source = if v["mbid"].is_string() { "musicbrainz" } else { "deezer" };
     Some(WebTrack {
-        id: format!("deezer:{id}"),
-        source: "deezer".into(),
+        id: format!("{source}:{id}"),
+        source: source.into(),
         title,
         artist,
         album: s(&v["album"]["title"]),
@@ -100,6 +100,9 @@ pub fn artist(v: &Value) -> Option<ArtistHit> {
     }
     // Deezer's stand-in picture for artists without one is an empty grey square: skip it
     let art = ["picture_xl", "picture_big", "picture_medium"].iter().map(|k| s(&v[*k])).find(|u| u.starts_with("http") && !u.contains("/artist//"));
+    if v["mbid"].is_string() {
+        return Some(ArtistHit { name, art, listens: n(&v["listens"]) as u64, id: Some(format!("musicbrainz:{id}")), verified: true, ..Default::default() });
+    }
     Some(ArtistHit { name, art, followers: Some(n(&v["nb_fan"]) as u64), id: Some(format!("deezer:{id}")), verified: true, ..Default::default() })
 }
 
@@ -130,10 +133,14 @@ fn shared_up() -> bool {
 
 /// Ask the shared index. `None` when it can't answer (and then Deezer is asked directly).
 fn shared(path_and_query: &str) -> Option<Value> {
+    shared_within(path_and_query, Duration::from_secs(6))
+}
+
+fn shared_within(path_and_query: &str, patience: Duration) -> Option<Value> {
     if std::env::var_os("SONO_NO_SHARED_INDEX").is_some() || !shared_up() {
         return None;
     }
-    match crate::net::get_within(&format!("{SHARED}{path_and_query}"), &["Accept: application/json"], UA, Duration::from_secs(6)) {
+    match crate::net::get_within(&format!("{SHARED}{path_and_query}"), &["Accept: application/json"], UA, patience) {
         Ok(body) => match serde_json::from_slice::<Value>(&body) {
             Ok(v) if v.get("error").is_none() => {
                 SHARED_DOWN.store(false, Ordering::Relaxed);
@@ -255,25 +262,63 @@ pub fn search(query: &str) -> Result<Found, String> {
     if q.is_empty() {
         return Ok(Found::default());
     }
-    if let Some(v) = shared(&format!("/search?q={}", enc(q))) {
-        return Ok(Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) });
+    first_with_songs(&[
+        &|| {
+            shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3))
+                .map(|v| Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) })
+                .ok_or_else(|| "the shared index can't be reached".into())
+        },
+        &|| search_deezer(q),
+        &|| Ok(Found { artists: Vec::new(), tracks: itunes_songs(q, 25)? }),
+    ])
+}
+
+/// Ask each place in turn until one has songs: the next is asked when one fails, takes too
+/// long or finds none. Artists found on the way are kept.
+fn first_with_songs(places: &[&dyn Fn() -> Result<Found, String>]) -> Result<Found, String> {
+    let mut found = Found::default();
+    let mut answered = false;
+    let mut error = String::new();
+    for ask in places {
+        match ask() {
+            Ok(f) => {
+                answered = true;
+                if found.artists.is_empty() {
+                    found.artists = f.artists;
+                }
+                if !f.tracks.is_empty() {
+                    found.tracks = f.tracks;
+                    return Ok(found);
+                }
+            }
+            Err(e) => error = e,
+        }
     }
+    if answered { Ok(found) } else { Err(error) }
+}
+
+fn search_deezer(q: &str) -> Result<Found, String> {
+    // a famous name with a typo in it is asked for the way it's spelled
+    let typed = Query { typing: false, ..Query::new(q) };
+    let known = crate::known::like(&typed);
+    let q = match meant(&typed, &known) {
+        Some((a, Close::Typo)) => a.name.as_str(),
+        _ => q,
+    };
     let (artists, tracks) = std::thread::scope(|sc| {
-        let a = sc.spawn(|| deezer(&format!("/search/artist?q={}&limit=6", enc(q))));
+        // who's who matters most: asked twice before giving up
+        let who = format!("/search/artist?q={}&limit=6", enc(q));
+        let a = sc.spawn(move || deezer(&who).or_else(|_| deezer(&who)));
         let t = sc.spawn(|| deezer(&format!("/search/track?q={}&limit=30", enc(q))));
         (a.join().unwrap_or_else(|_| Err("crashed".into())), t.join().unwrap_or_else(|_| Err("crashed".into())))
     });
-    if artists.is_err() && tracks.is_err() {
-        // Deezer is down or unreachable: Apple's catalog still knows the real songs
-        return match itunes_songs(q, 25) {
-            Ok(tracks) if !tracks.is_empty() => Ok(Found { artists: Vec::new(), tracks }),
-            _ => Err(tracks.err().unwrap_or_default()),
-        };
+    if let (Err(_), Err(e)) = (&artists, &tracks) {
+        return Err(e.clone());
     }
     let artists = artists.map(|v| artists_of(&v)).unwrap_or_default();
     let mut tracks = tracks.map(|v| tracks_of(&v)).unwrap_or_default();
     // "weezer": add Weezer's own top songs, which a plain song search can miss
-    if let Some(a) = artists.iter().find(|a| squash(&a.name) == squash(q))
+    if let Some((a, _)) = meant(&Query { typing: false, ..Query::new(q) }, &artists)
         && let Some(id) = a.id.as_deref().and_then(|i| i.strip_prefix("deezer:"))
         && let Ok(top) = deezer(&format!("/artist/{id}/top?limit=15"))
     {
@@ -286,8 +331,40 @@ pub fn search(query: &str) -> Result<Found, String> {
     Ok(Found { artists, tracks })
 }
 
+/// The catalog's artist with this name, the best known if there are several.
+pub fn artist_named(name: &str) -> Option<ArtistHit> {
+    let v = deezer(&format!("/search/artist?q={}&limit=10", enc(name))).ok()?;
+    artists_of(&v).into_iter().filter(|a| squash(&a.name) == squash(name)).max_by_key(|a| a.followers)
+}
+
+/// The artists people are listening to most just now, with their pictures.
+pub fn chart_artists(limit: usize) -> Result<Vec<ArtistHit>, String> {
+    let v = deezer(&format!("/chart/0/artists?limit={limit}"))?;
+    // charts leave out fan counts
+    Ok(artists_of(&v).into_iter().map(|a| ArtistHit { followers: a.followers.filter(|f| *f > 0), ..a }).collect())
+}
+
+/// A picture for a song that came without one: its cover, or failing that its artist.
+pub fn picture_for(title: &str, artist: &str, album: &str) -> Option<String> {
+    if !title.trim().is_empty() {
+        let want = Want { title: title.into(), artist: artist.into(), album: album.into(), ..Default::default() };
+        // (not Apple: it allows so few requests that a page of songs would hold it up)
+        if let Some(art) = lookup_deezer(&want).and_then(|(t, _)| t.art) {
+            return Some(art);
+        }
+    }
+    let who = primary_artist(artist);
+    if who.is_empty() || squash(&who).starts_with("unknown") {
+        return None;
+    }
+    artist_named(artist).or_else(|| artist_named(&who)).and_then(|a| a.art)
+}
+
 /// An artist's most popular songs.
 pub fn artist_top(id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    if let Some(mbid) = id.strip_prefix("musicbrainz:") {
+        return shared(&format!("/artist?id={}&limit={limit}", enc(mbid))).map(|v| tracks_of(&v)).ok_or_else(|| "the catalog can't be reached".into());
+    }
     let id = id.strip_prefix("deezer:").unwrap_or(id);
     let v = ask(&format!("/artist?id={}&limit={limit}", enc(id)), &format!("/artist/{}/top?limit={limit}", enc(id)))?;
     Ok(tracks_of(&v))
@@ -367,6 +444,14 @@ pub struct Want {
 /// The catalog's version of a song asked for by name, if it has one that matches well
 /// enough, with how sure the match is.
 pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
+    lookup_deezer(w).or_else(|| {
+        // not in Deezer (or Deezer can't be reached): ask Apple
+        let q = format!("{} {}", primary_artist(&w.artist), crate::online::norm(&w.title));
+        best_of(w, itunes_songs(q.trim(), 10).unwrap_or_default())
+    })
+}
+
+fn lookup_deezer(w: &Want) -> Option<(WebTrack, f64)> {
     // an ISRC names exactly one recording
     if let Some(isrc) = w.isrc.as_deref().map(str::trim).filter(|i| i.len() >= 10)
         && let Ok(v) = ask(&format!("/isrc?code={}", enc(isrc)), &format!("/track/isrc:{}", enc(isrc)))
@@ -389,13 +474,7 @@ pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
             candidates.extend(tracks_of(v.get("tracks").unwrap_or(&v)));
         }
     }
-    let best = best_of(w, candidates);
-    if best.is_some() {
-        return best;
-    }
-    // not in Deezer (or Deezer can't be reached): ask Apple
-    let q = format!("{first_artist} {title}");
-    best_of(w, itunes_songs(q.trim(), 10).unwrap_or_default())
+    best_of(w, candidates)
 }
 
 fn best_of(w: &Want, candidates: Vec<WebTrack>) -> Option<(WebTrack, f64)> {
@@ -421,11 +500,14 @@ pub const MAYBE: f64 = 0.7;
 pub fn primary_artist(artists: &str) -> String {
     let a = artists.trim();
     for keep in ["Tyler, The Creator", "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Emerson, Lake & Palmer", "Peter, Paul and Mary"] {
-        if a.len() >= keep.len() && a[..keep.len()].eq_ignore_ascii_case(keep) {
+        // `get`, not `[..]`: byte 18 of a stranger's name can be the middle of a letter
+        if a.get(..keep.len()).is_some_and(|head| head.eq_ignore_ascii_case(keep)) {
             return keep.to_string();
         }
     }
-    let lower = a.to_lowercase();
+    // only A-Z: lowercasing every letter can change how many bytes they take, and the
+    // places found here are used to cut the original
+    let lower = a.to_ascii_lowercase();
     let mut cut = a.len();
     for sep in [",", " & ", " feat. ", " feat ", " ft. ", " ft ", " featuring ", " x ", " and ", ";", " / "] {
         if let Some(i) = lower.find(sep) {
@@ -637,12 +719,47 @@ mod tests {
     }
 
     #[test]
+    fn search_moves_on_until_something_has_songs() {
+        let song = |id: &str| Found { artists: Vec::new(), tracks: vec![WebTrack { id: id.into(), ..got("Runaway", "Kanye West", 547.0) }] };
+        let ye = || ArtistHit { name: "Kanye West".into(), ..Default::default() };
+        let fails = || Err::<Found, String>("down".into());
+        let nothing = || Ok(Found::default());
+        let id = |f: Result<Found, String>| f.unwrap().tracks[0].id.clone();
+        // the first one with songs wins, and nobody after it is asked
+        assert_eq!(id(first_with_songs(&[&|| Ok(song("a")), &|| panic!("asked for nothing")])), "a");
+        // failing and finding nothing both move on
+        assert_eq!(id(first_with_songs(&[&fails, &|| Ok(song("b"))])), "b");
+        assert_eq!(id(first_with_songs(&[&nothing, &fails, &|| Ok(song("c"))])), "c");
+        // an artist found on the way isn't lost
+        let f = first_with_songs(&[&|| Ok(Found { artists: vec![ye()], tracks: Vec::new() }), &|| Ok(song("d"))]).unwrap();
+        assert_eq!((f.artists[0].name.as_str(), f.tracks[0].id.as_str()), ("Kanye West", "d"));
+        // nothing anywhere is an empty answer, everything down is an error
+        assert!(first_with_songs(&[&fails, &nothing]).unwrap().tracks.is_empty());
+        assert!(first_with_songs(&[&fails, &fails]).is_err());
+    }
+
+    #[test]
     fn primary_artists() {
         assert_eq!(primary_artist("Tyler, The Creator, Frank Ocean, Steve Lacy"), "Tyler, The Creator");
         assert_eq!(primary_artist("Daniel Caesar, Pharrell Williams"), "Daniel Caesar");
         assert_eq!(primary_artist("Jay-Z feat. Kanye West"), "Jay-Z");
         assert_eq!(primary_artist("Simon & Garfunkel"), "Simon");
         assert_eq!(primary_artist("Weezer"), "Weezer");
+    }
+
+    #[test]
+    fn odd_letters_anywhere_in_a_name_are_fine() {
+        assert_eq!(primary_artist("aaaaaaaaaaaaaaaaaɆ x b"), "aaaaaaaaaaaaaaaaaɆ");
+        assert_eq!(primary_artist("İİİİ, Someone"), "İİİİ");
+        // one slid along so it lands on every byte Sono might cut at
+        for odd in ["Ɇ", "İ", "ẞ", "周", "🎧", "e\u{301}", "Ⱥ"] {
+            for before in 0..40 {
+                let name = format!("{}{odd}{odd}, Someone feat. {odd}", "a".repeat(before));
+                assert_eq!(primary_artist(&name), format!("{}{odd}{odd}", "a".repeat(before)));
+                version_tags(&name);
+                confidence(&Want { title: name.clone(), artist: name.clone(), ..Default::default() }, &WebTrack { title: name.clone(), artist: name, ..Default::default() });
+            }
+        }
     }
 
     #[test]

@@ -22,7 +22,8 @@ separate one streams the audio.
 |---|---|
 | **Catalog**: real artists (with fan counts), songs (with popularity ranks and ISRC codes), albums, covers, 30-second previews | [Deezer's public API](https://developers.deezer.com): free, no key. Spotify's own API was ruled out: since February 2026 it needs the app owner to have Premium, and it dropped popularity numbers. |
 | **Audio** | only the free libraries, as before (Audius, Internet Archive, Openverse, ccMixter, Jamendo). A catalog song with no free copy plays its 30-second preview. |
-| **Shared index** (optional) | a Supabase project: remembers every lookup any Sono makes, reads whole Spotify playlists, holds transfer codes. Sono works without it and asks Deezer directly. |
+| **Built-in list** | the ~1,300 most listened-to artists (`crates/sono-core/data/artists.tsv`, from ListenBrainz, CC0), so the right famous artist is on top before anything has answered. |
+| **Shared index** (optional) | a Supabase project: up to 50,000 artists and their best-known songs, works out misspelled names, reads whole Spotify playlists, holds transfer codes. Sono works without it and asks Deezer directly. |
 
 Code: `crates/sono-core/src/catalog.rs` (catalog, matching), `search.rs` (ranking),
 `online.rs` (libraries, playlist reading), `app/src-tauri/src/web.rs` (import),
@@ -43,8 +44,19 @@ For every search Sono asks the catalog and the free libraries at once, then:
 3. **Groups**, like Spotify: songs whose name matches the search in full come first,
    then other versions of them (remix, cover, live, acoustic, sped up, instrumental…,
    unless the search asks for that), then songs that only partly match.
-4. **Top result**: an artist named exactly wins, and a catalog artist with fans beats a
-   same-named library account (the two merge into one, wearing the real identity).
+4. **Top result** (`search::meant`): an artist named exactly wins, and a catalog artist with
+   fans beats a same-named library account (the two merge into one, wearing the real
+   identity). A famous artist is also found with a typo or two ("kayne west"), run together
+   ("kanyewest") or by the first half of their name ("kanye"), and the songs are then ranked
+   as if the name was typed right. A small band named after a hit doesn't hide the hit
+   ("blinding lights" is the song).
+
+## Pictures
+
+A song or artist with no picture, or a dead link to one, gets the catalog's cover for that
+song, or failing that the artist's picture (`catalog::picture_for`); it's kept on disk with
+the others. One that can't be had is asked for again a little later, never written off for
+the session. Only then does a plain tile show: the artist's first letter, or a music note.
 
 ## Playlist import
 
@@ -93,18 +105,24 @@ searches and played online songs to the shared index under a code like `K7QM-2XP
 Your own music files don't travel; songs from them come over by name and play from the
 other device's copy if it has one.
 
-## Capacity: what fits on Supabase's free plan
+## The shared index
+
+Names, albums, lengths and listen counts come from MusicBrainz and ListenBrainz, whose data
+is free to copy (CC0). Deezer is only asked live, and its answers are kept for a day.
+
+It fills itself: every minute a timer in the database calls the function's `/crawl`, which
+takes the 60 most listened-to artists it hasn't done yet, stores their best-known songs (60
+for the biggest names, 3 for the smallest) and adds the artists similar to them. It stops at
+50,000 artists or 350 MB, whichever comes first, then refreshes artists older than a month.
+Both limits are in the `crawl_settings` table. To stop it: `select cron.unschedule('sono-crawl')`.
 
 | limit (free plan) | what it means here |
 |---|---|
-| 500 MB database | a song row is ~300 bytes plus ~200 for its search index: about **1 million songs**, far more than Sono users will ever look up. Spotify's full catalog (100M+ songs) would need ~50 GB and isn't needed: the index fills itself with what people actually search. |
-| 1 GB file storage | unused. Audio never goes in Supabase (1 GB would be ~250 songs). |
-| 5 GB data out / month | a search answer is ~10 KB: ~500,000 searches a month. Answers are cached for a day. |
-| 500,000 function calls / month | fine for hundreds of daily users. |
-| pauses after 7 days idle | Sono keeps working (it falls back to Deezer directly); wake it from the dashboard. |
-
-Old search answers are dropped after a day and expired codes after a week. If Sono ever
-outgrows this: the Pro plan (8 GB) holds ~15M songs, and the app doesn't change.
+| 500 MB database | the index stops at 350 MB. |
+| 1 GB file storage | unused. No music and no picture files, only links to covers. |
+| 5 GB data out / month | a search answer is ~10 KB: ~500,000 searches a month. Answers are kept for a day. |
+| 500,000 function calls / month | the timer uses ~44,000; the rest is for searches. |
+| pauses after 7 days idle | the timer should keep it awake. If it does pause, Sono asks Deezer directly; wake it from the dashboard. |
 
 ## Setting up the shared index
 
@@ -112,10 +130,20 @@ The migration is `supabase/migrations/…_shared_index.sql`, the function is
 `supabase/functions/catalog`. With the Supabase CLI:
 
 ```sh
-supabase link --project-ref qqbisizzjvbghhagzxut
+supabase link --project-ref kjrheuckrmdpugruigon
 supabase db push
 supabase functions deploy catalog --no-verify-jwt
 ```
+
+Then tell the timer where the function is, which starts the filling:
+
+```sql
+update crawl_settings set url = 'https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog/crawl';
+```
+
+Filling needs the secret `LISTENBRAINZ_TOKEN`: the token of a free ListenBrainz account
+(listenbrainz.org/settings). Without it nothing is fetched. It asks at most once a second,
+as ListenBrainz wants, so 50,000 artists take about a day and a half.
 
 Spotify playlist reading uses the Edge Function secrets `SPOTIFY_CLIENT_ID` and
 `SPOTIFY_CLIENT_SECRET` (client credentials). If Spotify refuses (it now wants the app

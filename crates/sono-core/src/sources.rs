@@ -345,7 +345,7 @@ pub fn all_sources(keys: &Keys) -> Vec<Box<dyn MusicSource>> {
 
 /// The source a song came from.
 pub fn source_of(t: &WebTrack, keys: &Keys) -> Option<Box<dyn MusicSource>> {
-    let id = if t.source == "itunes" { "deezer" } else { t.source.as_str() };
+    let id = if matches!(t.source.as_str(), "itunes" | "musicbrainz") { "deezer" } else { t.source.as_str() };
     all_sources(keys).into_iter().find(|s| s.id() == id)
 }
 

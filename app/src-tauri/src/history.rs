@@ -9,6 +9,7 @@
 //! Both also teach search what you like (see `sono_core::search::Taste`), and songs you've
 //! played online are found by search even offline, while they're still in the cache.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -162,6 +163,23 @@ impl History {
         t
     }
 
+    /// The artists you've played most, by name.
+    pub fn top_artists(&self, n: usize) -> Vec<String> {
+        let d = self.data.lock().unwrap();
+        let mut by: HashMap<String, (String, u32)> = HashMap::new();
+        for p in &d.played {
+            let name = sono_core::catalog::primary_artist(&p.item.artist);
+            let key = search::squash(&name);
+            if key.is_empty() || key.starts_with("unknown") {
+                continue;
+            }
+            by.entry(key).or_insert((name, 0)).1 += p.plays.max(1);
+        }
+        let mut all: Vec<(String, u32)> = by.into_values().collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        all.into_iter().take(n).map(|(name, _)| name).collect()
+    }
+
     /// Online songs you've played, as search candidates. Offline, only those still in the
     /// cache (they're the ones that can play).
     pub fn played_web(&self, offline: bool) -> Vec<WebTrack> {
@@ -231,7 +249,7 @@ pub fn as_web(q: &QItem) -> WebTrack {
         art: q.art.clone(),
         stream: q.url.clone().unwrap_or_default(),
         preview: q.id.starts_with("itunes:") || q.url.as_deref().is_some_and(|u| u.starts_with(sono_core::catalog::PREVIEW_PREFIX)),
-        canonical: q.id.starts_with("deezer:") || q.id.starts_with("itunes:"),
+        canonical: ["deezer:", "itunes:", "musicbrainz:"].iter().any(|p| q.id.starts_with(p)),
         ..Default::default()
     }
 }
