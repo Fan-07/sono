@@ -676,6 +676,61 @@ pub fn browse_playlist(id_or_list: &str) -> Result<(String, Option<String>, Vec<
     Ok((title, art, tracks))
 }
 
+/// The names in a YouTube / YouTube Music playlist, all of them (it's listed 100 at a time):
+/// `(name, picture, songs)`. For bringing a playlist over; nothing here plays anything.
+pub fn playlist_names(list_id: &str) -> Result<(String, Option<String>, Vec<crate::online::Wanted>), String> {
+    let ask = |body: Value| post_json("browse", WEB_REMIX, body, Duration::from_secs(15));
+    let mut page = ask(json!({ "context": client_context(WEB_REMIX), "browseId": format!("VL{list_id}") }))?;
+    let (name, picture) = playlist_header(&page);
+    let mut songs = Vec::new();
+    let mut asked = HashSet::new();
+    // (5,000 songs is the most a YouTube playlist holds)
+    for _ in 0..60 {
+        let (more, next) = playlist_page(&page);
+        songs.extend(more);
+        let Some(token) = next.filter(|t| asked.insert(t.clone())) else { break };
+        // a later page that doesn't come: what's been read so far still counts
+        let Ok(p) = ask(json!({ "context": client_context(WEB_REMIX), "continuation": token })) else { break };
+        page = p;
+    }
+    Ok((name, picture, songs))
+}
+
+fn playlist_header(v: &Value) -> (String, Option<String>) {
+    let hdr = find_first(v, "musicResponsiveHeaderRenderer").or_else(|| find_first(v, "musicDetailHeaderRenderer"));
+    let name = hdr.map(|h| runs_text(&h["title"])).filter(|s| !s.is_empty()).unwrap_or_else(|| "YouTube playlist".into());
+    (name, hdr.and_then(best_thumb))
+}
+
+/// One page of a playlist: its songs, and the token that asks for the next page.
+fn playlist_page(v: &Value) -> (Vec<crate::online::Wanted>, Option<String>) {
+    // (only the playlist itself: the page can suggest other songs below it)
+    let list = find_first(v, "musicPlaylistShelfRenderer").unwrap_or(v);
+    let mut rows = Vec::new();
+    find_all(list, "musicResponsiveListItemRenderer", &mut rows);
+    let songs = rows
+        .into_iter()
+        .filter_map(|r| {
+            let t = parse_song_item(r, "", "", None)?;
+            // a video someone uploaded: its title is whatever they typed, often "Artist - Song"
+            let upload = find_first(r, "musicVideoType").and_then(Value::as_str) == Some("MUSIC_VIDEO_TYPE_UGC");
+            let mut w = if upload {
+                crate::online::split_artist_title(&t.title, &t.artist)
+            } else {
+                crate::online::Wanted { title: crate::online::strip_video_words(&t.title), artist: t.artist.clone(), ..Default::default() }
+            };
+            if w.title.is_empty() {
+                w.title = t.title;
+            }
+            w.album = t.album;
+            w.duration = t.duration;
+            Some(w)
+        })
+        .collect();
+    let next = find_first(list, "continuationCommand").and_then(|c| c["token"].as_str()).filter(|t| !t.is_empty()).map(str::to_string);
+    (songs, next)
+}
+
 /// Popular / home songs for Discover.
 pub fn home_songs() -> Result<Vec<WebTrack>, String> {
     if let Ok(v) = post_json(
@@ -1128,6 +1183,31 @@ pub fn fetch_to_with_meta(video_id: &str, title: Option<&str>, artist: Option<&s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_playlist_pages() {
+        let row = |title: &str, artist: &str, kind: &str| {
+            json!({ "musicResponsiveListItemRenderer": {
+                "playlistItemData": { "videoId": "abc" },
+                "overlay": { "watchEndpointMusicConfig": { "musicVideoType": kind } },
+                "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": title }] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": artist, "navigationEndpoint": { "browseEndpoint": { "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } } }] } } }
+                ],
+                "fixedColumns": [{ "musicResponsiveListItemFixedColumnRenderer": { "text": { "runs": [{ "text": "3:20" }] } } }]
+            } })
+        };
+        let page = json!({ "contents": { "musicPlaylistShelfRenderer": { "contents": [
+            row("Stand by Me", "Ben E. King", "MUSIC_VIDEO_TYPE_ATV"),
+            row("Creed - Higher (Official Video)", "someone", "MUSIC_VIDEO_TYPE_UGC"),
+            row("Stand by Me", "Ben E. King", "MUSIC_VIDEO_TYPE_ATV"),
+            { "continuationItemRenderer": { "continuationEndpoint": { "continuationCommand": { "token": "next" } } } }
+        ] }, "suggested": row("Not in it", "Nobody", "MUSIC_VIDEO_TYPE_ATV") } });
+        let (songs, next) = playlist_page(&page);
+        let names: Vec<_> = songs.iter().map(|w| (w.title.as_str(), w.artist.as_str(), w.duration)).collect();
+        assert_eq!(names, [("Stand by Me", "Ben E. King", 200.0), ("Higher", "Creed", 200.0), ("Stand by Me", "Ben E. King", 200.0)]);
+        assert_eq!(next.as_deref(), Some("next"));
+    }
 
     #[test]
     fn upgrades_google_thumbnails() {

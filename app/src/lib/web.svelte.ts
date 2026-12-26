@@ -39,7 +39,11 @@ class Web {
   private telling = new Set<string>();
   /** The "Add to playlist" picker, when open. */
   picker = $state<{ localIds: string[]; tracks: WebTrack[] } | null>(null);
+  /** The playlist being brought over (or searched again) right now: its songs are being looked up. */
   importing = $state<ImportProgress | null>(null);
+  /** Playlists to download as soon as their songs have been looked up. */
+  private thenDownload = new Set<string>();
+  private refreshing = 0;
   /** The ⋯ menu on an online song, when open. */
   menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[] } | null>(null);
   forYou = $state<Found | null>(null);
@@ -49,7 +53,7 @@ class Web {
   async init() {
     if (this.started) return;
     this.started = true;
-    await listen<ImportProgress>("sono://import", (e) => (this.importing = e.payload)).catch(() => {});
+    await listen<ImportProgress>("sono://import", (e) => this.lookedUp(e.payload)).catch(() => {});
     await listen<OfflineProgress>("sono://offline", (e) => {
       const p = e.payload;
       this.offline = { ...this.offline, [p.id]: p };
@@ -57,6 +61,8 @@ class Web {
         app.say(downloadSummary({ saved: p.done, kept: 0, none: p.none, failed: p.failed }));
         api.libraryGet().then((l) => (app.library = l), () => {});
       }
+      // songs that began as previews are full ones now
+      if (!p.running) webapi.playlists().then((all) => this.setPlaylists(all), () => {});
     }).catch(() => {});
     await listen<Batch>("sono://downloads", (e) => {
       if (this.batch && this.batch.job && e.payload.job !== this.batch.job && this.batch.running) return;
@@ -80,6 +86,26 @@ class Web {
     this.offline = Object.fromEntries(all.map((p) => [p.id, p]));
     if (!net.online) return;
     for (const p of all) if (p.done < p.total && !p.running) await webapi.downloadPlaylist(p.id).catch(() => {});
+  }
+
+  /** Some of a playlist's songs were looked up: show them, and say how it went at the end. */
+  private async lookedUp(p: ImportProgress) {
+    this.importing = p.running ? p : null;
+    if (p.running && Date.now() - this.refreshing < 1200) return;
+    this.refreshing = Date.now();
+    const all = await webapi.playlists().catch(() => undefined);
+    this.setPlaylists(all);
+    const list = all?.find((x) => x.id === p.id);
+    if (p.running || !list) return;
+    if (p.total) app.say(importSummary(list.items));
+    if (this.thenDownload.delete(p.id) && !list.offline) this.toggleDownload(list);
+  }
+
+  /** Show a playlist (it lives in Library). */
+  show(id: string) {
+    this.openId = id;
+    app.libraryTab = "playlists";
+    app.screen = "library";
   }
 
   /** Download a whole playlist, or remove its download. */
@@ -224,24 +250,25 @@ class Web {
     if (all) app.say(n === 1 ? `Added to ${name}` : `${n} songs added to ${name}`);
   }
 
-  async importFrom(input: string) {
-    this.importing = { done: 0, total: 0, found: 0, full: 0 };
+  /** Bring a playlist over. It's there by name at once; its songs are looked up after that. */
+  async importFrom(input: string, download = false) {
+    this.importing = { id: "", running: true, done: 0, total: 0, found: 0, full: 0 };
     const all = await app.run(webapi.import(input));
-    this.importing = null;
-    if (!all) return false;
+    if (!all) {
+      this.importing = null;
+      return false;
+    }
     this.setPlaylists(all);
-    this.openId = all[0]?.id ?? null;
-    if (all[0]?.items.length) app.say(importSummary(all[0].items));
+    const id = all[0]?.id ?? null;
+    if (id && download) this.thenDownload.add(id);
+    this.openId = id;
     return true;
   }
 
+  /** Look again for a playlist's missing songs. */
   async rematch(id: string) {
-    this.importing = { done: 0, total: 0, found: 0, full: 0 };
-    const all = await app.run(webapi.rematch(id));
-    const p = this.importing;
-    this.importing = null;
-    this.setPlaylists(all);
-    if (all && p) app.say(p.full ? `Found ${p.full} more full songs` : p.found ? `Found previews of ${p.found}` : "Still no free copies of those");
+    this.importing = { id, running: true, done: 0, total: 0, found: 0, full: 0 };
+    if (!(await app.run(webapi.rematch(id)))) this.importing = null;
   }
 }
 

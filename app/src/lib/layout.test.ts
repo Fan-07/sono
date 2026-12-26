@@ -54,7 +54,7 @@ describe("Just my library", () => {
     expect(home(l, b)).toBe("library");
     expect(gearShown(l, b)).toBe(true);
     expect(needsBack("library", l, b)).toBe(false);
-    for (const s of ["listen", "settings", "themes", "playlists"]) expect(needsBack(s, l, b)).toBe(true);
+    for (const s of ["listen", "settings", "themes"]) expect(needsBack(s, l, b)).toBe(true);
   });
 
   it("keeps the volume slider on computers", () => {
@@ -64,6 +64,10 @@ describe("Just my library", () => {
 });
 
 describe("saved settings", () => {
+  it("open on Library when they opened on Playlists, which is in there now", () => {
+    expect(readLayout({ start: "playlists", hidden: ["playlists"] })).toEqual({ ...defaultLayout(), start: "library", hidden: [] });
+  });
+
   it("survive damage and older versions", () => {
     expect(readLayout(undefined)).toEqual(defaultLayout());
     expect(readLayout({ hidden: ["cipher", "nonsense"], start: "mars", corners: 99, names: { library: "Music", x: "y", cipher: " " } })).toEqual({

@@ -413,11 +413,18 @@ fn play_item(st: &AppState, web: &WebState, t: &WebTrack) -> QItem {
     }
 }
 
+/// Whether there's a copy of this song here. A song that began as a preview is saved as the
+/// full copy found for it, under that copy's name.
+fn plays_offline(web: &WebState, t: &WebTrack) -> bool {
+    let t = as_full(web, t);
+    local_copy(web, &t).is_some() || cache_path(web, &t).is_file()
+}
+
 /// Which of these online songs can play with no internet (downloaded, or still in the
 /// cache from playing them), by id.
 #[tauri::command]
 pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec<String> {
-    tracks.into_iter().filter(|t| local_copy(&web, t).is_some() || cache_path(&web, t).is_file()).map(|t| t.id).collect()
+    tracks.into_iter().filter(|t| t.mine.is_some() || plays_offline(&web, t)).map(|t| t.id).collect()
 }
 
 fn source_name(s: &str) -> &str {
@@ -1059,7 +1066,8 @@ pub fn web_open(url: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
-    let items: Vec<QItem> = blocking({
+    let ticket = crate::state::hush(&app);
+    let items: Res<Vec<QItem>> = blocking({
         let app = app.clone();
         move || {
             let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
@@ -1078,8 +1086,23 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
                 .collect())
         }
     })
-    .await?;
-    crate::commands::replace_queue(app, items, start).await
+    .await;
+    play_looked_up(app, ticket, items.map(|items| (items, start))).await
+}
+
+/// Play what a look-up came back with, unless another song was picked while it ran.
+async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>) -> Res<Status> {
+    let st = app.state::<AppState>();
+    if !st.starts.is_current(ticket) {
+        return Ok(crate::state::status(&st));
+    }
+    match found {
+        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first).await,
+        other => {
+            crate::state::unhush(&app, ticket);
+            Err(other.err().unwrap_or_else(|| fail("none of these songs can play yet")))
+        }
+    }
 }
 
 /// "Play next" or "Add to queue" for online songs.
@@ -1166,6 +1189,78 @@ fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     online::tag_file(&tmp, t, t.art.as_deref().and_then(art));
     std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))?;
     Ok(to)
+}
+
+/// Songs saved before 1.4.23 were left without their artist and cover: write them in now.
+/// Run once at start, in the background; it only touches Sono's own downloads that still
+/// don't say who they're by.
+pub fn repair_downloads(app: &AppHandle) {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let nameless = |t: &library::Track| t.artist == library::UNKNOWN_ARTIST;
+    let known: Vec<WebTrack> = {
+        let lists = web.playlists.lock().unwrap();
+        let copies = web.full_copies.lock().unwrap();
+        lists.iter().flat_map(|p| &p.items).filter_map(|i| i.web.clone()).chain(copies.values().flatten().cloned()).collect()
+    };
+    let art = |t: &WebTrack| t.art.as_deref().and_then(|u| online::get(u, &[]).ok());
+    // kept inside Sono for a downloaded playlist
+    for t in &known {
+        let path = offline_path(&web, t);
+        if path.is_file() && nameless(&library::read_track(&path)) {
+            online::tag_file(&path, t, art(t));
+            web.art.lock().unwrap().remove(&format!("web:{}", t.id));
+        }
+    }
+    // saved to your music folder
+    let todo: Vec<PathBuf> = {
+        let lib = st.library.lock().unwrap();
+        lib.tracks.iter().filter(|t| nameless(t) && t.path.starts_with(&web.music_dir)).map(|t| t.path.clone()).collect()
+    };
+    let mut fixed = Vec::new();
+    for path in todo {
+        let song = known.iter().find(|t| saved_path(&web, t) == path || web.music_dir.join(online::file_name_for(t)) == path).cloned();
+        let Some(song) = song.or_else(|| named_by_folder(&web.music_dir, &path)) else { continue };
+        let cover = art(&song);
+        if cover.is_none() && song.art.is_some() {
+            continue; // no internet, probably: another time, with its cover
+        }
+        online::tag_file(&path, &song, cover);
+        let now = library::read_track(&path);
+        if !nameless(&now) {
+            fixed.push(now);
+        }
+    }
+    if fixed.is_empty() {
+        return;
+    }
+    {
+        let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lib = st.library.lock().unwrap();
+        for t in &fixed {
+            if let Some(old) = lib.tracks.iter_mut().find(|x| x.id == t.id) {
+                *old = t.clone();
+            }
+        }
+        let _ = lib.save(&st.lib_path);
+    }
+    st.covers.lock().unwrap().clear();
+    let _ = rename_in_playlists(app, &fixed);
+    let _ = app.emit("sono://library", ());
+}
+
+/// Who a download is by, going by where it was put: Music/Sono/Artist/Album/Title, or (older
+/// ones) "Artist - Title" loose in Music/Sono.
+fn named_by_folder(music: &Path, path: &Path) -> Option<WebTrack> {
+    let parts: Vec<String> = path.strip_prefix(music).ok()?.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let (artist, album, title) = match parts.as_slice() {
+        [artist, album, title] => (artist.clone(), if album == "Singles" { String::new() } else { album.clone() }, title.clone()),
+        [name] => {
+            let w = online::split_artist_title(name, "");
+            (w.artist, String::new(), w.title)
+        }
+        _ => return None,
+    };
+    (!artist.is_empty() && artist != "Unknown artist").then(|| WebTrack { title, artist, album, ..Default::default() })
 }
 
 /// What became of one song asked to be downloaded.
@@ -1367,7 +1462,6 @@ pub fn playlists_get(st: State<'_, AppState>, web: State<'_, WebState>) -> Vec<P
 /// Returns whether anything changed.
 fn upgrade_playlists(st: &AppState, web: &WebState) -> bool {
     let mut all = web.playlists.lock().unwrap();
-    let lacking = |i: &PItem| i.local.is_none() && i.web.as_ref().is_none_or(|w| w.preview || w.stream.is_empty());
     if !all.iter().any(|p| p.items.iter().any(lacking)) {
         return false;
     }
@@ -1496,7 +1590,8 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
 pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
-    let (items, first) = blocking({
+    let ticket = crate::state::hush(&app);
+    let found = blocking({
         let app = app.clone();
         move || {
             let st = app.state::<AppState>();
@@ -1525,12 +1620,8 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
             Ok((items, first))
         }
     })
-    .await?;
-    if items.is_empty() {
-        return Err(fail("none of these songs can play yet"));
-    }
-    let first = first.min(items.len() - 1);
-    crate::commands::replace_queue(app, items, first).await
+    .await;
+    play_looked_up(app, ticket, found).await
 }
 
 // ---------------------------------------------------------------- downloaded playlists
@@ -1821,49 +1912,51 @@ pub fn web_kept(web: State<'_, WebState>) -> Vec<String> {
     web.kept.lock().unwrap().clone()
 }
 
+/// How a playlist's songs are being looked up ("sono://import"). The songs themselves are
+/// already in the playlist, and turn playable one by one.
 #[derive(Clone, Serialize)]
 struct ImportProgress {
+    /// The playlist.
+    id: String,
     done: usize,
     total: usize,
     /// Songs that play: in full or as a preview.
     found: usize,
     /// Of those, the ones that play in full (yours, or free online).
     full: usize,
+    running: bool,
 }
 
-/// Read a playlist from a Spotify / YouTube (Music) link or pasted text, find each song on
-/// the free libraries, and save it as a new playlist. Songs that aren't free anywhere are
-/// kept, greyed out, so you can see what's missing (and try again later).
+/// Read a playlist from a Spotify / YouTube (Music) link or pasted text and save it right
+/// away, every song by name. Each one is then looked up in the background (`look_up`).
+/// Songs that aren't free anywhere are kept, greyed out, so you can see what's missing.
 #[tauri::command]
 pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>> {
     blocking(move || {
-        let link = input.trim().starts_with("http");
-        let imported = online::read_playlist(&input).map_err(|e| if link { crate::connection::explain(&app, e) } else { fail(e) })?;
+        let link = input.trim();
+        let is_link = !link.contains('\n') && link.starts_with("http");
+        let imported = online::read_playlist(link).map_err(|e| if is_link { crate::connection::explain(&app, e) } else { fail(e) })?;
         // every song is looked up online next: with no internet they'd all come back "not found"
         if !crate::connection::check(&app) {
             return Err(crate::connection::offline());
         }
-        let keys = app.state::<WebState>().keys.lock().unwrap().clone();
-        let total = imported.songs.len();
-        let _ = app.emit("sono://import", ImportProgress { done: 0, total, found: 0, full: 0 });
-        let items = match_all(&app, &imported.songs, &keys);
-        let picture = imported.picture.as_deref().and_then(image_data_url);
-        let link = input.trim();
+        let named = |w: &online::Wanted| PItem { title: w.title.clone(), artist: w.artist.clone(), album: w.album.clone(), duration: w.duration, ..Default::default() };
         let playlist = Playlist {
             id: new_id(),
             name: imported.name,
             icon: "🎵".into(),
-            picture,
-            description: String::new(),
-            items,
-            source: (!link.contains('\n') && link.starts_with("http")).then(|| link.to_string()),
+            picture: imported.picture.as_deref().and_then(image_data_url),
+            items: imported.songs.iter().map(named).collect(),
+            source: is_link.then(|| link.to_string()),
             note: imported.note,
             created: now_secs(),
-            offline: false,
+            ..Default::default()
         };
+        let id = playlist.id.clone();
         let web = app.state::<WebState>();
         web.playlists.lock().unwrap().insert(0, playlist);
         web.save_playlists()?;
+        look_up(&app, &id, imported.songs);
         Ok(web.playlists.lock().unwrap().clone())
     })
     .await
@@ -1874,99 +1967,118 @@ pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>
 pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> {
     blocking(move || {
         let web = app.state::<WebState>();
-        let missing: Vec<(usize, online::Wanted)> = {
+        let missing: Vec<online::Wanted> = {
             let all = web.playlists.lock().unwrap();
             let p = all.iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
             p.items
                 .iter()
-                .enumerate()
-                .filter(|(_, i)| i.local.is_none() && i.web.as_ref().is_none_or(|w| w.preview || w.stream.is_empty()))
-                .map(|(n, i)| {
-                    (
-                        n,
-                        online::Wanted {
-                            title: i.title.clone(),
-                            artist: i.artist.clone(),
-                            album: i.album.clone(),
-                            duration: i.duration,
-                            isrc: i.web.as_ref().and_then(|w| w.isrc.clone()),
-                        },
-                    )
+                .filter(|i| lacking(i))
+                .map(|i| online::Wanted {
+                    title: i.title.clone(),
+                    artist: i.artist.clone(),
+                    album: i.album.clone(),
+                    duration: i.duration,
+                    isrc: i.web.as_ref().and_then(|w| w.isrc.clone()),
                 })
                 .collect()
         };
         if !missing.is_empty() && !crate::connection::check(&app) {
             return Err(crate::connection::offline());
         }
-        let keys = web.keys.lock().unwrap().clone();
-        let wanted: Vec<online::Wanted> = missing.iter().map(|(_, w)| w.clone()).collect();
-        let _ = app.emit("sono://import", ImportProgress { done: 0, total: wanted.len(), found: 0, full: 0 });
-        let found = match_all(&app, &wanted, &keys);
-        {
-            let mut all = web.playlists.lock().unwrap();
-            if let Some(p) = all.iter_mut().find(|p| p.id == id) {
-                for ((n, _), item) in missing.iter().zip(found) {
-                    let Some(slot) = p.items.get_mut(*n) else {
-                        continue;
-                    };
-                    let better = match (&item.web, &slot.web) {
-                        (Some(new), Some(old)) => !new.preview && (old.preview || old.stream.is_empty()),
-                        (Some(_), None) => true,
-                        _ => false,
-                    };
-                    if item.local.is_some() {
-                        slot.local = item.local;
-                        slot.web = None;
-                        slot.sure = item.sure;
-                    } else if better {
-                        slot.web = item.web;
-                        slot.sure = item.sure;
-                    }
-                }
-            }
-        }
-        web.save_playlists()?;
+        look_up(&app, &id, missing);
         Ok(web.playlists.lock().unwrap().clone())
     })
     .await
 }
 
-/// Find many songs at once, a few at a time, telling the interface how far along it is.
+/// A playlist entry that doesn't play in full yet.
+fn lacking(i: &PItem) -> bool {
+    i.local.is_none() && i.web.as_ref().is_none_or(|w| w.preview || w.stream.is_empty())
+}
+
+/// Put what was found for a song into the playlist, wherever in it that song is by now (you
+/// may have moved or removed songs meanwhile). Never swaps in something worse.
+fn fill_in(items: &mut [PItem], want: &online::Wanted, found: &PItem) {
+    for slot in items.iter_mut().filter(|s| lacking(s) && s.title == want.title && s.artist == want.artist) {
+        if found.local.is_some() {
+            slot.local = found.local.clone();
+            slot.web = None;
+        } else if found.web.is_some() && (slot.web.is_none() || !lacking(found)) {
+            slot.web = found.web.clone();
+        } else {
+            continue;
+        }
+        slot.sure = found.sure;
+        if slot.album.is_empty() {
+            slot.album = found.album.clone();
+        }
+    }
+}
+
+/// Find many songs in the background, a few at a time, filling them into their playlist as
+/// they turn up and telling the interface how far along it is ("sono://import"; the last
+/// one has `running` off).
 /// For each song: your own copy if you have it; else the catalog's version (its proper
 /// name, cover and ISRC, and a 30-second preview), and a free full copy of it from the
 /// libraries when one matches closely enough, which then plays instead of the preview.
 /// Songs nobody has stay in the playlist, greyed out, so nothing silently disappears.
-fn match_all(app: &AppHandle, songs: &[online::Wanted], keys: &Keys) -> Vec<PItem> {
-    let local: Vec<(String, String, PathBuf)> = {
-        let st = app.state::<AppState>();
-        let lib = st.library.lock().unwrap();
-        lib.tracks.iter().map(|t| (online::norm(&t.title), online::norm(&t.artist), t.path.clone())).collect()
-    };
-    let done = AtomicUsize::new(0);
-    let found = AtomicUsize::new(0);
-    let full = AtomicUsize::new(0);
-    let total = songs.len();
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<PItem>>> = Mutex::new(vec![None; total]);
-    std::thread::scope(|scope| {
-        for _ in 0..6.min(total.max(1)) {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::SeqCst);
-                    let Some(w) = songs.get(i) else { break };
-                    let item = match_one(w, &local, keys);
-                    let plays = item.local.is_some() || item.web.as_ref().is_some_and(|x| !x.stream.is_empty());
-                    let whole = item.local.is_some() || item.web.as_ref().is_some_and(|x| !x.preview && !x.stream.is_empty());
-                    out.lock().unwrap()[i] = Some(item);
-                    let d = done.fetch_add(1, Ordering::SeqCst) + 1;
-                    let f = found.fetch_add(plays as usize, Ordering::SeqCst) + plays as usize;
-                    let fu = full.fetch_add(whole as usize, Ordering::SeqCst) + whole as usize;
-                    let _ = app.emit("sono://import", ImportProgress { done: d, total, found: f, full: fu });
-                }
-            });
-        }
+fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        let keys = web.keys_snapshot();
+        let local: Vec<(String, String, PathBuf)> = {
+            let lib = st.library.lock().unwrap();
+            lib.tracks.iter().map(|t| (online::norm(&t.title), online::norm(&t.artist), t.path.clone())).collect()
+        };
+        let so_far = Mutex::new(ImportProgress { id: id.clone(), done: 0, total: songs.len(), found: 0, full: 0, running: true });
+        let _ = app.emit("sono://import", so_far.lock().unwrap().clone());
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<(usize, PItem)>> = Mutex::new(Vec::new());
+        // false: the playlist was deleted
+        let put = |found: &[(usize, PItem)]| {
+            let mut all = web.playlists.lock().unwrap();
+            let Some(p) = all.iter_mut().find(|p| p.id == id) else { return false };
+            for (i, item) in found {
+                fill_in(&mut p.items, &songs[*i], item);
+            }
+            true
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..6.min(songs.len()) {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        let Some(w) = songs.get(i).filter(|_| !sono_core::net::blocked()) else { break };
+                        let one = [(i, match_one(w, &local, &keys))];
+                        if !put(&one) {
+                            break;
+                        }
+                        let [(i, item)] = one;
+                        let plays = item.local.is_some() || item.web.as_ref().is_some_and(|x| !x.stream.is_empty());
+                        let whole = !lacking(&item);
+                        results.lock().unwrap().push((i, item));
+                        let mut p = so_far.lock().unwrap();
+                        p.done += 1;
+                        p.found += plays as usize;
+                        p.full += whole as usize;
+                        // (kept now and then, in case Sono is closed halfway)
+                        if p.done % 25 == 0 {
+                            let _ = web.save_playlists();
+                        }
+                        let _ = app.emit("sono://import", p.clone());
+                    }
+                });
+            }
+        });
+        // once more for all of them: an edit made on screen meanwhile may have put back the
+        // list as it was before some were found
+        put(&results.into_inner().unwrap());
+        let _ = web.save_playlists();
+        let mut p = so_far.into_inner().unwrap();
+        p.running = false;
+        let _ = app.emit("sono://import", p);
     });
-    out.into_inner().unwrap().into_iter().flatten().collect()
 }
 
 fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Keys) -> PItem {
@@ -2132,6 +2244,52 @@ mod tests {
         assert!(save_file_with(&web, &u, |_, to| { std::fs::write(to, b"half").unwrap(); Err("dropped".into()) }, |_| None).is_err());
         assert!(local_copy(&web, &u).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_downloaded_full_copy_counts_for_the_preview_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("sono-ready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let p = preview("Higher", "Creed", 316.0);
+        let mut full = song("full");
+        full.downloadable = true;
+        web.remember_full_copy(&p.id, Some(full.clone()));
+        assert!(!plays_offline(&web, &p));
+        save_file_with(&web, &full, |_, to| std::fs::write(to, b"x").map_err(|e| e.to_string()), |_| None).unwrap();
+        assert!(plays_offline(&web, &p));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nameless_downloads_are_named_after_their_folders() {
+        let music = Path::new("/m/Sono");
+        let named = |p: &str| named_by_folder(music, &music.join(p)).map(|t| (t.artist, t.album, t.title));
+        let want = |a: &str, b: &str, c: &str| Some((a.to_string(), b.to_string(), c.to_string()));
+        assert_eq!(named("Creed/Human Clay/Higher.m4a"), want("Creed", "Human Clay", "Higher"));
+        assert_eq!(named("Creed/Singles/Mr. Brightside.mp3"), want("Creed", "", "Mr. Brightside"));
+        assert_eq!(named("Creed - Higher.mp3"), want("Creed", "", "Higher"));
+        assert_eq!(named("Unknown artist/Singles/x.mp3"), None);
+        assert_eq!(named("x.mp3"), None);
+    }
+
+    #[test]
+    fn found_songs_fill_in_wherever_the_song_is_now() {
+        let named = |t: &str| PItem { title: t.into(), artist: "Creed".into(), ..Default::default() };
+        let want = |t: &str| online::Wanted { title: t.into(), artist: "Creed".into(), ..Default::default() };
+        // moved about, one of them listed twice, one taken out
+        let mut items = vec![named("Higher"), named("One"), named("Higher")];
+        let sample = PItem { web: Some(preview("Higher", "Creed", 316.0)), sure: Some(0.9), ..named("Higher") };
+        let whole = PItem { web: Some(song("full")), sure: Some(1.0), ..named("Higher") };
+        fill_in(&mut items, &want("Higher"), &whole);
+        fill_in(&mut items, &want("Gone"), &whole);
+        assert!(!lacking(&items[0]) && !lacking(&items[2]) && lacking(&items[1]));
+        // a preview never replaces the full song
+        fill_in(&mut items, &want("Higher"), &sample);
+        assert!(!lacking(&items[0]));
+        // nothing found: still there by name
+        fill_in(&mut items, &want("One"), &named("One"));
+        assert_eq!(items[1].title, "One");
     }
 
     #[test]
