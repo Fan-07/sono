@@ -53,7 +53,11 @@ impl Fail {
 type Res<T> = Result<T, Fail>;
 
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| fail(e.to_string()))?
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| {
+        // a crash: the details are for the log, not for whoever is listening to music
+        eprintln!("sono: {e}");
+        Fail::new("crash", "Something went wrong inside Sono. Try that again.")
+    })?
 }
 
 fn file_name(p: &Path) -> String {
