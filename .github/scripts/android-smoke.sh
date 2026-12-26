@@ -140,6 +140,19 @@ else
   adb emu gsm cancel 5551234 > /dev/null
   if wait_state 3 20; then pass "comes back after the call"; else fail "comes back after the call (state: $(state))"; fi
 
+  # another song picked while one plays: what the phone had queued up of the old one is
+  # dropped (by closing the sound output and opening it again), and the new one really plays
+  adb shell am start -W -a android.intent.action.VIEW -d "$uri" -t audio/x-wav --grant-read-uri-permission -n "$MAIN" > /dev/null
+  sleep 8
+  dropped=$(adb logcat -d | grep -o "another song was picked, dropping.*" | tail -n 1)
+  at() { adb shell dumpsys media_session | awk -v pkg="$PKG" '$0 ~ "package=" pkg { mine = 1 } mine && match($0, /, position=[0-9]+/) { print substr($0, RSTART + 11, RLENGTH - 11); exit }'; }
+  first=$(at); sleep 7; second=$(at)
+  if [ -n "$dropped" ] && [ "$(state)" = 3 ] && [ "${second:-0}" -gt "${first:-0}" ]; then
+    pass "a picked song plays, and the old one stops at once ($dropped, then ${first} to ${second} ms)"
+  else
+    fail "a picked song plays, and the old one stops at once (log: '${dropped}', state: $(state), ${first:-?} to ${second:-?} ms)"
+  fi
+
   # 9. another app plays something: Sono makes way, and comes back if that was only short.
   # (the other app is normal Sono, which is installed next to Sono Offline by then)
   if [ "$PKG" = io.github.fan07.sono.offline ]; then
