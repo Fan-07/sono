@@ -112,7 +112,8 @@ is free to copy (CC0). Deezer is only asked live, and its answers are kept for a
 
 It fills itself: every minute a timer in the database calls the function's `/crawl`, which
 takes the most listened-to artists it hasn't done yet, stores their best-known songs (up to
-150 for the biggest names, 25 for the smallest) and adds the artists similar to them. It stops at
+120 for the biggest names, 18 for the smallest). When few are left to do, it adds the artists
+similar to them. It stops at
 20,000 artists and 800,000 songs (more artists if theirs aren't enough), or 350 MB, whichever
 comes first, then refreshes artists older than a month.
 The targets are at the top of the function's filling part; the hard limits (artists and size)

@@ -264,7 +264,7 @@ async function seed() {
 }
 
 /** How many of an artist's songs to keep: more for the ones people search for most. */
-const songsFor = (listens: number) => (listens > 2_000_000 ? 150 : listens > 500_000 ? 80 : listens > 100_000 ? 40 : 25);
+const songsFor = (listens: number) => (listens > 2_000_000 ? 120 : listens > 500_000 ? 60 : listens > 100_000 ? 32 : 18);
 
 async function crawlOne(a: any, found: Map<string, string> | null): Promise<number> {
   const recs: any[] = await lb(`${LB}/popularity/top-recordings-for-artist/${a.mbid}`);
@@ -310,9 +310,8 @@ async function crawl() {
   if ((done ?? 0) >= WANT_ARTISTS && (songs ?? 0) >= WANT_SONGS) {
     await db.from("crawl_settings").update({ want_artists: done }).eq("only_row", true).gt("want_artists", done);
   }
-  // looking for more artists takes a second call each: only until there are plenty, or if
-  // those run out before there are enough songs
-  const grow = (count ?? 0) < 1.3 * WANT_ARTISTS || (count ?? 0) - (done ?? 0) < 500;
+  // looking for more artists takes a second call each: only when few are left to do
+  const grow = (count ?? 0) - (done ?? 0) < 500;
   const { data: batch } = await db.rpc("sono_claim", { n: grow ? BATCH / 2 : BATCH });
   const todo = [...(batch ?? [])].sort((x: any, y: any) => y.listens - x.listens);
   const found = new Map<string, string>();
@@ -321,7 +320,8 @@ async function crawl() {
   await Promise.all([0, 1, 2, 3].map(async () => {
     for (let a = todo.shift(); a && Date.now() < stop; a = todo.shift()) {
       try {
-        kept += await crawlOne(a, grow ? found : null);
+        const n = await crawlOne(a, grow ? found : null);
+        kept += n;
         ok++;
       } catch (e) {
         failed++;
