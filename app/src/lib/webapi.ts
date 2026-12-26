@@ -31,8 +31,19 @@ export type Playlist = {
   /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
   offline?: boolean;
 };
+/** What a playlist's download button says and does. `have` of `all` songs are on this device
+ *  (the ones that can't be downloaded aren't counted). */
+export type DownloadState = { kind: "none" | "some" | "all" | "running"; have: number; all: number };
+export function downloadState(p: Pick<OfflineProgress, "done" | "total" | "none" | "local" | "running"> | undefined): DownloadState {
+  if (!p) return { kind: "none", have: 0, all: 0 };
+  const have = p.done + p.local;
+  const all = Math.max(have, p.total - p.none + p.local);
+  const kind = p.running ? "running" : have >= all && all > 0 ? "all" : have ? "some" : "none";
+  return { kind, have, all };
+}
+
 /** How far a playlist's download has got (see web.rs OfflineProgress). */
-export type OfflineProgress = { id: string; done: number; total: number; failed: number; none: number; running: boolean };
+export type OfflineProgress = { id: string; done: number; total: number; failed: number; none: number; local: number; running: boolean };
 /** A "Download all" on many songs (see web.rs Batch): saved to your music folder, kept inside
  *  Sono (streaming-only), no free copy anywhere, or failed just now. */
 export type Batch = { job: string; total: number; done: number; saved: number; kept: number; none: number; failed: number; running: boolean };
@@ -99,6 +110,7 @@ export const webapi = {
   /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
   downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
   undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
+  playlistCount: (id: string) => invoke<OfflineProgress>("playlist_count", { id }),
   offlineProgress: () => invoke<OfflineProgress[]>("playlists_offline"),
   /** "Save for offline" on a streaming-only song (kept inside the app). */
   keep: (track: WebTrack) => invoke<void>("web_keep", { track }),

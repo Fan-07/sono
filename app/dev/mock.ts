@@ -318,15 +318,20 @@ mockIPC(
         if (offline) throw { code: "offline", message: "You're offline." };
         playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: true } : x));
         const total = playlists.find((x) => x.id === a.id).items.filter((i: any) => i.web && !i.local).length;
-        let done = 0;
+        let done = Math.min(total, Number(q.get("have") ?? 0));
         const step = () => {
-          const p = { id: a.id, done, total, failed: 0, none: 0, running: done < total };
+          const p = { id: a.id, done, total, failed: 0, none: 0, local: 0, running: done < total };
           mockOffline = [...mockOffline.filter((o) => o.id !== a.id), p];
           emit("sono://offline", p);
           if (done < total && !(q.get("dl") === "slow" && done >= total / 2)) { done++; setTimeout(step, 700); }
         };
         setTimeout(step, 50);
         return playlists;
+      }
+      // ?have=3: that many of its songs are on the device before it's downloaded
+      case "playlist_count": {
+        const total = playlists.find((x) => x.id === a.id).items.filter((i: any) => i.web && !i.local).length;
+        return mockOffline.find((o) => o.id === a.id) ?? { id: a.id, done: Math.min(total, Number(q.get("have") ?? 0)), total, failed: 0, none: 0, local: 0, running: false };
       }
       case "playlist_undownload": playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: false } : x)); mockOffline = mockOffline.filter((o) => o.id !== a.id); return playlists;
       case "web_play": case "playlist_play": return status;
