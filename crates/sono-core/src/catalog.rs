@@ -262,9 +262,42 @@ pub fn search(query: &str) -> Result<Found, String> {
     if q.is_empty() {
         return Ok(Found::default());
     }
-    if let Some(v) = shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3)) {
-        return Ok(Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) });
+    first_with_songs(&[
+        &|| {
+            shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3))
+                .map(|v| Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) })
+                .ok_or_else(|| "the shared index can't be reached".into())
+        },
+        &|| search_deezer(q),
+        &|| Ok(Found { artists: Vec::new(), tracks: itunes_songs(q, 25)? }),
+    ])
+}
+
+/// Ask each place in turn until one has songs: the next is asked when one fails, takes too
+/// long or finds none. Artists found on the way are kept.
+fn first_with_songs(places: &[&dyn Fn() -> Result<Found, String>]) -> Result<Found, String> {
+    let mut found = Found::default();
+    let mut answered = false;
+    let mut error = String::new();
+    for ask in places {
+        match ask() {
+            Ok(f) => {
+                answered = true;
+                if found.artists.is_empty() {
+                    found.artists = f.artists;
+                }
+                if !f.tracks.is_empty() {
+                    found.tracks = f.tracks;
+                    return Ok(found);
+                }
+            }
+            Err(e) => error = e,
+        }
     }
+    if answered { Ok(found) } else { Err(error) }
+}
+
+fn search_deezer(q: &str) -> Result<Found, String> {
     // a famous name with a typo in it is asked for the way it's spelled
     let typed = Query { typing: false, ..Query::new(q) };
     let known = crate::known::like(&typed);
@@ -279,12 +312,8 @@ pub fn search(query: &str) -> Result<Found, String> {
         let t = sc.spawn(|| deezer(&format!("/search/track?q={}&limit=30", enc(q))));
         (a.join().unwrap_or_else(|_| Err("crashed".into())), t.join().unwrap_or_else(|_| Err("crashed".into())))
     });
-    if artists.is_err() && tracks.is_err() {
-        // Deezer is down or unreachable: Apple's catalog still knows the real songs
-        return match itunes_songs(q, 25) {
-            Ok(tracks) if !tracks.is_empty() => Ok(Found { artists: Vec::new(), tracks }),
-            _ => Err(tracks.err().unwrap_or_default()),
-        };
+    if let (Err(_), Err(e)) = (&artists, &tracks) {
+        return Err(e.clone());
     }
     let artists = artists.map(|v| artists_of(&v)).unwrap_or_default();
     let mut tracks = tracks.map(|v| tracks_of(&v)).unwrap_or_default();
@@ -687,6 +716,26 @@ mod tests {
         assert!(t.preview && t.canonical && !t.downloadable);
         assert_eq!(t.art.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/x/600x600bb.jpg"));
         assert!(itunes_track(&serde_json::json!({"kind": "music-video", "trackId": 1, "trackName": "x"})).is_none());
+    }
+
+    #[test]
+    fn search_moves_on_until_something_has_songs() {
+        let song = |id: &str| Found { artists: Vec::new(), tracks: vec![WebTrack { id: id.into(), ..got("Runaway", "Kanye West", 547.0) }] };
+        let ye = || ArtistHit { name: "Kanye West".into(), ..Default::default() };
+        let fails = || Err::<Found, String>("down".into());
+        let nothing = || Ok(Found::default());
+        let id = |f: Result<Found, String>| f.unwrap().tracks[0].id.clone();
+        // the first one with songs wins, and nobody after it is asked
+        assert_eq!(id(first_with_songs(&[&|| Ok(song("a")), &|| panic!("asked for nothing")])), "a");
+        // failing and finding nothing both move on
+        assert_eq!(id(first_with_songs(&[&fails, &|| Ok(song("b"))])), "b");
+        assert_eq!(id(first_with_songs(&[&nothing, &fails, &|| Ok(song("c"))])), "c");
+        // an artist found on the way isn't lost
+        let f = first_with_songs(&[&|| Ok(Found { artists: vec![ye()], tracks: Vec::new() }), &|| Ok(song("d"))]).unwrap();
+        assert_eq!((f.artists[0].name.as_str(), f.tracks[0].id.as_str()), ("Kanye West", "d"));
+        // nothing anywhere is an empty answer, everything down is an error
+        assert!(first_with_songs(&[&fails, &nothing]).unwrap().tracks.is_empty());
+        assert!(first_with_songs(&[&fails, &fails]).is_err());
     }
 
     #[test]
