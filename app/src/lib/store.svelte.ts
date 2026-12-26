@@ -2,6 +2,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { plain, readingTime } from "./plain";
+import { savedTheme, type ThemeChoice } from "./theme";
 import { api, asFail, type CipherInfo, type Edited, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
 import { skin } from "./skin.svelte";
 import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
@@ -12,7 +13,7 @@ import { net } from "./net.svelte";
 import { forgetCovers, moveCover } from "./Cover.svelte";
 
 export type Screen = "listen" | "library" | "discover" | "cipher" | "themes" | "settings";
-export type ThemeChoice = "system" | "light" | "dark";
+export type { ThemeChoice };
 
 const emptyStatus: Status = {
   track: null, position: 0, duration: 0, playing: false, volume: 0.8, speed: 1,
@@ -29,7 +30,7 @@ class App {
   frame = $state.raw<Frame>({ bands: [], peaks: [], position: 0, playing: false });
   library = $state<LibraryView>({ folders: [], albums: [], tracks: [] });
   libraryBusy = $state(false);
-  theme = $state<ThemeChoice>((localStorage.getItem("sono.theme") as ThemeChoice) ?? "system");
+  theme = $state<ThemeChoice>(savedTheme(localStorage.getItem("sono.theme")));
   systemDark = $state(true);
   toast = $state<{ text: string; id: number; bad?: boolean; act?: { label: string; run: () => void } } | null>(null);
   /** The "Play next / Add to queue" menu, when it's open. */
