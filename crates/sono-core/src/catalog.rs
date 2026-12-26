@@ -421,11 +421,14 @@ pub const MAYBE: f64 = 0.7;
 pub fn primary_artist(artists: &str) -> String {
     let a = artists.trim();
     for keep in ["Tyler, The Creator", "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Emerson, Lake & Palmer", "Peter, Paul and Mary"] {
-        if a.len() >= keep.len() && a[..keep.len()].eq_ignore_ascii_case(keep) {
+        // `get`, not `[..]`: byte 18 of a stranger's name can be the middle of a letter
+        if a.get(..keep.len()).is_some_and(|head| head.eq_ignore_ascii_case(keep)) {
             return keep.to_string();
         }
     }
-    let lower = a.to_lowercase();
+    // only A-Z: lowercasing every letter can change how many bytes they take, and the
+    // places found here are used to cut the original
+    let lower = a.to_ascii_lowercase();
     let mut cut = a.len();
     for sep in [",", " & ", " feat. ", " feat ", " ft. ", " ft ", " featuring ", " x ", " and ", ";", " / "] {
         if let Some(i) = lower.find(sep) {
@@ -643,6 +646,21 @@ mod tests {
         assert_eq!(primary_artist("Jay-Z feat. Kanye West"), "Jay-Z");
         assert_eq!(primary_artist("Simon & Garfunkel"), "Simon");
         assert_eq!(primary_artist("Weezer"), "Weezer");
+    }
+
+    #[test]
+    fn odd_letters_anywhere_in_a_name_are_fine() {
+        assert_eq!(primary_artist("aaaaaaaaaaaaaaaaaɆ x b"), "aaaaaaaaaaaaaaaaaɆ");
+        assert_eq!(primary_artist("İİİİ, Someone"), "İİİİ");
+        // one slid along so it lands on every byte Sono might cut at
+        for odd in ["Ɇ", "İ", "ẞ", "周", "🎧", "e\u{301}", "Ⱥ"] {
+            for before in 0..40 {
+                let name = format!("{}{odd}{odd}, Someone feat. {odd}", "a".repeat(before));
+                assert_eq!(primary_artist(&name), format!("{}{odd}{odd}", "a".repeat(before)));
+                version_tags(&name);
+                confidence(&Want { title: name.clone(), artist: name.clone(), ..Default::default() }, &WebTrack { title: name.clone(), artist: name, ..Default::default() });
+            }
+        }
     }
 
     #[test]
