@@ -442,6 +442,7 @@ class App {
     const v = await this.run(p);
     if (v) this.library = v;
     this.libraryBusy = false;
+    return !!v;
   }
 }
 
