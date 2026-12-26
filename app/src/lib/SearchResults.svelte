@@ -106,7 +106,8 @@
 
   {#if u.offline}
     <p class="warn">You're offline, so these are your own songs and ones you've played that are saved on this computer.</p>
-  {:else if u.failed.length && u.done}
+  {:else if u.failed.length && u.done && (u.failed.includes("Catalog") || !u.results.tracks.length)}
+    <!-- (one library being down isn't worth a warning while the others found plenty) -->
     <p class="warn">Couldn't reach {u.failed.join(" and ")} just now, so some songs may be missing.</p>
   {/if}
 

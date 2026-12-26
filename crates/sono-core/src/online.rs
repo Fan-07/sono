@@ -595,7 +595,19 @@ pub fn openverse_track(t: &Value) -> Option<WebTrack> {
 }
 
 pub fn openverse_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
-    let v = get_json(&format!("https://api.openverse.org/v1/audio/?q={}&category=music&page_size={limit}&mature=false", enc(query)))?;
+    // it allows few searches without an account: once it says no, it's left alone for an
+    // hour rather than asked at every letter typed
+    static REST_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if REST_UNTIL.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t > std::time::Instant::now()) {
+        return Ok(Vec::new());
+    }
+    // (more than 20 at a time is refused without an account)
+    let limit = limit.min(20);
+    let v = get_json(&format!("https://api.openverse.org/v1/audio/?q={}&category=music&page_size={limit}&mature=false", enc(query))).inspect_err(|e| {
+        if e.contains("(429)") || e.contains("(401)") {
+            *REST_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
+        }
+    })?;
     Ok(v["results"].as_array().map(|a| a.iter().filter_map(openverse_track).collect()).unwrap_or_default())
 }
 
