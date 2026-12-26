@@ -29,6 +29,7 @@
   import { net } from "./lib/net.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
+  import { tint, css } from "./lib/tint.svelte";
   import { fade, fly } from "svelte/transition";
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
@@ -136,6 +137,7 @@
     skin.baseDark = app.settingsDark;
   });
   $effect(() => mountSkin());
+  $effect(() => tint.follow());
 
   $effect(() => {
     app.init();

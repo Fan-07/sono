@@ -48,6 +48,7 @@
   ];
 
   const styles: { id: VisStyle; label: string }[] = [
+    { id: "wave", label: "Wave" },
     { id: "dots", label: "Dots" },
     { id: "bars", label: "Bars" },
     { id: "mirror", label: "Mirror" },
