@@ -44,7 +44,7 @@ OS="$(uname -s)"
 case "$OS" in
   Linux) [ "$(uname -m)" = x86_64 ] || die "Sono only has ready-made Linux builds for 64-bit Intel/AMD (x86_64) for now" ;;
   Darwin) ;; # the Mac app is universal: Apple Silicon and Intel both run it natively
-  *) die "this script is for Linux and macOS. On Windows, run Sono_…_x64-setup.exe from $GH/releases/latest" ;;
+  *) die "this script is for Linux and macOS. On Windows, run $GH/releases/latest/download/Sono-windows-setup.exe" ;;
 esac
 if [ -n "$FROM" ]; then
   [ "$OS" = Darwin ] || die "--from only works on macOS"

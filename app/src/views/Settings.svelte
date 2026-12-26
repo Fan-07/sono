@@ -40,6 +40,19 @@
     storage = (await app.run(api.storageClearCache())) ?? storage;
     app.say("Cleared. Saved songs are still here.");
   }
+
+  // phones: Sono's wave on the player Android shows in the notifications and on the lock screen
+  let wave = $state(true);
+  $effect(() => {
+    if (phone) api.phoneWave().then((on) => (wave = on)).catch(() => {});
+  });
+  const setWave = async (on: boolean) => (wave = (await app.run(api.phoneWave(on))) ?? wave);
+
+  async function addWidget(cover: boolean) {
+    const asked = await app.run(api.phoneAddWidget(cover));
+    if (asked === false) app.say("Hold an empty spot on your home screen, tap Widgets and look for Sono.");
+  }
+
   let checking = $state(false);
   let checked = $state(false);
   async function checkNow() {
@@ -175,6 +188,26 @@
     </div>
   {/if}
 
+  {#if phone}
+    <div class="group">
+      <h2>On your phone</h2>
+      <div class="row">
+        <span>Wave on the lock screen player<br /><span class="faint small">And on the one in your notifications</span></span>
+        <div class="seg" role="group" aria-label="Wave on the lock screen player">
+          <button aria-pressed={wave} onclick={() => setWave(true)}>On</button>
+          <button aria-pressed={!wave} onclick={() => setWave(false)}>Off</button>
+        </div>
+      </div>
+      <div class="row widgets">
+        <span>Widgets for your home screen<br /><span class="faint small">Drag the player taller for bigger buttons</span></span>
+        <span class="pair">
+          <button class="btn tonal small" onclick={() => addWidget(false)}>Add player</button>
+          <button class="btn tonal small" onclick={() => addWidget(true)}>Add cover</button>
+        </span>
+      </div>
+    </div>
+  {/if}
+
   {#if !net.offlineMode}
   <div class="group" id="transfer">
     <h2>Move to another device</h2>
@@ -263,6 +296,8 @@ sono graph song.sono.wav</code></pre>
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
   .row > .seg, .row > .btn { flex: none; }
+  .widgets { margin-top: 12px; }
+  .pair { display: flex; gap: 8px; }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }

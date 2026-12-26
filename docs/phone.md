@@ -22,6 +22,8 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - **Discover** downloads go into Sono, ready to play offline.
 - **Cipher** works the same: pick a song to look inside, or to hide a message in, and save the result wherever you like.
 - **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.
+- Android's player (in your notifications and on the lock screen) has **Sono's wave** over the cover, in the cover's colours. Android draws that player itself and doesn't let apps animate in it, so Sono hands it a new picture about once a second, as loud as the music is: it glides rather than dances. It only does that while the screen is on and not in battery saver. **Settings → On your phone** turns it off.
+- **Widgets:** Settings → On your phone → **Add player** or **Add cover** (or hold an empty spot on your home screen, tap **Widgets**, find Sono). Drag the player taller and it gets a bigger wave and a previous button. The wave there moves smoothly, and its height catches up with the music every ten seconds. If Sono isn't running, the play button opens it and carries on with your last song.
 - Sono **pauses by itself** for phone calls (and carries on after), when another app starts playing, and when you unplug your headphones.
 - The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to the screen Sono opens on, and only then leaves Sono.
 - **Swipe the song sideways** (on Listen, or on the little player at the bottom of other screens) to skip to the next or previous one. **Long-press** any song for its menu.
@@ -32,7 +34,7 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - Swiping Sono away from your recent apps stops the music.
 - No terminal version.
 
-**How much space:** the download is about 15 MB. Songs you add or download count on top, and Sono keeps up to 300 MB of recently streamed songs so they start instantly next time (it tidies that up by itself).
+**How much space:** the download is about 17 MB. Songs you add or download count on top, and Sono keeps up to 300 MB of recently streamed songs so they start instantly next time (it tidies that up by itself).
 
 ## Not yet
 
