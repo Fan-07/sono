@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use sono_core::dsp::BandMapper;
+
 use crate::commands::{go_next, go_prev};
 use crate::state::{self, AppState};
 
@@ -98,6 +100,12 @@ fn press(app: &AppHandle, p: Press) {
         let _ = app.emit("sono://opened", ());
         return;
     }
+    if p.cmd == "resume" {
+        // a home screen widget's play button started Sono: not on Android's thread, it waits
+        let app = app.clone();
+        std::thread::spawn(move || resume(&app));
+        return;
+    }
     let st = app.state::<AppState>();
     let Ok(engine) = st.engine() else { return };
     match p.cmd.as_str() {
@@ -122,6 +130,64 @@ fn press(app: &AppHandle, p: Press) {
         _ => return,
     }
     let _ = app.emit("sono://status", state::status(&st));
+}
+
+/// Carry on with the last song, once it's been put back after a start.
+fn resume(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let loaded = || st.engine_if_open().is_some_and(|e| e.has_track());
+    for _ in 0..40 {
+        if loaded() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let Ok(engine) = st.engine() else { return };
+    if state::play_or_start(app, &engine) {
+        engine.play();
+    }
+    let _ = app.emit("sono://status", state::status(&st));
+}
+
+/// Android's yes or no.
+#[cfg(target_os = "android")]
+#[derive(Deserialize)]
+struct Answer {
+    on: bool,
+}
+
+/// Ask the phone's home screen to add a Sono widget. False: it can't be asked, so it has to be
+/// added by hand.
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn phone_add_widget(app: AppHandle, cover: bool) -> bool {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        #[derive(Serialize)]
+        struct Which {
+            cover: bool,
+        }
+        return phone.0.run_mobile_plugin::<Answer>("addWidget", Which { cover }).is_ok_and(|a| a.on);
+    }
+    false
+}
+
+/// Whether the player in Android's notification shade and on the lock screen shows Sono's wave;
+/// `on` changes it.
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn phone_wave(app: AppHandle, on: Option<bool>) -> bool {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        #[derive(Serialize)]
+        struct Ask {
+            on: Option<bool>,
+        }
+        if let Ok(a) = phone.0.run_mobile_plugin::<Answer>("waveSetting", Ask { on }) {
+            return a.on;
+        }
+    }
+    on.unwrap_or(true)
 }
 
 /// The song opened with Sono (a `content://` link), once.
@@ -168,6 +234,7 @@ fn run(app: &AppHandle) {
     let mut shown_track: Option<String> = None;
     let mut art: Option<PathBuf> = None;
     let mut ticks = 0u32;
+    let mut ear = Ear::default();
     loop {
         std::thread::sleep(Duration::from_millis(500));
         ticks = ticks.wrapping_add(1);
@@ -204,6 +271,62 @@ fn run(app: &AppHandle) {
             send(app, &now);
             shown = now;
         }
+        // the wave on Android's player and on the widgets, once a second
+        if shown.playing
+            && ticks.is_multiple_of(2)
+            && let Some(engine) = st.engine_if_open()
+        {
+            let wave = ear.hear(&engine.window(4096), engine.sample_rate);
+            send_wave(app, wave);
+        }
+    }
+}
+
+/// How loud the music is, 0 to 1.
+#[derive(Serialize, Clone, Copy, PartialEq, Debug, Default)]
+struct Wave {
+    low: f32,
+    mid: f32,
+    high: f32,
+}
+
+#[derive(Default)]
+struct Ear {
+    mapper: Option<BandMapper>,
+    last: Wave,
+}
+
+impl Ear {
+    /// Listens to the newest bit of music. Goes up at once and comes down slowly, like the
+    /// wave inside Sono.
+    fn hear(&mut self, samples: &[f32], rate: u32) -> Wave {
+        if self.mapper.as_ref().is_none_or(|m| m.sample_rate != rate) {
+            self.mapper = Some(BandMapper::new(4096, rate, 35.0, 14000.0, 12));
+        }
+        let Some(mapper) = self.mapper.as_mut() else { return self.last };
+        let bands = mapper.magnitudes(samples, -70.0);
+        // between the loudest band and the average one; music is always quieter up high, so each
+        // part starts counting from its own floor
+        let level = |b: &[f32], floor: f32| {
+            let loudest = b.iter().cloned().fold(0.0, f32::max);
+            let average = b.iter().sum::<f32>() / b.len() as f32;
+            (((loudest + average) / 2.0 - floor) / 0.5).clamp(0.0, 1.0)
+        };
+        let fall = |new: f32, old: f32| if new > old { new } else { old + (new - old) * 0.6 };
+        self.last = Wave {
+            low: fall(level(&bands[..4], 0.42), self.last.low),
+            mid: fall(level(&bands[4..8], 0.35), self.last.mid),
+            high: fall(level(&bands[8..], 0.25), self.last.high),
+        };
+        self.last
+    }
+}
+
+#[allow(unused_variables)]
+fn send_wave(app: &AppHandle, wave: Wave) {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("wave", wave);
     }
 }
 
@@ -267,6 +390,19 @@ mod tests {
         assert!(needs_update(&playing(10.0), &NowPlaying { playing: false, ..playing(10.0) }, 3));
         assert!(needs_update(&playing(10.0), &NowPlaying { title: Some("b".into()), ..playing(10.5) }, 3));
         assert!(needs_update(&playing(10.0), &NowPlaying::default(), 3));
+    }
+
+    #[test]
+    fn the_wave_hears_bass_as_bass_and_calms_down_in_silence() {
+        let tone = |hz: f32| (0..4096).map(|i| 0.7 * (std::f32::consts::TAU * hz * i as f32 / 44100.0).sin()).collect::<Vec<f32>>();
+        let mut ear = Ear::default();
+        let bass = ear.hear(&tone(70.0), 44100);
+        assert!(bass.low > bass.mid && bass.low > bass.high, "{bass:?}");
+        let after = (0..8).map(|_| ear.hear(&[0.0; 4096], 44100)).last().unwrap();
+        assert!(after.low < 0.02 && after.low < bass.low, "{after:?}");
+        let mut ear = Ear::default();
+        let hiss = ear.hear(&tone(9000.0), 44100);
+        assert!(hiss.high > hiss.low, "{hiss:?}");
     }
 
     #[test]

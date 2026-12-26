@@ -9,6 +9,7 @@ package io.github.fan07.sono
 // The music itself is played by Sono's Rust engine; this only shows it and passes buttons back.
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.graphics.Color
 import android.net.Uri
 import android.view.WindowManager
@@ -66,6 +67,25 @@ class NowPlayingArgs {
   var playing: Boolean = false
 }
 
+/** How loud the music is right now, 0 to 1: bass, voices, highs. */
+@InvokeArg
+class WaveArgs {
+  var low: Float = 0f
+  var mid: Float = 0f
+  var high: Float = 0f
+}
+
+@InvokeArg
+class WaveSettingArgs {
+  /** null: just asking. */
+  var on: Boolean? = null
+}
+
+@InvokeArg
+class AddWidgetArgs {
+  var cover: Boolean = false
+}
+
 @InvokeArg
 class BarsArgs {
   var background: String = "#000000"
@@ -86,6 +106,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(ListenArgs::class.java)
     NowPlaying.channel = args.channel
     NowPlaying.flushOpened()
+    Widgets.redraw(activity.applicationContext) // their buttons work without opening Sono from now on
     invoke.resolve()
   }
 
@@ -101,6 +122,12 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun handleIntent(intent: Intent?) {
     if (intent == null) return
+    if (intent.action == Widgets.ACTION_PLAY) {
+      // a widget's play button, while Sono wasn't running
+      intent.action = Intent.ACTION_MAIN
+      NowPlaying.resume()
+      return
+    }
     val uri: Uri? = when (intent.action) {
       Intent.ACTION_VIEW -> intent.data
       Intent.ACTION_SEND ->
@@ -162,6 +189,39 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject(e.message ?: "couldn't show what's playing")
     }
   }
+
+  /** The music moved on: move the wave with it. */
+  @Command
+  fun wave(invoke: Invoke) {
+    val args = invoke.parseArgs(WaveArgs::class.java)
+    try {
+      // (Sono in front and nothing pulled down over it: Android's player can't be seen)
+      NowPlaying.wave(activity.applicationContext, Loudness(args.low, args.mid, args.high), activity.hasWindowFocus())
+    } catch (e: Exception) {
+      Log.w("Sono", "no wave: $e")
+    }
+    invoke.resolve()
+  }
+
+  /** Asks the home screen to add a widget (Settings): it shows its own "add this?" box. */
+  @Command
+  fun addWidget(invoke: Invoke) {
+    val args = invoke.parseArgs(AddWidgetArgs::class.java)
+    val out = JSObject()
+    out.put("on", Widgets.ask(activity, args.cover))
+    invoke.resolve(out)
+  }
+
+  /** Whether Android's player shows the wave (Settings). */
+  @Command
+  fun waveSetting(invoke: Invoke) {
+    val args = invoke.parseArgs(WaveSettingArgs::class.java)
+    val ctx = activity.applicationContext
+    args.on?.let { NowPlaying.setWave(ctx, it) }
+    val out = JSObject()
+    out.put("on", NowPlaying.waveOn(ctx))
+    invoke.resolve(out)
+  }
 }
 
 object NowPlaying {
@@ -180,6 +240,13 @@ object NowPlaying {
   private var hasTrack = false
   private var artPath: String? = null
   private var artBitmap: Bitmap? = null
+  private var artColors = CoverColors.PLAIN
+  /** What Android's player gets as the cover: the cover with the wave on it. */
+  private var shownArt: Bitmap? = null
+  private var shownPlaying: Boolean? = null
+  private var loud = Loudness.USUAL
+  private var waveAt = 0f
+  private var widgetsAt = 0L
 
   private var focus: AudioFocusRequest? = null
   private var resumeAfterFocus = false
@@ -206,6 +273,24 @@ object NowPlaying {
 
   fun flushOpened() {
     pendingOpen?.let { pendingOpen = null; opened(it) }
+    if (pendingResume) resume()
+  }
+
+  /** Play was pressed on a widget before Sono was listening. */
+  private var pendingResume = false
+
+  /** Carry on with the last song. */
+  fun resume() {
+    pendingResume = channel == null
+    if (!pendingResume) send("resume")
+  }
+
+  /** A widget's play/pause button. */
+  fun pressedPlay(ctx: Context) {
+    // Android only lets Sono start playing from the background right after a press, so take
+    // the notification back now instead of when the music has started
+    if (hasTrack && !current.playing) startService(ctx)
+    send("toggle")
   }
 
   /** Tell Sono's Rust side about a button press. */
@@ -227,23 +312,32 @@ object NowPlaying {
     val s = session(ctx)
 
     if (!hasTrack) {
+      shownArt = null
+      shownPlaying = null
+      widgetsShow = null
+      Widgets.rest(ctx)
       s.isActive = false
       stopService(ctx)
       loseFocus(ctx)
       return
     }
 
+    var redraw = shownArt == null || shownPlaying != args.playing
     if (args.art != artPath) {
       artPath = args.art
       artBitmap = args.art?.let { path -> try { BitmapFactory.decodeFile(path) } catch (_: Exception) { null } }
+      artColors = CoverColors.from(artBitmap)
+      loud = Loudness.USUAL
+      redraw = true
     }
-    val meta = MediaMetadata.Builder()
-      .putString(MediaMetadata.METADATA_KEY_TITLE, args.title)
-      .putString(MediaMetadata.METADATA_KEY_ARTIST, args.artist ?: "")
-      .putString(MediaMetadata.METADATA_KEY_ALBUM, args.album ?: "")
-      .putLong(MediaMetadata.METADATA_KEY_DURATION, (args.duration * 1000).toLong())
-    artBitmap?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
-    s.setMetadata(meta.build())
+    if (redraw) paintArt(ctx)
+    val about = listOf(args.title, args.artist, args.art, args.playing)
+    if (about != widgetsShow) {
+      widgetsShow = about
+      widgetsAt = SystemClock.elapsedRealtime()
+      Widgets.show(ctx, WidgetSong(args.title, args.artist ?: "", artBitmap, args.playing))
+    }
+    s.setMetadata(metadata())
 
     val state = if (args.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
     s.setPlaybackState(
@@ -272,6 +366,70 @@ object NowPlaying {
       if (args.playing) startService(ctx)
     } else {
       svc.show(args.playing)
+    }
+  }
+
+  private var widgetsShow: List<Any?>? = null
+
+  private fun metadata(): MediaMetadata {
+    val meta = MediaMetadata.Builder()
+      .putString(MediaMetadata.METADATA_KEY_TITLE, current.title)
+      .putString(MediaMetadata.METADATA_KEY_ARTIST, current.artist ?: "")
+      .putString(MediaMetadata.METADATA_KEY_ALBUM, current.album ?: "")
+      .putLong(MediaMetadata.METADATA_KEY_DURATION, (current.duration * 1000).toLong())
+    shownArt?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+    return meta.build()
+  }
+
+  // ------------------------------------------------------------------ the wave
+  // Android draws the player in the notification shade and on the lock screen itself; an app
+  // only hands it a cover, a name and buttons. So the wave is painted onto the cover, and the
+  // cover is swapped about once a second while somebody could be looking. Android fades from
+  // one to the next, which is what makes it move.
+
+  private fun prefs(ctx: Context) = ctx.getSharedPreferences("sono-player", Context.MODE_PRIVATE)
+  fun waveOn(ctx: Context) = prefs(ctx).getBoolean("wave", true)
+
+  @Synchronized
+  fun setWave(ctx: Context, on: Boolean) {
+    if (on == waveOn(ctx)) return
+    prefs(ctx).edit().putBoolean("wave", on).apply()
+    if (hasTrack) {
+      paintArt(ctx)
+      swapArt(ctx)
+    }
+  }
+
+  private fun paintArt(ctx: Context) {
+    shownPlaying = current.playing
+    shownArt = if (!waveOn(ctx)) artBitmap else {
+      WavePaint.onCover(artBitmap, artColors, if (current.playing) loud else Loudness.CALM, waveAt)
+    }
+  }
+
+  private fun swapArt(ctx: Context) {
+    session(ctx).setMetadata(metadata())
+    if (service != null) (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(ctx))
+  }
+
+  /** About once a second while music plays. */
+  @Synchronized
+  fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean) {
+    if (!hasTrack || !current.playing) return
+    loud = now
+    val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+    if (!power.isInteractive || power.isPowerSaveMode) return
+    if (sonoInFront) return
+    waveAt = (waveAt + 0.17f) % 1f
+    if (service != null && waveOn(ctx)) {
+      paintArt(ctx)
+      swapArt(ctx)
+    }
+    val t = SystemClock.elapsedRealtime()
+    val locked = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+    if (!locked && t - widgetsAt > 10_000 && Widgets.any(ctx)) {
+      widgetsAt = t
+      Widgets.follow(ctx, now)
     }
   }
 
@@ -326,7 +484,7 @@ object NowPlaying {
       )
       .addAction(action(android.R.drawable.ic_media_next, "Next", ACTION_NEXT, 3))
       .setStyle(Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2))
-    artBitmap?.let { b.setLargeIcon(it) }
+    shownArt?.let { b.setLargeIcon(it) }
     s.controller.sessionActivity?.let { b.setContentIntent(it) }
     return b.build()
   }
@@ -470,6 +628,7 @@ class PlaybackService : Service() {
   /** Sono was swiped out of the recent apps: stop the music with it. */
   override fun onTaskRemoved(rootIntent: Intent?) {
     NowPlaying.send("pause")
+    Widgets.rest(applicationContext)
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
     super.onTaskRemoved(rootIntent)
