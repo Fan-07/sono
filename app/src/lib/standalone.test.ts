@@ -21,7 +21,7 @@ describe("Sono Offline", () => {
       expect(exists(id)).toBe(false);
     }
     const everything = { ...defaultLayout(), hidden: [], start: "cipher" as const };
-    expect(bar(everything, true).tabs).toEqual(["listen", "library", "playlists"]);
+    expect(bar(everything, true).tabs).toEqual(["listen", "library"]);
     expect(home(readLayout(everything), bar(everything, true))).toBe("library");
   });
 

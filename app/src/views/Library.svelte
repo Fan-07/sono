@@ -10,6 +10,7 @@
   import { skin } from "../lib/skin.svelte";
   import { web } from "../lib/web.svelte";
   import { webapi, type DownloadsView, type Playlist } from "../lib/webapi";
+  import Playlists from "./Playlists.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import { dialogs, selection } from "../lib/selection.svelte";
@@ -19,7 +20,8 @@
   import { zoomTo } from "../lib/zoom";
   import { closeOnBack } from "../lib/back.svelte";
 
-  let tab = $state<"albums" | "songs" | "downloads">(skin.s.layout.library);
+  // (kept in the store: Library opens where you left it, and a playlist can be opened from anywhere)
+  const tab = $derived(app.libraryTab);
   let dlFilter = $state<"all" | "songs" | "albums" | "playlists">("all");
   let downloads = $state<DownloadsView>({ songs: [], albums: [], playlists: [], music_dir: "" });
   let newOfflinePl = $state<Playlist | null>(null);
@@ -126,6 +128,9 @@
   const dlCount = $derived(downloads.songs.length + downloads.playlists.length);
   const albumTracks = $derived(album ? album.tracks.map((id) => byId.get(id)).filter((t): t is Track => !!t) : []);
 
+  /** A playlist's page is open, over everything else here. */
+  const listOpen = $derived(tab === "playlists" && web.playlists.some((p) => p.id === web.openId));
+
   /** Everything Select all would take: what's on screen now. */
   const inView = $derived(
     album ? album.tracks : tab === "songs" ? songs.map((t) => t.id) : tab === "downloads" ? dlSongs.map((t) => t.id) : albums.flatMap((a) => a.tracks),
@@ -161,7 +166,7 @@
 
 <svelte:window onkeydown={key} />
 
-<section class="lib" class:selecting={selection.on} class:deep={!!album}>
+<section class="lib" class:selecting={selection.on} class:deep={!!album || listOpen}>
   <span class="probe" aria-hidden="true" bind:clientHeight={lines}><span class="st">A</span><span class="sa">A</span></span>
   {#if album}
     <div class="scroll body page">
@@ -202,11 +207,12 @@
       </ol>
     </div>
   {/if}
-  <div class="home" inert={!!album}>
+  {#if listOpen}<div class="page"><Playlists page /></div>{/if}
+  <div class="home" inert={!!album || listOpen}>
     <header class="bar">
       <h1>Library</h1>
       <div class="tools">
-        {#if app.library.tracks.length && skin.has("lib-search")}
+        {#if (app.library.tracks.length || web.playlists.length) && skin.has("lib-search")}
           <label class="search">
             <Icon name="search" size={18} />
             <input placeholder="Search your music" bind:value={query} spellcheck="false" />
@@ -229,7 +235,27 @@
       {/if}
     </header>
 
-    {#if !app.library.tracks.length}
+    <!-- (playlists can hold online songs: they're here even when you have no files of your own) -->
+    {#if app.library.tracks.length || web.playlists.length || !standalone}
+      <div class="tabrow" use:snug>
+      <div class="seg tabs" role="group" aria-label="Show">
+        <button aria-pressed={tab === "albums"} onclick={() => ((fresh = tab !== "albums"), (app.libraryTab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
+        <button aria-pressed={tab === "songs"} onclick={() => ((app.libraryTab = "songs"), (scrollTop = 0))}>Songs</button>
+        <button aria-pressed={tab === "playlists"} onclick={() => (selection.stop(), (app.libraryTab = "playlists"))}>Playlists</button>
+        <button aria-pressed={tab === "downloads"} onclick={() => ((app.libraryTab = "downloads"), (scrollTop = 0), loadDownloads())}>Downloads{#if dlCount}<span class="dlcnt">{dlCount}</span>{/if}</button>
+      </div>
+      {#if skin.has("lib-select") && tab !== "playlists" && app.library.tracks.length}
+        <button class="btn tonal small sel" aria-label={selection.on ? "Cancel" : "Select"} class:onn={selection.on} onclick={() => (selection.on ? selection.stop() : selection.start())}>
+          <Icon name={selection.on ? "close" : "select"} size={16} /><span class="word">{selection.on ? "Cancel" : "Select"}</span>
+        </button>
+      {/if}
+      </div>
+
+    {/if}
+
+    {#if tab === "playlists"}
+      <Playlists {query} />
+    {:else if !app.library.tracks.length}
       <div class="empty">
         {#if app.libraryBusy}
           <h2>Looking for music…</h2>
@@ -252,23 +278,6 @@
         {/if}
       </div>
     {:else}
-      <div class="tabrow" use:snug>
-      <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => ((fresh = tab !== "albums"), (tab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
-        <button aria-pressed={tab === "songs"} onclick={() => ((tab = "songs"), (scrollTop = 0))}>Songs</button>
-        <button aria-pressed={tab === "downloads"} onclick={() => ((tab = "downloads"), (scrollTop = 0), loadDownloads())}>Downloads{#if dlCount}<span class="dlcnt">{dlCount}</span>{/if}</button>
-        <!-- without a tab of its own, Playlists is found here -->
-        {#if !skin.bar.tabs.includes("playlists")}
-          <button aria-pressed={false} onclick={() => (app.screen = "playlists")}>{skin.tabName("playlists", "Playlists")}</button>
-        {/if}
-      </div>
-      {#if skin.has("lib-select")}
-        <button class="btn tonal small sel" aria-label={selection.on ? "Cancel" : "Select"} class:onn={selection.on} onclick={() => (selection.on ? selection.stop() : selection.start())}>
-          <Icon name={selection.on ? "close" : "select"} size={16} /><span class="word">{selection.on ? "Cancel" : "Select"}</span>
-        </button>
-      {/if}
-      </div>
-
       {#if tab === "albums"}
         <div class="scroll body" bind:this={albumsBox}>
           <div class="grid" class:stagger={fresh}>
@@ -306,7 +315,7 @@
               <h2 class="dlsec">Playlists</h2>
               <div class="grid">
                 {#each dlPlaylists as p (p.id)}
-                  <button class="album" onclick={() => { web.openId = p.id; app.screen = "playlists"; }}>
+                  <button class="album" onclick={() => web.show(p.id)}>
                     <span class="art"><PlaylistArt playlist={p} /></span>
                     <span class="aname">{p.name}</span>
                     <span class="aartist">{p.items.length} {p.items.length === 1 ? "song" : "songs"} · Offline</span>
