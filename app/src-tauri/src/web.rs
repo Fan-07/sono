@@ -2063,7 +2063,7 @@ fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
                         p.found += plays as usize;
                         p.full += whole as usize;
                         // (kept now and then, in case Sono is closed halfway)
-                        if p.done % 25 == 0 {
+                        if p.done.is_multiple_of(25) {
                             let _ = web.save_playlists();
                         }
                         let _ = app.emit("sono://import", p.clone());

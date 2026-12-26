@@ -114,6 +114,15 @@ fn press(app: &AppHandle, p: Press) {
         "toggle" if crate::state::play_or_start(app, &engine) => engine.toggle(),
         "play" | "toggle" => {}
         "pause" => engine.pause(),
+        // another app makes sound: out of its way, and back once it's done
+        "fadeout" => {
+            engine.fade_out(0.6);
+            engine.duck(1.0, 0.0);
+        }
+        "fadein" if crate::state::play_or_start(app, &engine) => engine.fade_in(1.5),
+        "fadein" => {}
+        "duck" => engine.duck(0.2, 0.3),
+        "unduck" => engine.duck(1.0, 1.0),
         "seek" => engine.seek_to(p.position.max(0.0)),
         "next" | "prev" => {
             // decoding can take a moment: not on Android's thread

@@ -18,6 +18,8 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 **Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Swipe left-to-right on the right half of the screen to go back a step. The visualizer auto-adjusts to any screen size. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer. The moon next to the speed sets a **sleep timer**: the music fades out and pauses after 5 minutes to 1.5 hours, or when the song ends.
 
+**Between songs:** when a song ends, the next one comes in the way that suits the two: under a fade-out, on the beat when the tempos match, right after a clean ending, or untouched when an album's music runs on. A song you pick yourself starts at once. **Settings → Playback** turns it off.
+
 ## Offline mode
 
 **Settings → Offline mode → On** and Sono immediately cuts off the internet: every in-flight request and download stops, **Discover**, **Cipher**, updates, transfers, and other online-only controls disappear completely, and every connection in the app is refused until you turn it off. Your own songs, downloaded albums, downloaded playlists, and **Library → Downloads** keep playing like always. (`sono update` in a terminal is separate: that only goes online when you run it.)

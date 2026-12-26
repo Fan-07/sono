@@ -108,6 +108,11 @@ pub fn volume_set(volume: f32) {
     }
 }
 
+/// Whether the music stops when this song does (so no other should come in under it).
+pub fn ends_with_song() -> bool {
+    matches!(lock().as_ref().map(|s| s.timer), Some(Timer::EndOfSong))
+}
+
 /// Called by the player's ticker several times a second. Fades, and pauses when it's time.
 pub fn tick(app: &AppHandle, engine: &Engine) {
     let mut s = lock();
@@ -128,7 +133,7 @@ pub fn tick(app: &AppHandle, engine: &Engine) {
 /// The song ran out. True when the timer was waiting for that and the music has stopped,
 /// so the ticker shouldn't move on to the next song.
 pub fn song_ended(app: &AppHandle, engine: &Engine) -> bool {
-    if !matches!(lock().as_ref().map(|s| s.timer), Some(Timer::EndOfSong)) {
+    if !ends_with_song() {
         return false;
     }
     engine.seek_to(0.0);

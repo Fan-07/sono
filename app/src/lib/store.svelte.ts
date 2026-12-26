@@ -164,6 +164,7 @@ class App {
     await listen<string>("sono://toast", (e) => (plain(e.payload) === e.payload ? this.say(e.payload) : this.oops(e.payload)));
     await listen("sono://library", () => api.libraryGet().then((l) => ((this.library = l), forgetCovers(l.albums.map((a) => a.id)))).catch(() => {}));
     await listen<string>("sono://menu", (e) => this.menuAction(e.payload));
+    if (!this.blend) await this.run(api.setBlend(false));
     const saved = localStorage.getItem("sono.volume");
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
@@ -271,6 +272,14 @@ class App {
   setAutoUpdateCheck(on: boolean) {
     this.autoUpdateCheck = on;
     localStorage.setItem("sono.updates", on ? "on" : "off");
+  }
+
+  /** Whether a song that ends runs smoothly into the next. */
+  blend = $state(localStorage.getItem("sono.blend") !== "off");
+  setBlend(on: boolean) {
+    this.blend = on;
+    localStorage.setItem("sono.blend", on ? "on" : "off");
+    this.run(api.setBlend(on));
   }
 
   /** Change the volume and remember it for next time. Any change by hand (slider, arrow

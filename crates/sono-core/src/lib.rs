@@ -2,6 +2,7 @@
 //! Shared by the `sono` command-line tool and the Sono desktop app.
 
 pub mod audio;
+pub mod blend;
 pub mod dsp;
 pub mod font;
 pub mod stego;

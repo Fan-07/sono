@@ -132,6 +132,23 @@ else
   sleep 3
   shot 3-back
   if alive && [ "$(state)" = 3 ]; then pass "still playing after unlocking"; else fail "still playing after unlocking (state: $(state))"; fi
+
+  # 8. a phone call: the music makes way, and comes back after
+  adb emu gsm call 5551234 > /dev/null
+  if wait_state 2 15; then pass "makes way for a phone call"; else fail "makes way for a phone call (state: $(state))"; fi
+  sleep 3
+  adb emu gsm cancel 5551234 > /dev/null
+  if wait_state 3 20; then pass "comes back after the call"; else fail "comes back after the call (state: $(state))"; fi
+
+  # 9. another app plays something: Sono makes way, and comes back if that was only short.
+  # (the other app is normal Sono, which is installed next to Sono Offline by then)
+  if [ "$PKG" = io.github.fan07.sono.offline ]; then
+    adb shell am start -W -a android.intent.action.VIEW -d "$uri" -t audio/x-wav --grant-read-uri-permission -n io.github.fan07.sono/io.github.fan07.sono.MainActivity > /dev/null
+    if wait_state 2 30; then pass "makes way for another app's sound"; else fail "makes way for another app's sound (state: $(state))"; fi
+    sleep 4
+    adb shell am force-stop io.github.fan07.sono
+    if wait_state 3 20; then pass "comes back after a short clip"; else fail "comes back after a short clip (state: $(state))"; fi
+  fi
 fi
 
 if adb logcat -d -b crash | grep -q "$PKG"; then fail "no crashes the whole time"; else pass "no crashes the whole time"; fi
@@ -145,7 +162,7 @@ adb logcat -d | grep -iE "FontsProvider|FontsContract|FontProvider|EmojiCompat|F
 echo "== who gets the media buttons =="
 adb logcat -d | grep -E "Media button session|MediaSessionService|MediaSessionStack|PhoneWindowManager.*(MEDIA|media)" | tail -n 30 || true
 echo "== Sono's own lines =="
-adb logcat -d | grep -E " Sono *:|sono: " | tail -n 40 || true
+adb logcat -d | grep -E " Sono *:|sono: |MediaFocusControl" | tail -n 60 || true
 adb logcat -d > "$OUT/logcat.txt"
 adb shell dumpsys media_session > "$OUT/media_session.txt"
 grep -iE "sono|RustStdoutStderr|AndroidRuntime|Tauri" "$OUT/logcat.txt" | tail -n 80 || true

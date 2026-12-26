@@ -1,6 +1,7 @@
 //! The Sono desktop app's backend: playback, library, and the hide/reveal commands.
 //! The interface (app/src) calls these through Tauri's `invoke`.
 
+mod blend;
 mod commands;
 mod connection;
 mod history;
@@ -99,6 +100,7 @@ pub fn run() {
             commands::seek,
             commands::set_visuals,
             commands::set_volume,
+            blend::set_blend,
             sleep::sleep_set,
             sleep::sleep_get,
             commands::set_speed,
