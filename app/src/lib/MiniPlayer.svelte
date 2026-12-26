@@ -11,6 +11,7 @@
   import { enter } from "./motion";
   import { skin } from "./skin.svelte";
   import { narrow } from "./narrow.svelte";
+  import { css, tint } from "./tint.svelte";
   import PlayIcon from "./PlayIcon.svelte";
 
   // Spotify's song bar on a phone is just the song and play; a swipe does the skipping
@@ -59,7 +60,7 @@
 </script>
 
 {#if t}
-  <div class="mini" class:bare bind:this={box} data-zoom="mini" in:enter={{ y: 40 }}>
+  <div class="mini" class:bare bind:this={box} data-zoom="mini" style:--glow={tint.colors ? css(tint.colors[0], 0.22) : undefined} in:enter={{ y: 40 }}>
     <!-- phones: swipe the song sideways to skip, like on Listen -->
     <button class="who" onclick={() => zoomTo(box, "player", () => (app.screen = "listen"))} title="Open player" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)) }}>
       <Cover id={t.album_id} size="44px" radius="12px" />
@@ -149,6 +150,11 @@
   @media (prefers-reduced-motion: reduce) { .busy { animation: none; } }
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-    .mini { margin: 0 8px 8px; gap: 10px; }
+    /* floating: a touch of the cover's colour over the page behind it */
+    .mini {
+      gap: 10px;
+      background: linear-gradient(100deg, var(--glow, transparent), transparent 70%), color-mix(in srgb, var(--surface-2) 88%, transparent);
+      -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    }
   }
 </style>

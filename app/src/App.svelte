@@ -28,6 +28,7 @@
   import { net } from "./lib/net.svelte";
   import FullscreenVisualizer from "./lib/FullscreenVisualizer.svelte";
   import { mac } from "./lib/platform";
+  import { tint } from "./lib/tint.svelte";
   import { fade, fly } from "svelte/transition";
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
@@ -135,6 +136,7 @@
     skin.baseDark = app.settingsDark;
   });
   $effect(() => mountSkin());
+  $effect(() => tint.follow());
 
   $effect(() => {
     app.init();
@@ -226,7 +228,7 @@
 <!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
      theme it would otherwise show through, visualizer and all.
      On a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
-<div class="shell" class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
+<div class="shell" class:playing={app.screen !== "listen" && !!app.status.track} class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
   {#if bar.shown}
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
@@ -311,7 +313,8 @@
 {#if app.toast}
   {#key app.toast.id}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-    <div class="toast" role="status" in:fly={spring(24)} out:fade={gone()} onclick={() => (app.toast = null)}>
+    <div class="toast" class:bad={app.toast.bad} class:low={app.screen === "listen" || !app.status.track} role={app.toast.bad ? "alert" : "status"} in:fly={spring(24)} out:fade={gone()} onclick={() => (app.toast = null)}>
+      {#if app.toast.bad}<span class="tmark" aria-hidden="true">!</span>{/if}
       <span>{app.toast.text}</span>
       {#if app.toast.act}{@const act = app.toast.act}<button onclick={(e) => { e.stopPropagation(); app.toast = null; act.run(); }}>{act.label}</button>{/if}
     </div>
@@ -406,12 +409,14 @@
   .toast {
     position: fixed;
     left: 50%;
-    bottom: 28px;
+    bottom: 116px; /* above the song bar */
     transform: translateX(-50%);
-    background: var(--ink);
-    color: var(--on-ink);
-    padding: 12px 20px;
-    border-radius: var(--r-s);
+    background: var(--surface-3);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+    padding: 12px 18px;
+    border-radius: var(--r-m);
     font-weight: 500;
     max-width: min(560px, 80vw);
     z-index: 60;
@@ -419,28 +424,60 @@
     align-items: center;
     gap: 16px;
   }
+  .toast.low { bottom: 28px; }
+  .toast.bad { gap: 12px; text-wrap: balance; }
+  .tmark {
+    flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: var(--on-accent, #fff); font-size: 14px; font-weight: 800; line-height: 1;
+  }
   .toast button { flex: none; margin: -8px -10px -8px 0; padding: 8px 12px; border-radius: var(--r-s); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 
   /* Phones (and very narrow windows): the sidebar becomes a bar along the bottom, like most
      phone apps. Themes moves into Settings. */
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-    .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
-    main { grid-row: 1; margin: 0; border-radius: 0 0 var(--r-l) var(--r-l); }
-    .shell.nobar { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+    /* the tab bar and the song bar float over the page, which scrolls behind them.
+       --tabs: the room the tab bar takes; --dock: that plus the song bar. */
+    .shell { --tabs: 82px; --dock: var(--tabs); position: relative; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); height: 100dvh; }
+    .shell.nolabels { --tabs: 66px; }
+    .shell.nobar { --tabs: 8px; grid-template-columns: 1fr; }
+    .shell.playing { --dock: calc(var(--tabs) + 78px); }
+    main { grid-row: 1; margin: 0; border-radius: 0; position: relative; }
+    .screen :global(.scroll:is(.body, .settings, .themes)) { padding-bottom: calc(var(--dock) + 20px); scroll-padding-bottom: var(--dock); }
+    .screen :global(:is(.listen, .cipher)) { padding-bottom: calc(var(--dock) + 10px); }
+    /* what scrolls behind the bars fades away before the bottom edge */
+    main::after {
+      content: ""; position: absolute; inset: auto 0 0; height: calc(var(--dock) + 6px); pointer-events: none; z-index: 5;
+      background: linear-gradient(transparent, var(--surface) 75%);
+    }
+    .shell.nobar:not(.playing) main::after { display: none; }
+    .screen :global(.selbar) { bottom: calc(var(--dock) + 8px); }
+    .screen :global(.selecting .scroll.body) { padding-bottom: calc(var(--dock) + 84px); }
+    .screen :global(.listen .queue) { bottom: calc(var(--dock) + 4px); }
+    .shell :global(.mini) { position: absolute; z-index: 6; left: 12px; right: 12px; bottom: var(--tabs); margin: 0; }
     .shell.nobar main { margin: 0; }
     .backbar { padding: 8px 0 0 6px; margin-bottom: -6px; }
-    .rail { grid-row: 2; flex-direction: row; justify-content: space-around; gap: 0; padding: 6px 4px 8px; }
+    .rail {
+      position: absolute; z-index: 7; left: 12px; right: 12px; bottom: 10px; height: 64px;
+      flex-direction: row; justify-content: space-around; gap: 0; padding: 0 6px;
+      border-radius: var(--pill); border: 1px solid var(--line);
+      background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+      -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    }
+    .shell.nolabels .rail { height: 50px; }
     .brand, .grow, .wide-only { display: none; }
     .dest { flex: 1; width: auto; min-width: 0; }
     .pill { width: 52px; height: 30px; }
     .badge { right: 10px; }
     .label { font-size: 11px; }
-    .toast { bottom: 96px; max-width: 90vw; width: max-content; }
+    .toast { bottom: 172px; max-width: calc(100vw - 32px); width: max-content; }
+    .toast.low { bottom: 94px; }
   }
   /* phones on their side: height is precious, so the bar keeps just its icons */
   @media (pointer: coarse) and (max-height: 500px) {
-    .rail { padding: 4px 4px 6px; }
+    .shell { --tabs: 60px; }
+    .rail { height: 46px; bottom: 8px; }
     .label { display: none; }
-    .toast { bottom: 64px; }
+    .toast { bottom: 136px; }
+    .toast.low { bottom: 64px; }
   }
 </style>

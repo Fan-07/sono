@@ -1108,7 +1108,7 @@ fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     Ok(to)
 }
 
-/// Songs saved before 1.4.22 were left without their artist and cover: write them in now.
+/// Songs saved before 1.4.23 were left without their artist and cover: write them in now.
 /// Run once at start, in the background; it only touches Sono's own downloads that still
 /// don't say who they're by.
 pub fn repair_downloads(app: &AppHandle) {

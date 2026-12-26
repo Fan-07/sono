@@ -163,6 +163,7 @@ mockIPC(
       case "status": return status;
       case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
       case "library_import": return library;
+      case "library_rescan": if (!q.get("fail")) return library; throw { code: "error", message: 'task 119 panicked with message "end byte index 18 is not a char boundary"' }; // to see how errors look
       // &nosongs=1: a phone that hasn't shown its music yet
       case "phone_music": if (!a.ask) return null; hidden = false; return library;
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
@@ -309,7 +310,7 @@ mockIPC(
         return "j1";
       }
       case "web_kept": return [];
-      case "web_downloads": return { songs: [], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music/Sono" };
+      case "web_downloads": return { songs: ["t1", "t2"], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music" };
       case "playlist_download": {
         if (offline) throw { code: "offline", message: "You're offline." };
         playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: true } : x));

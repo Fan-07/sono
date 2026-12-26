@@ -4,6 +4,7 @@
   // and settles flat when paused. Drag or click anywhere on it to seek.
   import * as fmt from "./format";
   import { app } from "./store.svelte";
+  import { parseColor } from "./skin.svelte";
 
   let {
     position,
@@ -26,7 +27,7 @@
   let last = 0;
   let lastPaint = -1e9;
   let painted = ""; // what's on the canvas now, so a still bar isn't redrawn every frame
-  const H = 36;
+  const H = 40;
 
   const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
   const shown = $derived(dragging !== null ? dragging * duration : position);
@@ -42,7 +43,7 @@
     // first frame after waking: assume one display frame passed, so the wave can start growing
     const dt = last ? Math.min(0.05, (t - last) / 1000) : 1 / 60;
     last = t;
-    const want = look === "wave" && playing && dragging === null ? 3.2 : 0;
+    const want = look === "wave" && playing && dragging === null ? 3.6 : 0;
     amp += (want - amp) * Math.min(1, dt * 6);
     phase -= dt * 5.5;
     const dpr = window.devicePixelRatio || 1;
@@ -62,11 +63,14 @@
       const pad = 6;
       const x1 = pad + (w - 2 * pad) * frac;
       g.lineCap = "round";
+      // the part still to come: see-through ink, so it shows on any colour behind it
+      const [r, gr, b] = parseColor(cssVar("--ink"));
+      const rest = `rgba(${r}, ${gr}, ${b}, 0.18)`;
       if (look === "line") {
         // a thin straight line with a round knob
-        g.lineWidth = 4;
-        for (const [color, end] of [["--surface-3", w - pad], ["--ink", x1]] as const) {
-          g.strokeStyle = cssVar(color);
+        g.lineWidth = 5;
+        for (const [color, end] of [[rest, w - pad], [cssVar("--ink"), x1]] as const) {
+          g.strokeStyle = color;
           g.beginPath();
           g.moveTo(pad, mid);
           g.lineTo(end, mid);
@@ -78,18 +82,18 @@
         g.fill();
       } else {
       // the rest of the track
-      g.strokeStyle = cssVar("--surface-3");
-      g.lineWidth = 4;
+      g.strokeStyle = rest;
+      g.lineWidth = 5;
       g.beginPath();
-      g.moveTo(Math.min(w - pad, x1 + 10), mid);
+      g.moveTo(Math.min(w - pad, x1 + 11), mid);
       g.lineTo(w - pad, mid);
       g.stroke();
       // the played part
       g.strokeStyle = cssVar("--ink");
-      g.lineWidth = 4;
+      g.lineWidth = 5;
       g.beginPath();
-      for (let x = pad; x <= x1 - 6; x += 1) {
-        const y = mid + amp * Math.sin((x / 26) * Math.PI * 2 + phase);
+      for (let x = pad; x <= x1 - 8; x += 1) {
+        const y = mid + amp * Math.sin((x / 30) * Math.PI * 2 + phase);
         if (x === pad) g.moveTo(x, y);
         else g.lineTo(x, y);
       }
@@ -97,7 +101,7 @@
       // thumb: a short upright pill
       g.fillStyle = cssVar("--ink");
       g.beginPath();
-      g.roundRect(x1 - 2.5, mid - 11, 5, 22, 3);
+      g.roundRect(x1 - 3, mid - 12, 6, 24, 3);
       g.fill();
       }
     }
@@ -195,8 +199,9 @@
 </div>
 
 <style>
-  .row { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; gap: 10px; }
-  .track { height: 36px; cursor: pointer; touch-action: none; position: relative; }
+  /* the bar takes the whole width, with the times under its ends */
+  .row { display: grid; grid-template-columns: 1fr 1fr; margin: 0 -6px; }
+  .track { grid-column: 1 / -1; grid-row: 1; height: 40px; cursor: pointer; touch-action: none; position: relative; }
   canvas { display: block; position: absolute; inset: 0; }
   .tip {
     position: absolute; bottom: calc(100% + 2px); translate: -50% 0;
@@ -205,11 +210,10 @@
     font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
     pointer-events: none; white-space: nowrap;
   }
-  /* line: the bar takes the whole width, with the times under its ends */
-  .row.line { grid-template-columns: 1fr 1fr; row-gap: 0; column-gap: 0; margin: 0 -6px; }
-  .row.line .track { grid-column: 1 / -1; grid-row: 1; height: 28px; }
-  .row.line canvas { top: -4px; }
-  .row.line .t { grid-row: 2; padding: 0 6px; font-size: 12px; }
-  .t { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .row.line .track { height: 28px; }
+  .row.line canvas { top: -6px; }
+  .t { grid-row: 2; padding: 0 6px; margin-top: -2px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .right { text-align: right; }
+  /* phones: nearly edge to edge */
+  @media (max-width: 700px) { .row { margin: 0 -10px; } .t { padding: 0 10px; } }
 </style>
