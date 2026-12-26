@@ -2,22 +2,24 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
+export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
   /** The recording's ISRC, when known. */
   isrc?: string | null;
-  /** Only a 30-second preview plays: no free library has the full song. */
+  /** Metadata-only catalog entry (no full copy resolved yet; 30-second previews are disabled). */
   preview?: boolean;
   /** The released song itself (from the catalog, or a free copy matched to it). */
   canonical?: boolean;
   /** Your own copy of the song (a library song id): it plays that file in full, not the preview. */
   mine?: string | null;
+  /** Honest audio quality/format label (e.g. "FLAC", "320 kbps"). */
+  quality?: string | null;
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
-export type Sources = { saavn: boolean; ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
-export type Keys = { jamendo: string | null };
+export type Sources = { tidal: boolean; saavn: boolean; ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
+export type Keys = { jamendo: string | null; tidal_url?: string | null };
 export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null };
 export type Playlist = {
   id: string; name: string; icon: string; picture: string | null; description: string;
@@ -55,7 +57,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Preview", itunes: "Preview" };
+export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),

@@ -23,7 +23,7 @@ class Web {
   openId = $state<string | null>(null);
   /** Words that steer "For you", like "lofi, jazz, Bonobo". */
   taste = $state(localStorage.getItem("sono.taste") ?? "");
-  keys = $state<Keys>({ jamendo: null });
+  keys = $state<Keys>({ jamendo: null, tidal_url: null });
   /** Songs saved for offline, by id: shows a tick instead of the download button. */
   saved = $state<Set<string>>(new Set(readList("sono.saved")));
   saving = $state<Set<string>>(new Set());
@@ -65,7 +65,7 @@ class Web {
       }
     }).catch(() => {});
     this.playlists = (await app.run(webapi.playlists())) ?? [];
-    this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null };
+    this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null, tidal_url: null };
     this.kept = new Set((await webapi.kept().catch(() => [])) ?? []);
     await this.resumeDownloads();
     // a download the internet cut short carries on once it's back

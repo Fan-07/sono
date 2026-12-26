@@ -29,9 +29,9 @@
     {#if t.mine}
       <span class="src" title="You have this song: it plays your own file, in full">Your library</span>
     {:else if t.preview}
-      <span class="src" title={t.stream ? "No free library has the full song: this plays its first 30 seconds" : "No free library has this song, and it has no preview"}><span class="pv">{t.stream ? "Preview" : "Unavailable"}</span></span>
+      <span class="src" title="Catalog metadata only — Sono looks for a full copy when played (30-second previews are disabled)"><span class="pv">Full lookup</span></span>
     {:else}
-      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}</span>
+      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{#if t.quality} · {t.quality}{/if}</span>
     {/if}
     <span class="len">{t.duration ? fmt.time(t.duration) : ""}</span>
   </button>

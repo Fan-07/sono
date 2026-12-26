@@ -19,8 +19,9 @@
   let tasteDraft = $state(web.taste);
   let showSources = $state(false);
   let jamendoDraft = $state("");
-  // sources added later start switched on, even for someone who saved a choice before
-  let sources = $state<Sources>({ saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
+  let tidalUrlDraft = $state("");
+  // sources added later start switched on (except opt-in TIDAL lossless)
+  let sources = $state<Sources>({ tidal: false, saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true, ...JSON.parse(localStorage.getItem("sono.sources") ?? "{}") });
 
   const hasJamendo = $derived(!!web.keys.jamendo?.trim());
   const query = $derived(search.query);
@@ -77,7 +78,7 @@
   }
 
   async function saveKey() {
-    await web.setKeys({ jamendo: jamendoDraft.trim() || null });
+    await web.setKeys({ jamendo: jamendoDraft.trim() || null, tidal_url: tidalUrlDraft.trim() || null });
     showSources = false;
     web.loadForYou(true);
     if (query.trim()) search.submit(sources);
@@ -96,13 +97,14 @@
       <input placeholder="What do you want to play?" title={phone ? undefined : `Search (${keys.search} or /)`} value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
       {#if query}<button type="button" class="clear" onclick={clear} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
     </form>
-    <button class="icon-btn" class:on={showSources} onclick={() => { showSources = !showSources; jamendoDraft = web.keys.jamendo ?? ""; }} aria-label="Sources" title="Where songs come from"><Icon name="settings" /></button>
+    <button class="icon-btn" class:on={showSources} onclick={() => { showSources = !showSources; jamendoDraft = web.keys.jamendo ?? ""; tidalUrlDraft = web.keys.tidal_url ?? ""; }} aria-label="Sources" title="Where songs come from"><Icon name="settings" /></button>
   </header>
 
   {#if showSources}
     <div class="sources card">
-      <p class="muted">JioSaavn streams 320 kbps full songs directly (even on Android). YouTube Music covers the rest of the global catalog. Turn any source off here.</p>
+      <p class="muted">Full songs play from YouTube Music, JioSaavn (320 kbps AAC), and optional TIDAL Lossless (FLAC when a proxy is reachable). 30-second previews are disabled.</p>
       <div class="chips">
+        <button class="chip" aria-pressed={sources.tidal} onclick={() => toggleSource("tidal")} title="Opt-in lossless FLAC via open hifi-api proxies (falls back if down)">TIDAL Lossless (FLAC)</button>
         <button class="chip" aria-pressed={sources.saavn} onclick={() => toggleSource("saavn")}>JioSaavn</button>
         <button class="chip" aria-pressed={sources.ytm} onclick={() => toggleSource("ytm")}>YouTube Music</button>
         <button class="chip" aria-pressed={sources.audius} onclick={() => toggleSource("audius")}>Audius</button>
@@ -112,6 +114,11 @@
         <button class="chip" aria-pressed={sources.jamendo && hasJamendo} disabled={!hasJamendo} onclick={() => toggleSource("jamendo")} title={hasJamendo ? "" : "Needs a free key (below)"}>Jamendo</button>
       </div>
       <form class="key" onsubmit={(e) => { e.preventDefault(); saveKey(); }}>
+        <label for="tu">Custom TIDAL proxy URL <span class="faint">(optional hifi-api server for lossless FLAC, leave blank for automatic discovery)</span></label>
+        <div class="keyrow">
+          <input id="tu" class="field" placeholder="https://your-hifi-api.example" bind:value={tidalUrlDraft} spellcheck="false" />
+          <button class="btn" type="submit">Save</button>
+        </div>
         <label for="jk">Jamendo key <span class="faint">(optional, free: sign up at devportal.jamendo.com, make an app, paste its Client ID)</span></label>
         <div class="keyrow">
           <input id="jk" class="field" placeholder="Client ID" bind:value={jamendoDraft} spellcheck="false" />

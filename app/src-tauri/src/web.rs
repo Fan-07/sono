@@ -106,8 +106,10 @@ impl WebState {
         let keys_path = data_dir.join("sources.json");
         let playlists_path = data_dir.join("playlists.json");
         let read = |p: &Path| std::fs::read(p).ok();
+        let keys: Keys = read(&keys_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        sono_core::tidal::set_custom_url(keys.tidal_url.as_deref());
         let st = WebState {
-            keys: Mutex::new(read(&keys_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            keys: Mutex::new(keys),
             keys_path,
             playlists: Mutex::new(read(&playlists_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             playlists_path,
@@ -413,6 +415,7 @@ pub fn web_offline_ready(web: State<'_, WebState>, tracks: Vec<WebTrack>) -> Vec
 
 fn source_name(s: &str) -> &str {
     match s {
+        "tidal" => "TIDAL Lossless",
         "saavn" => "JioSaavn",
         "ytm" => "YouTube Music",
         "audius" => "Audius",
@@ -420,7 +423,7 @@ fn source_name(s: &str) -> &str {
         "jamendo" => "Jamendo",
         "openverse" => "Openverse",
         "ccmixter" => "ccMixter",
-        "deezer" | "itunes" => "Preview",
+        "deezer" | "itunes" => "Catalog",
         other => other,
     }
 }
@@ -955,6 +958,7 @@ pub fn web_keys_get(web: State<'_, WebState>) -> Keys {
 pub fn web_keys_set(web: State<'_, WebState>, keys: Keys) -> Res<()> {
     let json = serde_json::to_vec(&keys).map_err(|e| fail(e.to_string()))?;
     write_atomic(&web.keys_path, &json).map_err(|e| fail(format!("couldn't save: {e}")))?;
+    sono_core::tidal::set_custom_url(keys.tidal_url.as_deref());
     *web.keys.lock().unwrap() = keys;
     Ok(())
 }
@@ -1021,9 +1025,9 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
     blocking(move || {
         let web = app.state::<WebState>();
         let keys = web.keys.lock().unwrap().clone();
-        // a 30-second preview: download a full free copy, if a free library has one
+        // a metadata-only catalog entry: download a full copy if a source has one
         let Some(full) = full_version(&web, &track, &keys) else {
-            return Err(fail("no free library has this song in full, so Sono can't download it (it only plays a 30-second preview)"));
+            return Err(fail("no full copy of this song was found online"));
         };
         if !full.downloadable {
             return Err(fail("the artist only allows streaming this song, not downloading it"));
