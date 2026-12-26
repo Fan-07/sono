@@ -30,15 +30,15 @@ pub enum Kind {
     Catalog,
 }
 
-/// What a song plays as.
+/// What a song plays as (full tracks only; 30-second previews are disabled).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Playable {
     /// A file on this device.
     File(PathBuf),
     /// The whole song, from this web address.
     Full(String),
-    /// Only a 30-second preview, from this web address.
-    Preview(String),
+    /// No full copy is available (metadata only).
+    Unavailable,
 }
 
 /// Lyrics for a song: plain text, and when known, each line with the moment it's sung.
@@ -81,10 +81,10 @@ pub trait MusicSource: Send + Sync {
     /// What one of its songs plays as. Sources whose addresses expire or need a password
     /// store a placeholder in the song and turn it into an address here, at play time.
     fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
-        if t.stream.is_empty() {
-            return Err("this song has nothing to play".into());
+        if t.stream.is_empty() || t.preview {
+            return Err("no full copy available for this song".into());
         }
-        Ok(if t.preview { Playable::Preview(t.stream.clone()) } else { Playable::Full(t.stream.clone()) })
+        Ok(Playable::Full(t.stream.clone()))
     }
 
     /// The song's lyrics, if this source has them.
@@ -101,6 +101,9 @@ pub fn plain_query(want: &Want) -> String {
 
 // ---------------------------------------------------------------- the free libraries
 
+pub struct Tidal {
+    pub custom_url: Option<String>,
+}
 pub struct Saavn;
 pub struct YouTubeMusic;
 pub struct Audius;
@@ -112,6 +115,27 @@ pub struct Jamendo {
 }
 /// Deezer's catalog (with Apple's as its backup): who's who, and previews.
 pub struct Catalog;
+
+impl MusicSource for Tidal {
+    fn id(&self) -> &'static str {
+        "tidal"
+    }
+    fn name(&self) -> &'static str {
+        "TIDAL Lossless"
+    }
+    fn kind(&self) -> Kind {
+        Kind::Free
+    }
+    fn search(&self, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+        crate::tidal::search_songs_with(query, limit, self.custom_url.as_deref())
+    }
+    fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
+        if t.stream.is_empty() {
+            return Err("this song has nothing to play".into());
+        }
+        Ok(Playable::Full(crate::tidal::resolve_stream_with(&t.stream, self.custom_url.as_deref())?))
+    }
+}
 
 impl MusicSource for Saavn {
     fn id(&self) -> &'static str {
@@ -266,12 +290,9 @@ impl MusicSource for Catalog {
     fn find(&self, want: &Want) -> Result<Vec<WebTrack>, String> {
         Ok(crate::catalog::lookup(want).map(|(t, _)| vec![t]).unwrap_or_default())
     }
-    /// Deezer's preview addresses expire, so songs keep a placeholder until they play.
-    fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
-        if t.stream.is_empty() {
-            return Err("this song has no preview".into());
-        }
-        Ok(Playable::Preview(crate::catalog::resolve_stream(&t.stream)?))
+    /// Catalog entries carry metadata only; 30-second previews are never played.
+    fn resolve(&self, _t: &WebTrack) -> Result<Playable, String> {
+        Ok(Playable::Unavailable)
     }
 }
 
@@ -302,23 +323,25 @@ pub fn source_of(t: &WebTrack, keys: &Keys) -> Option<Box<dyn MusicSource>> {
     all_sources(keys).into_iter().find(|s| s.id() == id)
 }
 
-/// Turn a stored stream address into one to fetch now. Placeholders ("deezer-preview:…")
-/// become real addresses; anything else is already one.
+/// Turn a stored stream address into one to fetch now. Placeholders ("tidal:…")
+/// become real addresses; 30-second previews are rejected.
 pub fn resolve_url(url: &str) -> Result<String, String> {
+    if url.starts_with(crate::tidal::STREAM_PREFIX) {
+        return crate::tidal::resolve_stream(url);
+    }
     if url.starts_with(crate::catalog::PREVIEW_PREFIX) {
         return crate::catalog::resolve_stream(url);
     }
     Ok(url.to_string())
 }
 
-/// What a song plays as, best first: your own file, then a full free copy, then the song
-/// itself (in full when its library has it, else its preview).
+/// What a song plays as, best first: your own file, then a full free copy, else unavailable.
 pub fn choose(t: &WebTrack, own: Option<PathBuf>, full_copy: Option<&WebTrack>) -> Playable {
     if let Some(p) = own {
         return Playable::File(p);
     }
     let t = full_copy.filter(|f| !f.preview && !f.stream.is_empty()).unwrap_or(t);
-    if t.preview { Playable::Preview(t.stream.clone()) } else { Playable::Full(t.stream.clone()) }
+    if t.preview || t.stream.is_empty() { Playable::Unavailable } else { Playable::Full(t.stream.clone()) }
 }
 
 #[cfg(test)]
@@ -327,7 +350,7 @@ mod tests {
 
     #[test]
     fn sources_are_tried_yours_then_free_then_catalog() {
-        let keys = Keys { jamendo: Some(" k ".into()) };
+        let keys = Keys { jamendo: Some(" k ".into()), tidal_url: None };
         let ids: Vec<&str> = free_sources(&keys).iter().map(|s| s.id()).collect();
         assert_eq!(ids, ["saavn", "ytm", "audius", "openverse", "jamendo", "ccmixter", "archive"]);
         assert!(!free_sources(&Keys::default()).iter().any(|s| s.id() == "jamendo"), "no key, no Jamendo");
@@ -343,7 +366,7 @@ mod tests {
         let free = WebTrack { id: "audius:x".into(), source: "audius".into(), stream: "https://audius/x".into(), ..Default::default() };
         assert_eq!(choose(&preview, Some("/m/a.mp3".into()), Some(&free)), Playable::File("/m/a.mp3".into()));
         assert_eq!(choose(&preview, None, Some(&free)), Playable::Full("https://audius/x".into()));
-        assert_eq!(choose(&preview, None, None), Playable::Preview("deezer-preview:1".into()));
+        assert_eq!(choose(&preview, None, None), Playable::Unavailable);
         assert_eq!(source_of(&preview, &Keys::default()).map(|s| s.kind()), Some(Kind::Catalog));
         assert_eq!(source_of(&free, &Keys::default()).unwrap().resolve(&free), Ok(Playable::Full("https://audius/x".into())));
         assert_eq!(resolve_url("https://x/y.mp3").unwrap(), "https://x/y.mp3");

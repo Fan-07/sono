@@ -60,13 +60,16 @@ pub struct WebTrack {
     /// Your own copy of this song (a library song's id): it plays that file, in full,
     /// instead of the preview.
     pub mine: Option<String>,
+    /// Honest audio quality/format label (e.g. "FLAC", "320 kbps", "129 kbps").
+    pub quality: Option<String>,
 }
 
-/// Keys for sources that need one.
+/// Keys and optional server addresses for sources that support them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Keys {
     pub jamendo: Option<String>,
+    pub tidal_url: Option<String>,
 }
 
 const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
@@ -123,6 +126,18 @@ pub fn download_with_meta(url: &str, title: Option<&str>, artist: Option<&str>, 
     }
     if let Some(video_id) = url.strip_prefix(crate::ytm::STREAM_PREFIX) {
         return crate::ytm::fetch_to_with_meta(video_id, title, artist, duration, to);
+    }
+    if url.starts_with(crate::tidal::STREAM_PREFIX) {
+        let resolved = crate::tidal::resolve_stream(url)?;
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("couldn't make {} ({e})", dir.display()))?;
+        }
+        let tmp = to.with_extension("part");
+        if crate::net::download(&resolved, &tmp, UA).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("couldn't download that lossless track".into());
+        }
+        return std::fs::rename(&tmp, to).map_err(|e| format!("couldn't save the song ({e})"));
     }
     let url = &crate::sources::resolve_url(url)?;
     if let Some(dir) = to.parent() {
@@ -624,6 +639,8 @@ pub fn ccmixter_search(query: &str, limit: usize) -> Result<Vec<WebTrack>, Strin
 /// newer Sono is on even when the interface's saved choice predates it).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Sources {
+    #[serde(default)]
+    pub tidal: bool,
     #[serde(default = "yes")]
     pub saavn: bool,
     #[serde(default = "yes")]
@@ -652,7 +669,7 @@ impl Default for Sources {
 
 impl Sources {
     pub fn all() -> Sources {
-        Sources { saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
+        Sources { tidal: false, saavn: true, ytm: true, audius: true, archive: true, jamendo: true, openverse: true, ccmixter: true }
     }
 }
 
@@ -685,6 +702,10 @@ fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<Liv
     let mut jobs: Vec<LiveJob> = Vec::new();
     // who's who: real artists, their real songs and how popular they are
     jobs.push(("Catalog", Box::new(move || crate::catalog::search(query).map(|f| (f.tracks, f.artists)))));
+    if sources.tidal {
+        let custom = keys.tidal_url.clone();
+        jobs.push(("TIDAL Lossless", Box::new(move || crate::tidal::search_songs_with(query, 15, custom.as_deref()).map(|t| (t, Vec::new())))));
+    }
     if sources.saavn {
         jobs.push(("JioSaavn", Box::new(move || crate::saavn::search_songs(query, 25).map(|t| (t, Vec::new())))));
     }
@@ -1352,7 +1373,13 @@ pub fn file_name_for(t: &WebTrack) -> String {
     let clean = clean.trim().trim_matches('.').to_string();
     let clean: String = clean.chars().take(150).collect();
     // Apple's previews, JioSaavn, and YouTube Music streams are AAC in an MP4 box; everything else is MP3
-    let ext = if t.source == "itunes" || t.source == "ytm" || t.source == "saavn" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a") || u.ends_with(".mp4")) { "m4a" } else { "mp3" };
+    let ext = if t.source == "tidal" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".flac")) {
+        "flac"
+    } else if t.source == "itunes" || t.source == "ytm" || t.source == "saavn" || t.stream.split('?').next().is_some_and(|u| u.ends_with(".m4a") || u.ends_with(".mp4")) {
+        "m4a"
+    } else {
+        "mp3"
+    };
     format!("{}.{ext}", if clean.is_empty() { "song" } else { &clean })
 }
 

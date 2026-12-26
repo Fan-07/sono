@@ -669,6 +669,7 @@ pub struct AlbumHit {
 /// The one result shown big at the top.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+#[allow(clippy::large_enum_variant)]
 pub enum Top {
     Artist(ArtistHit),
     Song(WebTrack),

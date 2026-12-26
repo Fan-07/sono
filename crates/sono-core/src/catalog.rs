@@ -67,6 +67,7 @@ pub fn track(v: &Value) -> Option<WebTrack> {
     }
     let art = ["cover_xl", "cover_big", "cover_medium"].iter().map(|k| s(&v["album"][*k])).find(|u| u.starts_with("http"));
     let has_preview = s(&v["preview"]).starts_with("http");
+    let _ = has_preview;
     Some(WebTrack {
         id: format!("deezer:{id}"),
         source: "deezer".into(),
@@ -75,7 +76,7 @@ pub fn track(v: &Value) -> Option<WebTrack> {
         album: s(&v["album"]["title"]),
         duration: n(&v["duration"]),
         art,
-        stream: if has_preview { format!("{PREVIEW_PREFIX}{id}") } else { String::new() },
+        stream: String::new(),
         downloadable: false,
         license: None,
         page: Some(s(&v["link"])).filter(|l| l.starts_with("http")),
@@ -85,6 +86,7 @@ pub fn track(v: &Value) -> Option<WebTrack> {
         preview: true,
         canonical: true,
         mine: None,
+        quality: None,
     })
 }
 
@@ -190,14 +192,13 @@ fn ask(shared_path: &str, deezer_path: &str) -> Result<Value, String> {
 
 const ITUNES: &str = "https://itunes.apple.com";
 
-/// A song from Apple's catalog. Its preview link lasts, so it's used as it is.
+/// A song from Apple's catalog (metadata only; 30-second previews are never played).
 pub fn itunes_track(v: &Value) -> Option<WebTrack> {
     let id = s(&v["trackId"]);
     let title = s(&v["trackName"]);
     if id.is_empty() || title.is_empty() || s(&v["kind"]).as_str() != "song" {
         return None;
     }
-    let preview = s(&v["previewUrl"]);
     Some(WebTrack {
         id: format!("itunes:{id}"),
         source: "itunes".into(),
@@ -207,7 +208,7 @@ pub fn itunes_track(v: &Value) -> Option<WebTrack> {
         duration: n(&v["trackTimeMillis"]) / 1000.0,
         // the 100px cover, asked for at 600px
         art: Some(s(&v["artworkUrl100"]).replace("100x100bb", "600x600bb")).filter(|a| a.starts_with("http")),
-        stream: if preview.starts_with("http") { preview } else { String::new() },
+        stream: String::new(),
         page: Some(s(&v["trackViewUrl"])).filter(|l| l.starts_with("http")),
         genre: Some(s(&v["primaryGenreName"])).filter(|g| !g.is_empty()),
         preview: true,
@@ -291,15 +292,12 @@ pub fn artist_top(id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     Ok(tracks_of(&v))
 }
 
-/// Turn a preview placeholder into a link that works right now. Anything else is returned
-/// as it is.
+/// Catalog entries carry metadata only — 30-second preview links are disabled.
 pub fn resolve_stream(url: &str) -> Result<String, String> {
-    let Some(id) = url.strip_prefix(PREVIEW_PREFIX) else {
-        return Ok(url.to_string());
-    };
-    let v = deezer(&format!("/track/{}", enc(id)))?;
-    let p = s(&v["preview"]);
-    if p.starts_with("http") { Ok(p) } else { Err("this song has no preview".into()) }
+    if url.starts_with(PREVIEW_PREFIX) {
+        return Err("30-second previews are disabled; no full copy was found".into());
+    }
+    Ok(url.to_string())
 }
 
 /// A whole Spotify playlist or album, read by the shared index (Spotify's embed page,
@@ -602,7 +600,7 @@ mod tests {
         let t = track(&deezer_track_json()).unwrap();
         assert_eq!(t.id, "deezer:3135556");
         assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str()), ("Buddy Holly", "Weezer", "Weezer (Blue Album)"));
-        assert_eq!(t.stream, "deezer-preview:3135556", "previews are fetched fresh when played");
+        assert!(t.stream.is_empty(), "30-second preview URLs are disabled");
         assert!(t.preview && t.canonical && !t.downloadable);
         assert_eq!(t.plays, Some(812345));
         assert_eq!(t.duration, 159.0);
@@ -631,7 +629,7 @@ mod tests {
         assert_eq!(t.id, "itunes:1440857781");
         assert_eq!((t.title.as_str(), t.artist.as_str()), ("Across the Sea", "hadashi"));
         assert!((t.duration - 200.56).abs() < 0.01);
-        assert_eq!(t.stream, "https://audio-ssl.itunes.apple.com/x/preview.m4a", "apple's previews last: used as they are");
+        assert!(t.stream.is_empty(), "30-second preview URLs are disabled");
         assert!(t.preview && t.canonical && !t.downloadable);
         assert_eq!(t.art.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/x/600x600bb.jpg"));
         assert!(itunes_track(&serde_json::json!({"kind": "music-video", "trackId": 1, "trackName": "x"})).is_none());

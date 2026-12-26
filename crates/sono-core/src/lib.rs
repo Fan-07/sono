@@ -35,6 +35,7 @@ pub mod online;
 pub mod catalog;
 pub mod sources;
 pub mod saavn;
+pub mod tidal;
 pub mod ytm;
 pub mod lyrics;
 pub mod search;
