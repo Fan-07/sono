@@ -130,6 +130,11 @@ adb("input", "keyevent", "KEYCODE_WAKEUP")
 adb("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", str(song), "-t", "audio/mpeg", "--grant-read-uri-permission", "-n", MAIN)
 check("the song with a cover plays", wait_state(3, 40), state())
 
+# (reading what's on screen waits for it to stop moving, and nothing here does while music
+# plays: so pause to look for things)
+adb("cmd", "media_session", "dispatch", "pause")
+check("it pauses", wait_state(2), state())
+
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
 for button, name in (("Add player", "player"), ("Add cover", "cover")):
@@ -144,27 +149,37 @@ for button, name in (("Add player", "player"), ("Add cover", "cover")):
     shot(f"ask-{name}")
     tap("Add to home screen|Add automatically|Add", f"the home screen asks to add the {name}")
 adb("input", "keyevent", "KEYCODE_HOME")
-time.sleep(12)
+time.sleep(3)
 show("settings", "ask-player", "ask-cover")
-placed = [l for l in adb("dumpsys", "appwidget").splitlines() if "provider=" in l.lower() and f"{PKG}/" in l]
-print("\n".join(placed)[:2000])
-title = find("Wave Test", 15)
+check("the widget shows the last song", find("Wave Test", 15) is not None)
+shot("home-paused")
+button = find("Play", 10)
+if not button:
+    shot("stuck")
+    show("home-paused", "stuck")
+    check("the widget has a play button", False)
+    sys.exit(1)
+
+
+def press():
+    adb("input", "tap", str(button[2]), str(button[3]))
+
+
+# 2. their buttons, Sono running
+press()
+check("play on the widget plays", wait_state(3), state())
+check("without opening Sono", f"{PKG}/" not in adb("dumpsys window | grep mCurrentFocus"))
+time.sleep(14)  # long enough for a wave as loud as the music
 for i in range(3):
     shot(f"home-{i}")
     time.sleep(0.2)
-show("home-0", "home-1", "home-2")
-check("the widget shows the song that's on", title is not None)
+show("home-paused", "home-0", "home-1", "home-2")
 check("the wave in the widgets moves", moved("home-0", "home-1", "iw:ih*0.85:0:ih*0.08") + moved("home-1", "home-2", "iw:ih*0.85:0:ih*0.08") > 0.15)
-
-# 2. their buttons, Sono running
-tap("Pause", "the widget has a pause button")
+press()
 check("pause on the widget pauses", wait_state(2), state())
 check("and the widget says so", find("Play", 10) is not None)
-shot("home-paused")
-tap("Play", "the widget has a play button")
-check("play on the widget plays", wait_state(3), state())
-top = [n for n in screen() if n[0] == PKG and "Library" in n[1]]
-check("without opening Sono", not top)
+press()
+check("and plays again", wait_state(3), state())
 
 # 3. Android's own player: notification shade and lock screen
 adb("cmd", "statusbar", "expand-notifications")
@@ -188,8 +203,8 @@ time.sleep(2)
 # 4. Sono gone (Android tidied it up): the button still gets the music going
 adb("input", "keyevent", "KEYCODE_HOME")
 time.sleep(1)
-tap("Pause", "the pause button is still there")
-wait_state(2)
+press()
+check("pause before Android tidies up", wait_state(2), state())
 time.sleep(2)
 pid = adb("pidof", PKG).strip()
 for _ in range(20): # (Android only lets go of it once it's been in the background for a bit)
@@ -203,13 +218,13 @@ if adb("pidof", PKG).strip() == pid:
 else:
     shot("home-gone")
     check("the last song stays on the widget when Sono isn't running", find("Wave Test", 10) is not None)
-    tap("Play", "the play button is still there")
+    press()
     ok = wait_state(3, 40)
     if not ok:
         shot("home-gone-tapped")
     check("play on the widget starts Sono and carries on with the song", ok, state())
 shot("end")
-show("home-paused", "lock-0", "lock-1", "end")
+show("lock-0", "lock-1", "end")
 
 crash = run("adb", "logcat", "-d", "-b", "crash")
 check("no crashes with widgets", PKG not in crash, crash[-1500:])
