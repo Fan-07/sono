@@ -87,10 +87,18 @@ async function deezer(path: string): Promise<any> {
   throw new Error("deezer busy");
 }
 
-async function cached(key: string, make: () => Promise<unknown>): Promise<unknown> {
+// Deezer now and then answers a search with an empty list when it's busy: ask once more
+async function deezerSearch(path: string): Promise<any> {
+  const v = await deezer(path);
+  return v.data?.length ? v : await deezer(path);
+}
+
+// `good`: whether an answer is worth keeping for a day
+async function cached(key: string, make: () => Promise<unknown>, good: (payload: any) => boolean = () => true): Promise<unknown> {
   const { data } = await db.from("lookup_cache").select("payload, created_at").eq("key", key).maybeSingle();
   if (data && Date.now() - new Date(data.created_at).getTime() < DAY) return data.payload;
   const payload = await make();
+  if (!good(payload)) return payload;
   await db.from("lookup_cache").upsert({ key, payload, created_at: new Date().toISOString() });
   if (Math.random() < 0.02) await db.rpc("sono_tidy");
   return payload;
@@ -121,7 +129,17 @@ const artistRow = (r: any) => ({ id: r.mbid, mbid: r.mbid, name: r.aka ?? r.name
 
 async function indexed(q: string) {
   const [t, a] = await Promise.all([db.rpc("sono_search_tracks", { q, max: 20 }), db.rpc("sono_search_artists", { q, max: 20 })]);
-  return { tracks: (t.data ?? []).map(fromRow), artists: (a.data ?? []).map(artistRow) };
+  const artists = (a.data ?? []).map(artistRow);
+  let tracks = (t.data ?? []).map(fromRow);
+  // an artist's name: their most played songs, not whichever have the shortest titles
+  const who = meant(q, artists);
+  const id = who && artists.find((x: any) => x.name === who)?.mbid;
+  if (id) {
+    const top = (await artistTop(id, 20)).data;
+    const have = new Set(top.map((x: any) => x.id));
+    tracks = [...top, ...tracks.filter((x: any) => !have.has(x.id) && fold(x.artist.name) !== fold(who))];
+  }
+  return { tracks, artists };
 }
 
 // edits to get from one word to another, swapped neighbours counting once
@@ -151,12 +169,12 @@ function meant(q: string, artists: any[]): string | null {
 }
 
 async function search(q: string, strict: boolean) {
-  const key = (strict ? "strict:" : "find:") + q.toLowerCase().trim();
+  const key = (strict ? "strict2:" : "find2:") + q.toLowerCase().trim();
   if (strict) {
     return await cached(key, async () => {
-      const t = await deezer(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
+      const t = await deezerSearch(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
       return { tracks: { data: (t.data ?? []).map(slimTrack).filter(Boolean) } };
-    });
+    }, (p) => p.tracks.data.length > 0);
   }
   const known = indexed(q).catch(() => ({ tracks: [], artists: [] }));
   try {
@@ -165,9 +183,9 @@ async function search(q: string, strict: boolean) {
       // both what was typed and who it probably means
       const who = meant(q, own.artists) ?? q;
       const [a, t, w] = await Promise.all([
-        deezer(`/search/artist?q=${encodeURIComponent(q)}&limit=6`),
-        deezer(`/search/track?q=${encodeURIComponent(q)}&limit=30`),
-        fold(who) === fold(q) ? { data: [] } : deezer(`/search/artist?q=${encodeURIComponent(who)}&limit=3`),
+        deezerSearch(`/search/artist?q=${encodeURIComponent(q)}&limit=6`),
+        deezerSearch(`/search/track?q=${encodeURIComponent(q)}&limit=30`),
+        fold(who) === fold(q) ? { data: [] } : deezerSearch(`/search/artist?q=${encodeURIComponent(who)}&limit=3`),
       ]);
       const seen = new Set<number>();
       const artists = [...(w.data ?? []), ...(a.data ?? [])].map(slimArtist).filter((x: any) => x && !seen.has(x.id) && seen.add(x.id));
@@ -183,7 +201,8 @@ async function search(q: string, strict: boolean) {
       artists.push(...own.artists.slice(0, 6).filter((x: any) => !names.has(fold(x.name))));
       tracks.push(...own.tracks);
       return { artists: { data: artists }, tracks: { data: tracks } };
-    });
+      // (without a single song from Deezer, it was having a bad moment)
+    }, (p) => p.tracks.data.some((x: any) => !x.mbid));
   } catch (_) {
     // Deezer unreachable: the index answers alone
     const own = await known;
@@ -192,7 +211,7 @@ async function search(q: string, strict: boolean) {
   }
 }
 
-async function artistTop(id: string, limit: number) {
+async function artistTop(id: string, limit: number): Promise<any> {
   if (/^[0-9a-f-]{36}$/.test(id)) {
     const { data } = await db.from("catalog_tracks").select("*").eq("artist_mbid", id).order("listens", { ascending: false }).limit(limit);
     return { data: (data ?? []).map(fromRow) };
@@ -200,7 +219,7 @@ async function artistTop(id: string, limit: number) {
   return await cached(`artist:${id}:${limit}`, async () => {
     const v = await deezer(`/artist/${encodeURIComponent(id)}/top?limit=${limit}`);
     return { data: (v.data ?? []).map(slimTrack).filter(Boolean) };
-  });
+  }, (p) => p.data.length > 0);
 }
 
 async function byIsrc(code: string) {
