@@ -23,7 +23,7 @@ separate one streams the audio.
 | **Catalog**: real artists (with fan counts), songs (with popularity ranks and ISRC codes), albums, covers, 30-second previews | [Deezer's public API](https://developers.deezer.com): free, no key. Spotify's own API was ruled out: since February 2026 it needs the app owner to have Premium, and it dropped popularity numbers. |
 | **Audio** | only the free libraries, as before (Audius, Internet Archive, Openverse, ccMixter, Jamendo). A catalog song with no free copy plays its 30-second preview. |
 | **Built-in list** | the ~1,300 most listened-to artists (`crates/sono-core/data/artists.tsv`, from ListenBrainz, CC0), so the right famous artist is on top before anything has answered. |
-| **Shared index** (optional) | a Supabase project: up to 50,000 artists and their best-known songs, works out misspelled names, reads whole Spotify playlists, holds transfer codes. Sono works without it and asks Deezer directly. |
+| **Shared index** (optional) | a Supabase project: 20,000 artists or more and 800,000 of their songs, works out misspelled names, reads whole Spotify playlists, holds transfer codes. Sono works without it and asks Deezer directly. |
 
 Code: `crates/sono-core/src/catalog.rs` (catalog, matching), `search.rs` (ranking),
 `online.rs` (libraries, playlist reading), `app/src-tauri/src/web.rs` (import),
@@ -111,10 +111,13 @@ Names, albums, lengths and listen counts come from MusicBrainz and ListenBrainz,
 is free to copy (CC0). Deezer is only asked live, and its answers are kept for a day.
 
 It fills itself: every minute a timer in the database calls the function's `/crawl`, which
-takes the 60 most listened-to artists it hasn't done yet, stores their best-known songs (60
-for the biggest names, 3 for the smallest) and adds the artists similar to them. It stops at
-50,000 artists or 350 MB, whichever comes first, then refreshes artists older than a month.
-Both limits are in the `crawl_settings` table. To stop it: `select cron.unschedule('sono-crawl')`.
+takes the most listened-to artists it hasn't done yet, stores their best-known songs (up to
+120 for the biggest names, 18 for the smallest). When few are left to do, it adds the artists
+similar to them. It stops at
+20,000 artists and 800,000 songs (more artists if theirs aren't enough), or 350 MB, whichever
+comes first, then refreshes artists older than a month.
+The targets are at the top of the function's filling part; the hard limits (artists and size)
+are in the `crawl_settings` table. To stop it: `select cron.unschedule('sono-crawl')`.
 
 | limit (free plan) | what it means here |
 |---|---|
@@ -143,7 +146,7 @@ update crawl_settings set url = 'https://kjrheuckrmdpugruigon.supabase.co/functi
 
 Filling needs the secret `LISTENBRAINZ_TOKEN`: the token of a free ListenBrainz account
 (listenbrainz.org/settings). Without it nothing is fetched. It asks at most once a second,
-as ListenBrainz wants, so 50,000 artists take about a day and a half.
+as ListenBrainz wants, so filling it takes most of a day.
 
 Spotify playlist reading uses the Edge Function secrets `SPOTIFY_CLIENT_ID` and
 `SPOTIFY_CLIENT_SECRET` (client credentials). If Spotify refuses (it now wants the app

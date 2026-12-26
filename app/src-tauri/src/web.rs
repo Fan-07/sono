@@ -1030,6 +1030,18 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
     .await
 }
 
+/// An album's page: all of its songs, in the album's order. `tracks` are the ones the
+/// search found.
+#[tauri::command]
+pub async fn web_album(app: AppHandle, title: String, artist: String, tracks: Vec<WebTrack>) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        let all = sono_core::catalog::album_songs(&title, &artist, &tracks).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &all);
+        Ok(upgraded(&app, all))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn web_suggest(app: AppHandle, taste: Vec<String>) -> Res<Found> {
     blocking(move || {

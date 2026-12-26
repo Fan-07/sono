@@ -77,6 +77,8 @@ export const webapi = {
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  /** All of an album's songs, in its order (a search only finds some of them). */
+  album: (al: AlbumHit) => invoke<WebTrack[]>("web_album", { title: al.title, artist: al.artist, tracks: al.tracks }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
   topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
   history: () => invoke<SearchEntry[]>("search_history"),

@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::online::{WebTrack, enc};
-use crate::search::{ArtistHit, Close, Query, meant, squash};
+use crate::search::{ArtistHit, Query, also_ask, meant, squash};
 
 /// Sono's shared index (see the `supabase/` folder in the repository).
 pub const SHARED: &str = "https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog";
@@ -230,6 +230,14 @@ static ITUNES_LAST: Mutex<Option<Instant>> = Mutex::new(None);
 const ITUNES_GAP: Duration = Duration::from_millis(3000);
 
 fn itunes_songs(term: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    Ok(itunes_list(&itunes(&format!("/search?term={}&entity=song&media=music&limit={limit}", enc(term)))?))
+}
+
+fn itunes_list(v: &Value) -> Vec<WebTrack> {
+    v["results"].as_array().map(|a| a.iter().filter_map(itunes_track).collect()).unwrap_or_default()
+}
+
+fn itunes(path_and_query: &str) -> Result<Value, String> {
     {
         let mut last = ITUNES_LAST.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = *last {
@@ -240,10 +248,8 @@ fn itunes_songs(term: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
         }
         *last = Some(Instant::now());
     }
-    let url = format!("{ITUNES}/search?term={}&entity=song&media=music&limit={limit}", enc(term));
-    let body = crate::net::get_within(&url, &["Accept: application/json"], UA, Duration::from_secs(10))?;
-    let v: Value = serde_json::from_slice(&body).map_err(|_| "the backup catalog answered with something unexpected".to_string())?;
-    Ok(v["results"].as_array().map(|a| a.iter().filter_map(itunes_track).collect()).unwrap_or_default())
+    let body = crate::net::get_within(&format!("{ITUNES}{path_and_query}"), &["Accept: application/json"], UA, Duration::from_secs(10))?;
+    serde_json::from_slice(&body).map_err(|_| "the backup catalog answered with something unexpected".to_string())
 }
 
 // ---------------------------------------------------------------- what the app uses
@@ -262,6 +268,38 @@ pub fn search(query: &str) -> Result<Found, String> {
     if q.is_empty() {
         return Ok(Found::default());
     }
+    // a famous name with a typo in it, or without its "The", is asked for as it's really
+    // spelled too, at the same time: what was typed may still be a song
+    let typed = Query { typing: false, ..Query::new(q) };
+    let known = crate::known::like(&typed);
+    let guess = also_ask(&typed, &known, &[]);
+    let (found, guessed) = std::thread::scope(|sc| {
+        let g = guess.as_deref().map(|name| sc.spawn(move || ask_places(name)));
+        (ask_places(q), g.and_then(|g| g.join().ok()))
+    });
+    let mut found = match (found, &guessed) {
+        (Ok(f), _) => f,
+        (Err(_), Some(Ok(_))) => Found::default(),
+        (Err(e), _) => return Err(e),
+    };
+    // the answer may know better who it was
+    let who: Vec<ArtistHit> = found.artists.iter().chain(&known).cloned().collect();
+    let more = match also_ask(&typed, &who, &found.tracks) {
+        Some(name) if guess.as_ref() != Some(&name) => ask_places(&name).ok(),
+        Some(_) => guessed.and_then(Result::ok),
+        None => None,
+    };
+    if let Some(m) = more {
+        let mut artists = m.artists;
+        artists.extend(std::mem::take(&mut found.artists).into_iter().filter(|a| a.id.is_none() || !artists.iter().any(|b| b.id == a.id)).collect::<Vec<_>>());
+        let mut tracks = m.tracks;
+        tracks.extend(std::mem::take(&mut found.tracks).into_iter().filter(|t| !tracks.iter().any(|u| u.id == t.id)).collect::<Vec<_>>());
+        found = Found { artists, tracks };
+    }
+    Ok(found)
+}
+
+fn ask_places(q: &str) -> Result<Found, String> {
     first_with_songs(&[
         &|| {
             shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3))
@@ -298,13 +336,6 @@ fn first_with_songs(places: &[&dyn Fn() -> Result<Found, String>]) -> Result<Fou
 }
 
 fn search_deezer(q: &str) -> Result<Found, String> {
-    // a famous name with a typo in it is asked for the way it's spelled
-    let typed = Query { typing: false, ..Query::new(q) };
-    let known = crate::known::like(&typed);
-    let q = match meant(&typed, &known) {
-        Some((a, Close::Typo)) => a.name.as_str(),
-        _ => q,
-    };
     let (artists, tracks) = std::thread::scope(|sc| {
         // who's who matters most: asked twice before giving up
         let who = format!("/search/artist?q={}&limit=6", enc(q));
@@ -368,6 +399,144 @@ pub fn artist_top(id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let id = id.strip_prefix("deezer:").unwrap_or(id);
     let v = ask(&format!("/artist?id={}&limit={limit}", enc(id)), &format!("/artist/{}/top?limit={limit}", enc(id)))?;
     Ok(tracks_of(&v))
+}
+
+/// Every song of an album, in the album's own order. A search only brings back some of an
+/// album's songs: `known` are those, used to find the album and to be sure it's the right
+/// one. Their free full copies are kept.
+pub fn album_songs(title: &str, artist: &str, known: &[WebTrack]) -> Result<Vec<WebTrack>, String> {
+    // concerts and uploads aren't in the catalog: what was found is what there is
+    if !known.is_empty() && !known.iter().any(|t| t.canonical) {
+        return Ok(known.to_vec());
+    }
+    let full = match album_on_deezer(title, artist, known) {
+        Ok(Some(full)) => full,
+        no => match album_on_itunes(title, artist, known) {
+            Ok(Some(full)) => full,
+            Ok(None) => return Err("the catalog doesn't list this album".into()),
+            Err(e) => return Err(no.err().unwrap_or(e)),
+        },
+    };
+    Ok(with_known(full, known))
+}
+
+/// The album's list, with the copies already found put in their places.
+fn with_known(full: Vec<WebTrack>, known: &[WebTrack]) -> Vec<WebTrack> {
+    full.into_iter()
+        .map(|t| {
+            let key = crate::search::same_song_key(&t.title, &t.artist);
+            let near = |k: &&WebTrack| k.duration <= 0.0 || t.duration <= 0.0 || (k.duration - t.duration).abs() <= 30.0;
+            match known.iter().filter(|k| !k.preview && !k.stream.is_empty() && crate::search::same_song_key(&k.title, &k.artist) == key).find(near) {
+                Some(k) => WebTrack { album: t.album.clone(), ..adopt(&t, k.clone()) },
+                None => t,
+            }
+        })
+        .collect()
+}
+
+/// How many of the songs already found are on this list.
+fn shared_songs(list: &[WebTrack], known: &[WebTrack]) -> usize {
+    let on: std::collections::HashSet<String> = list.iter().map(|t| squash(&crate::online::norm(&t.title))).collect();
+    known.iter().filter(|k| on.contains(&squash(&crate::online::norm(&k.title)))).count()
+}
+
+/// Albums a search by name found, the likely ones first: the same name, then names that
+/// only add something to it ("Weezer" is "Weezer (Blue Album)"), by the same artist.
+fn likely_albums(found: Vec<(String, String, String)>, title: &str, artist: &str) -> Vec<(String, bool)> {
+    let (want, who) = (squash(title), squash(&primary_artist(artist)));
+    let mut out: Vec<(String, bool)> = found
+        .into_iter()
+        .filter(|(_, _, by)| squash(&primary_artist(by)) == who || squash(by) == squash(artist))
+        .filter_map(|(id, name, _)| {
+            let name = squash(&name);
+            let same = name == want;
+            (same || (!want.is_empty() && (name.starts_with(&want) || want.starts_with(&name)))).then_some((id, same))
+        })
+        .collect();
+    out.sort_by_key(|(_, same)| !same);
+    out.truncate(4);
+    out
+}
+
+/// The likely album that has the most of the songs already found. One whose name isn't
+/// quite the same has to have at least half of them.
+fn best_album(likely: Vec<(String, bool)>, known: &[WebTrack], get: impl Fn(&str) -> Result<Vec<WebTrack>, String>) -> Result<Option<Vec<WebTrack>>, String> {
+    let mut best: Option<(usize, Vec<WebTrack>)> = None;
+    let mut error = None;
+    for (id, same) in likely {
+        let list = match get(&id) {
+            Ok(l) if !l.is_empty() => l,
+            Ok(_) => continue,
+            Err(e) => {
+                error = Some(e);
+                continue;
+            }
+        };
+        let n = shared_songs(&list, known);
+        if n == known.len() && same {
+            return Ok(Some(list));
+        }
+        let enough = if same { n > 0 || known.is_empty() } else { n > 0 && n * 2 >= known.len() };
+        if enough && best.as_ref().is_none_or(|(b, _)| n > *b) {
+            best = Some((n, list));
+        }
+    }
+    match (best, error) {
+        (Some((_, l)), _) => Ok(Some(l)),
+        (None, Some(e)) => Err(e),
+        (None, None) => Ok(None),
+    }
+}
+
+fn album_on_deezer(title: &str, artist: &str, known: &[WebTrack]) -> Result<Option<Vec<WebTrack>>, String> {
+    // a song found on Deezer knows exactly which album it's on
+    if let Some(id) = known.iter().find_map(|t| t.id.strip_prefix("deezer:"))
+        && let Ok(v) = deezer(&format!("/track/{}", enc(id)))
+        && squash(&s(&v["album"]["title"])) == squash(title)
+        && let Ok(list) = deezer_album(&s(&v["album"]["id"]))
+        && !list.is_empty()
+    {
+        return Ok(Some(list));
+    }
+    // (plain words: `artist:"…" album:"…"` often finds nothing at all)
+    let v = deezer(&format!("/search/album?q={}&limit=25", enc(&format!("{} {title}", primary_artist(artist)))))?;
+    let found = v["data"].as_array().map(|a| a.iter().map(|x| (s(&x["id"]), s(&x["title"]), s(&x["artist"]["name"]))).collect()).unwrap_or_default();
+    best_album(likely_albums(found, title, artist), known, deezer_album)
+}
+
+fn deezer_album(id: &str) -> Result<Vec<WebTrack>, String> {
+    let about = deezer(&format!("/album/{}", enc(id)))?;
+    let songs = deezer(&format!("/album/{}/tracks?limit=500", enc(id)))?;
+    Ok(album_tracks(&about, &songs))
+}
+
+/// An album's songs. The list leaves out the album's own name and cover, which each song
+/// needs; songs Deezer doesn't play in this country are on the album all the same.
+fn album_tracks(about: &Value, songs: &Value) -> Vec<WebTrack> {
+    songs["data"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| {
+                    let mut v = v.clone();
+                    v["album"] = about.clone();
+                    v["readable"] = Value::Bool(true);
+                    track(&v)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn album_on_itunes(title: &str, artist: &str, known: &[WebTrack]) -> Result<Option<Vec<WebTrack>>, String> {
+    let v = itunes(&format!("/search?term={}&entity=album&media=music&limit=15", enc(&format!("{} {title}", primary_artist(artist)))))?;
+    let found = v["results"]
+        .as_array()
+        .map(|a| a.iter().map(|x| (s(&x["collectionId"]), s(&x["collectionName"]), s(&x["artistName"]))).collect())
+        .unwrap_or_default();
+    // (Apple allows few requests: only the two likeliest)
+    let likely = likely_albums(found, title, artist).into_iter().take(2).collect();
+    best_album(likely, known, |id| Ok(itunes_list(&itunes(&format!("/lookup?id={}&entity=song&limit=200", enc(id)))?)))
 }
 
 /// Catalog entries carry metadata only — 30-second preview links are disabled.
@@ -825,5 +994,45 @@ mod tests {
     #[test]
     fn resolving_leaves_ordinary_links_alone() {
         assert_eq!(resolve_stream("https://x/y.mp3").unwrap(), "https://x/y.mp3");
+    }
+
+    fn on_album(titles: &[&str]) -> Vec<WebTrack> {
+        titles.iter().enumerate().map(|(i, t)| WebTrack { id: format!("deezer:{i}"), title: t.to_string(), artist: "Weezer".into(), duration: 180.0, preview: true, canonical: true, ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn an_album_has_all_its_songs_in_order() {
+        let about = serde_json::json!({"id": 287798, "title": "Pinkerton", "cover_xl": "https://x/cover.jpg"});
+        let songs = serde_json::json!({"data": [
+            {"id": 1, "title": "Tired Of Sex", "duration": 181, "readable": false, "artist": {"name": "Weezer"}},
+            {"id": 2, "title": "Getchoo", "duration": 172, "readable": true, "artist": {"name": "Weezer"}},
+        ]});
+        let list = album_tracks(&about, &songs);
+        assert_eq!(list.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Tired Of Sex", "Getchoo"], "also the one not played here");
+        assert!(list.iter().all(|t| t.album == "Pinkerton" && t.art.as_deref() == Some("https://x/cover.jpg")));
+    }
+
+    #[test]
+    fn a_free_copy_keeps_its_place_on_the_album() {
+        let free = WebTrack { id: "audius:9".into(), stream: "https://a/9".into(), title: "el scorcho".into(), artist: "Weezer".into(), duration: 181.0, ..Default::default() };
+        let list = with_known(on_album(&["Tired of Sex", "El Scorcho", "Butterfly"]), &[free]);
+        assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["deezer:0", "audius:9", "deezer:2"]);
+        assert_eq!(list[1].title, "El Scorcho");
+    }
+
+    #[test]
+    fn the_right_album_is_the_one_with_the_songs() {
+        let found = |v: &[(&str, &str, &str)]| v.iter().map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())).collect::<Vec<_>>();
+        let likely = likely_albums(
+            found(&[("1", "Weezer (Green Album)", "Weezer"), ("2", "Weezer (Blue Album)", "Weezer"), ("3", "Weezer", "Molotov Cocktail Piano"), ("4", "Pinkerton", "Weezer")]),
+            "Weezer",
+            "Weezer",
+        );
+        assert_eq!(likely.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+        let get = |id: &str| Ok(if id == "1" { on_album(&["Hash Pipe", "Photograph"]) } else { on_album(&["My Name Is Jonas", "Buddy Holly", "Holiday"]) });
+        let known = on_album(&["Buddy Holly", "Holiday"]);
+        assert_eq!(best_album(likely.clone(), &known, get).unwrap().unwrap().len(), 3);
+        // none of the songs are on it: not the album
+        assert_eq!(best_album(likely, &on_album(&["Beverly Hills"]), get).unwrap(), None);
     }
 }

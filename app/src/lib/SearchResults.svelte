@@ -84,16 +84,23 @@
         <div>
           <p class="kicker">Album</p>
           <h2 class="big">{p.album.title}</h2>
-          <p class="muted">{p.album.artist} · {p.album.tracks.length} songs</p>
-          <button class="btn" onclick={() => search.playSong(p.album.tracks, 0)}><Icon name="play" size={18} />Play</button>
-          <button class="btn tonal" onclick={() => web.downloadAll(p.album.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
+          <p class="muted">{p.album.artist}{p.tracks && !p.failed ? ` · ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          {#if p.tracks?.length}
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
+            <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
+          {/if}
         </div>
       </div>
-      <div class="list">
-        {#each p.album.tracks as t, i (t.id)}
-          <WebRow {t} onplay={() => search.playSong(p.album.tracks, i)} />
-        {/each}
-      </div>
+      {#if !p.tracks}
+        <div class="loading"><span class="spin"></span>Getting the whole album…</div>
+      {:else}
+        {#if p.failed}<p class="muted pad">Couldn't get the whole album just now. These are the songs your search found.</p>{/if}
+        <div class="list">
+          {#each p.tracks as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(p.tracks!, i)} />
+          {/each}
+        </div>
+      {/if}
     {/if}
   </div>
 {:else}
@@ -106,7 +113,8 @@
 
   {#if u.offline}
     <p class="warn">You're offline, so these are your own songs and ones you've played that are saved on this computer.</p>
-  {:else if u.failed.length && u.done}
+  {:else if u.failed.length && u.done && (u.failed.includes("Catalog") || !u.results.tracks.length)}
+    <!-- (one library being down isn't worth a warning while the others found plenty) -->
     <p class="warn">Couldn't reach {u.failed.join(" and ")} just now, so some songs may be missing.</p>
   {/if}
 
