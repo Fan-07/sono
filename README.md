@@ -30,6 +30,7 @@ On their end, Sono draws the song as a picture (time going right, pitch going up
 - **Direct full YouTube Music playback.** InnerTube now fetches and caches `visitorData` and `signatureTimestamp` and tries `VISIONOS` first, playing full AAC streams directly on desktop and mobile with no `yt-dlp` required (`yt-dlp` stays as a desktop backup).
 - **Optional TIDAL Lossless (FLAC).** Turn on the **TIDAL Lossless (FLAC)** toggle in Discover's Sources panel (off by default) — with an optional custom `hifi-api` proxy URL — to stream and download lossless `.flac` when available, falling back cleanly to JioSaavn 320 kbps AAC or YouTube Music.
 - **Your own songs always win first.** If a song is already in your library, your local file plays instead, tagged **Your library**. Playlists pick this up too, even for songs you add later.
+- **Songs run into each other.** When a song ends, the next one comes in the way that suits the two: under a fade-out, on the beat when the tempos match, right after a clean ending, or untouched when an album runs on. Turn it off in **Settings → Playback**.
 - **Lyrics.** The lyrics button on Listen shows the song's words, line by line as they're sung. Tap a line to jump there. They come from a `.lrc` file next to your song, or from [LRCLIB](https://lrclib.net), and are saved so they work offline.
 - How it fits together: [docs/sources.md](docs/sources.md).
 

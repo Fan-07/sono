@@ -22,6 +22,7 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - **Discover** downloads go into Sono, ready to play offline.
 - **Cipher** works the same: pick a song to look inside, or to hide a message in, and save the result wherever you like.
 - **Playing in the background** works like any music app: lock your phone and it keeps going. A "now playing" notification shows the song with previous / play-pause / next, and the same buttons are on the lock screen. Headphone and Bluetooth buttons work too.
+- **Other sounds**: Sono turns itself down under short ones (a direction, a notification) and fades out for calls and other apps. After a call it fades back in. After another app's sound it does too if that took under a minute; longer than that, press play when you want it back.
 - Sono **pauses by itself** for phone calls (and carries on after), when another app starts playing, and when you unplug your headphones.
 - The **back button** closes whatever's open (a menu, an album, a playlist), then goes back to the screen Sono opens on, and only then leaves Sono.
 - **Swipe the song sideways** (on Listen, or on the little player at the bottom of other screens) to skip to the next or previous one. **Long-press** any song for its menu.
