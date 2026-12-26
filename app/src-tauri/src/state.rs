@@ -377,7 +377,7 @@ pub fn hush(app: &AppHandle) -> u64 {
     let ticket = st.starts.begin();
     st.starts.if_current(ticket, || {
         if let Some(e) = st.engine_if_open() {
-            e.pause();
+            e.silence();
         }
         st.loading.store(true, Ordering::Relaxed);
     });
@@ -461,7 +461,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         // one opens (which, for an online song, can take a while): skipping should sound
         // like skipping. It's paused, not unloaded, in case nothing else can start.
         let hushed = st.starts.if_current(ticket, || {
-            engine.pause();
+            engine.silence();
             st.loading.store(true, Ordering::Relaxed);
         });
         if hushed.is_none() {
@@ -480,6 +480,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         }
         let prepared = match prepared {
             Ok(p) => {
+                engine.wait_open();
                 // swapped in only if nobody picked another song while this one opened
                 // (checked and loaded in one go: see `Starts`)
                 let mut p = Some(p);

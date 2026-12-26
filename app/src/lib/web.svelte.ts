@@ -83,9 +83,16 @@ class Web {
   /** Fetch what's still missing from downloaded playlists (after a restart, or offline). */
   async resumeDownloads() {
     const all = await webapi.offlineProgress().catch(() => [] as OfflineProgress[]);
-    this.offline = Object.fromEntries(all.map((p) => [p.id, p]));
+    this.offline = { ...this.offline, ...Object.fromEntries(all.map((p) => [p.id, p])) };
     if (!net.online) return;
     for (const p of all) if (p.done < p.total && !p.running) await webapi.downloadPlaylist(p.id).catch(() => {});
+  }
+
+  /** Count again how many of a playlist's songs are on this device. */
+  async count(id: string) {
+    const c = await webapi.playlistCount(id).catch(() => undefined);
+    if (c) this.offline = { ...this.offline, [id]: c };
+    return c;
   }
 
   /** Some of a playlist's songs were looked up: show them, and say how it went at the end. */
@@ -97,8 +104,9 @@ class Web {
     this.setPlaylists(all);
     const list = all?.find((x) => x.id === p.id);
     if (p.running || !list) return;
+    await this.count(p.id); // more were found: there may be more to download now
     if (p.total) app.say(importSummary(list.items));
-    if (this.thenDownload.delete(p.id) && !list.offline) this.toggleDownload(list);
+    if (this.thenDownload.delete(p.id) && !list.offline) this.downloadList(list);
   }
 
   /** Show a playlist (it lives in Library). */
@@ -108,21 +116,26 @@ class Web {
     app.screen = "library";
   }
 
-  /** Download a whole playlist, or remove its download. */
-  async toggleDownload(p: Playlist) {
-    if (p.offline) {
-      this.setPlaylists(await app.run(webapi.undownloadPlaylist(p.id)));
-      const { [p.id]: _, ...rest } = this.offline;
-      this.offline = rest;
-      app.say("Download removed: it plays online again");
-    } else {
-      this.offline = { ...this.offline, [p.id]: { id: p.id, done: 0, total: 0, failed: 0, none: 0, running: true } };
-      this.telling.add(p.id);
-      this.setPlaylists(await app.run(webapi.downloadPlaylist(p.id)));
-      // (offline: it's marked now, and downloads once the internet's back)
-      this.setPlaylists(await webapi.playlists().catch(() => undefined));
-      if (!net.online) this.offline = { ...this.offline, [p.id]: { ...this.offline[p.id], running: false } };
-    }
+  /** Download a playlist's songs that aren't on this device yet. */
+  async downloadList(p: Playlist) {
+    const had = this.offline[p.id] ?? { id: p.id, done: 0, total: 0, failed: 0, none: 0, local: 0 };
+    this.offline = { ...this.offline, [p.id]: { ...had, running: true } };
+    this.telling.add(p.id);
+    this.setPlaylists(await app.run(webapi.downloadPlaylist(p.id)));
+    // (offline: it's marked now, and downloads once the internet's back)
+    this.setPlaylists(await webapi.playlists().catch(() => undefined));
+    if (!net.online) this.offline = { ...this.offline, [p.id]: { ...this.offline[p.id], running: false } };
+  }
+
+  /** Remove a playlist's download. */
+  async undownload(p: Playlist) {
+    const all = await app.run(webapi.undownloadPlaylist(p.id));
+    if (!all) return;
+    this.telling.delete(p.id);
+    this.setPlaylists(all);
+    const c = await this.count(p.id);
+    const left = c ? c.done + c.local : 0;
+    app.say(left ? `Download removed. ${left} ${left === 1 ? "song is" : "songs are"} still in your library` : "Download removed: it plays online again");
   }
 
   /** Download many songs (search results, an album, an artist's songs). */

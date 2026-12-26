@@ -7,7 +7,7 @@
   import { app } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { web } from "../lib/web.svelte";
-  import { webapi, itemKind, importSummary, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { webapi, itemKind, importSummary, downloadState, sourceNames, type PItem, type Playlist } from "../lib/webapi";
   import { skin } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
@@ -16,6 +16,8 @@
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
   import { zoomTo } from "../lib/zoom";
+
+  import { untrack } from "svelte";
 
   let { page = false, query = "" }: { page?: boolean; query?: string } = $props();
 
@@ -50,9 +52,17 @@
   });
   const playingId = $derived(app.status.track?.id);
 
-  // a downloaded playlist's download: how far along it is
+  // how many of its songs are on this device, downloaded playlist or not
   const dl = $derived(open ? web.offline[open.id] : undefined);
-  const dlDone = $derived(!!open?.offline && !!dl && dl.done >= dl.total - dl.none);
+  const got = $derived(downloadState(dl));
+  $effect(() => {
+    // counted again when its songs or your library change, not while it downloads or looks
+    // songs up (those tell how far they are)
+    const id = open?.id;
+    void open?.items;
+    void app.library;
+    if (id && untrack(() => !web.offline[id]?.running && !web.importing)) web.count(id);
+  });
 
   // offline (or downloaded): which online songs here can play with no internet
   let ready = $state<Set<string> | null>(null);
@@ -168,7 +178,7 @@
           <h1>{open.name}</h1>
           {#if open.description}<div class="desc">{open.description}</div>{/if}
           <div class="faint">
-            {#if !looking && (stats.missing || stats.previews)}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{open.offline && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
+            {#if !looking && (stats.missing || stats.previews)}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{(open.offline || got.have) && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
           </div>
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
@@ -176,10 +186,20 @@
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
             {#if stats.online && (open.offline || !net.offlineMode)}
-              <button class="btn tonal" class:dl-on={open.offline} onclick={() => web.toggleDownload(open!)} title={open.offline ? "Downloaded: plays with no internet. Click to remove the download" : "Keep every song in full on this device, to play with no internet"}>
-                <Icon name={dlDone ? "check" : "save"} size={18} />
-                {#if !open.offline}Download{:else if dl && dl.done < dl.total - dl.none}{dl.running ? `Downloading ${dl.done} of ${dl.total - dl.none}` : `Downloaded ${dl.done} of ${dl.total - dl.none}`}{:else}Downloaded{/if}
-              </button>
+              {#if got.kind === "running"}
+                <button class="btn tonal dl-on" onclick={() => web.undownload(open!)} title="Click to stop, and remove the download"><Icon name="save" size={18} />{got.all ? `Downloading ${got.have} of ${got.all}` : "Downloading"}</button>
+              {:else if got.kind === "all"}
+                <button class="btn tonal dl-on" disabled={!open.offline} onclick={() => web.undownload(open!)} title={open.offline ? "Every song is on this device and plays with no internet. Click to remove the download" : "Every song is on this device already"}><Icon name="check" size={18} />Downloaded</button>
+              {:else}
+                {#if !net.offlineMode}
+                  <button class="btn tonal" onclick={() => web.downloadList(open!)} title={got.have ? `${got.have} of ${got.all} songs are on this device already: get the other ${got.all - got.have}` : "Keep every song in full on this device, to play with no internet"}>
+                    <Icon name="save" size={18} />{#if got.have}Download remaining<span class="have">{got.have} of {got.all} downloaded</span>{:else}Download{/if}
+                  </button>
+                {/if}
+                {#if open.offline}
+                  <button class="btn tonal" onclick={() => web.undownload(open!)} title="Delete this playlist's downloaded songs from this device"><Icon name="trash" size={18} />Remove download</button>
+                {/if}
+              {/if}
             {/if}
             {#if (stats.missing || stats.previews) && !net.offlineMode}
               <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
@@ -188,8 +208,8 @@
         </div>
       </header>
 
-      {#if open.offline && dl?.running && dl.total}
-        <div class="progress" title="Downloading {dl.done} of {dl.total}"><div class="fill" style="width:{(dl.done / dl.total) * 100}%"></div></div>
+      {#if got.kind === "running" && got.all}
+        <div class="progress" title="Downloading {got.have} of {got.all}"><div class="fill" style="width:{(got.have / got.all) * 100}%"></div></div>
       {/if}
       {#if looking && web.importing?.total}
         <div class="importing small"><span class="spin"></span>Finding songs: {web.importing.done} of {web.importing.total}. You can keep using Sono.</div>
@@ -381,6 +401,8 @@
   .pinfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .pinfo h1 { font-size: 38px; overflow-wrap: anywhere; }
   .desc { color: var(--ink-2); max-width: 560px; }
+  .have { font-weight: 400; opacity: 0.75; margin-left: 2px; }
+  .have::before { content: "· "; }
   .pbtns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 
   .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }

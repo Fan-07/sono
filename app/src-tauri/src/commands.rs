@@ -105,6 +105,7 @@ async fn rescan_with(app: AppHandle, change: impl FnOnce(&mut library::Library) 
         lib.scan();
         lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
         *st.library.lock().unwrap() = lib;
+        crate::web::note_library(&app);
         st.covers.lock().unwrap().clear();
         Ok(view(&st))
     })
@@ -297,6 +298,7 @@ fn write_songs(app: &AppHandle, ids: &[String], mut write: impl FnMut(&crate::ph
     lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
     let changed: Vec<Track> = lib.tracks_by_ids(ids).into_iter().cloned().collect();
     *st.library.lock().unwrap() = lib;
+    crate::web::note_library(app);
     writer.done(changed.iter().map(|t| t.path.clone()).collect());
     st.covers.lock().unwrap().clear();
     {

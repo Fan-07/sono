@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artistArtId, fame, importSummary, itemKind, parseTaste, searchDelay, squashName } from "./webapi";
+import { artistArtId, fame, importSummary, itemKind, parseTaste, searchDelay, squashName, downloadState } from "./webapi";
 
 describe("taste", () => {
   it("splits on commas, semicolons and lines, and drops blanks", () => {
@@ -57,5 +57,26 @@ describe("download summary", () => {
     expect(downloadSummary({ saved: 1, kept: 0, none: 1, failed: 2 })).toBe("1 downloaded, 1 has no free copy, 2 couldn't download right now (tried again next time)");
     expect(downloadSummary({ saved: 0, kept: 0, none: 5, failed: 0 })).toBe("None of these 5 songs have a free copy");
     expect(downloadSummary({ saved: 3, kept: 0, none: 0, failed: 0 })).toBe("3 downloaded");
+  });
+});
+
+describe("the download button", () => {
+  const p = (done: number, total: number, more = {}) => downloadState({ done, total, none: 0, local: 0, running: false, ...more });
+
+  it("offers a download when nothing is here", () => {
+    expect(downloadState(undefined).kind).toBe("none");
+    expect(p(0, 89).kind).toBe("none");
+  });
+  it("offers the rest when some songs are here, and counts yours", () => {
+    expect(p(30, 80, { local: 9 })).toEqual({ kind: "some", have: 39, all: 89 });
+  });
+  it("offers the rest again when a second look finds more songs", () => {
+    // 89 songs, 80 found and downloaded: the other 9 can't be
+    expect(p(80, 89, { none: 9 }).kind).toBe("all");
+    // then all 89 are found
+    expect(p(80, 89)).toEqual({ kind: "some", have: 80, all: 89 });
+  });
+  it("says downloading while it does", () => {
+    expect(p(3, 10, { running: true }).kind).toBe("running");
   });
 });

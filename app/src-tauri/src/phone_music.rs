@@ -147,6 +147,7 @@ mod android {
         if changed {
             lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
             *st.library.lock().unwrap() = lib;
+            crate::web::note_library(app);
             st.covers.lock().unwrap().clear();
         }
         Ok((changed || ask).then(|| crate::commands::view(&st)))

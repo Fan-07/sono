@@ -73,6 +73,7 @@ pub fn run() {
             state::restore_session(app.handle());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                web::note_library(&handle);
                 std::thread::sleep(std::time::Duration::from_secs(5)); // the window first
                 web::repair_downloads(&handle);
             });
@@ -168,6 +169,7 @@ pub fn run() {
             web::playlist_download,
             web::playlist_undownload,
             web::playlists_offline,
+            web::playlist_count,
             web::web_keep,
             web::web_unkeep,
             web::web_kept,

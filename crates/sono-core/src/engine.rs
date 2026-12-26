@@ -2,9 +2,9 @@
 //! Windows). The stream lives on its own thread; everything else talks to shared state.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -342,7 +342,18 @@ struct Shared {
     state: Mutex<State>,
     tap: Mutex<Tap>,
     latency: AtomicUsize,
+    /// How many times the output still has to be opened again (see `Engine::silence`).
+    reopening: Mutex<usize>,
+    open_again: Condvar,
     error: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn reopened(&self) {
+        let mut n = self.reopening.lock().unwrap();
+        *n = n.saturating_sub(1);
+        self.open_again.notify_all();
+    }
 }
 
 pub struct Engine {
@@ -350,7 +361,8 @@ pub struct Engine {
     pub sample_rate: u32,
     pub channels: usize,
     pub device_name: String,
-    _alive: mpsc::Sender<()>,
+    /// Asks the audio thread to close the output and open it again. (Dropping it ends the thread.)
+    cut: mpsc::Sender<()>,
 }
 
 /// A track decoded and converted for this engine; prepare it off the UI thread.
@@ -439,48 +451,42 @@ impl Engine {
             state: Mutex::new(State::new()),
             tap: Mutex::new(Tap { ring: vec![0.0; TAP_LEN], written: 0 }),
             latency: AtomicUsize::new(0),
+            reopening: Mutex::new(0),
+            open_again: Condvar::new(),
             error: Mutex::new(None),
         });
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(u32, usize, String), String>>();
-        let (alive_tx, alive_rx) = mpsc::channel::<()>();
+        let (cut_tx, cut_rx) = mpsc::channel::<()>();
         let sh = shared.clone();
         let want = device.map(|d| d.to_lowercase());
         std::thread::Builder::new()
             .name("sono-audio".into())
             .spawn(move || {
-                let started = (|| -> Result<(cpal::Stream, u32, usize, String), String> {
-                    let host = cpal::default_host();
-                    let dev = match &want {
-                        None => host.default_output_device().ok_or("no audio output device found")?,
-                        Some(w) => host
-                            .output_devices()
-                            .map_err(|e| e.to_string())?
-                            .find(|d| d.description().map(|x| x.name().to_lowercase().contains(w.as_str())).unwrap_or(false))
-                            .ok_or_else(|| format!("no output device matching '{w}'"))?,
-                    };
+                let started = (|| -> Result<(Output, String), String> {
+                    let dev = find_device(want.as_deref())?;
                     let name = dev.description().map(|x| x.name().to_string()).unwrap_or_else(|_| "output".into());
                     let supported = dev.default_output_config().map_err(|e| e.to_string())?;
-                    let config = supported.config();
-                    let (rate, ch) = (config.sample_rate, config.channels as usize);
-                    let stream = match supported.sample_format() {
-                        SampleFormat::I16 => build::<i16>(&dev, config, sh.clone()),
-                        SampleFormat::I32 => build::<i32>(&dev, config, sh.clone()),
-                        SampleFormat::U16 => build::<u16>(&dev, config, sh.clone()),
-                        _ => build::<f32>(&dev, config, sh.clone()),
-                    }
-                    .map_err(|e| e.to_string())?;
-                    stream.play().map_err(|e| e.to_string())?;
-                    Ok((stream, rate, ch, name))
+                    Ok((Output::open(&dev, supported.config(), supported.sample_format(), &sh)?, name))
                 })();
-                match started {
-                    Ok((stream, rate, ch, name)) => {
-                        let _ = ready_tx.send(Ok((rate, ch, name)));
-                        let _ = alive_rx.recv(); // keep the stream alive until the Engine drops
-                        drop(stream);
-                    }
+                let (mut out, name) = match started {
+                    Ok(ok) => ok,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
+                        return;
                     }
+                };
+                let (config, format) = (out.config, out.format);
+                let _ = ready_tx.send(Ok((config.sample_rate, config.channels as usize, name)));
+                // the stream lives here until the Engine drops; see `silence` for the asks
+                while cut_rx.recv().is_ok() {
+                    out.close();
+                    sh.latency.store(0, Ordering::Relaxed);
+                    // (songs are already converted to this rate, so it has to stay the same)
+                    match find_device(want.as_deref()).and_then(|dev| Output::open(&dev, config, format, &sh)) {
+                        Ok(o) => out = o,
+                        Err(e) => *sh.error.lock().unwrap() = Some(e),
+                    }
+                    sh.reopened();
                 }
             })
             .map_err(|e| Error::Device(e.to_string()))?;
@@ -488,7 +494,7 @@ impl Engine {
             .recv()
             .map_err(|_| Error::Device("audio thread stopped".into()))?
             .map_err(Error::Device)?;
-        Ok(Engine { shared, sample_rate, channels, device_name, _alive: alive_tx })
+        Ok(Engine { shared, sample_rate, channels, device_name, cut: cut_tx })
     }
 
     /// Decode and convert a file for this engine (slow; no locks held).
@@ -637,6 +643,33 @@ impl Engine {
         s.playing = false;
         s.fade.settle();
     }
+    /// `pause` for when another song was picked: also drops the sound already handed to the
+    /// device. Phones can queue up a good part of a second of it (more over Bluetooth), and
+    /// after a plain pause that still plays to its end. The only way to take it back is to
+    /// close the output, so it's closed and opened again, on its own thread.
+    /// Call `wait_open` before playing the new song.
+    pub fn silence(&self) {
+        let sounding = self.shared.state.lock().unwrap().playing;
+        self.pause();
+        // (computers queue a few hundredths of a second: not worth it there)
+        if !sounding || !cfg!(target_os = "android") {
+            return;
+        }
+        let queued = self.shared.latency.load(Ordering::Relaxed) as f64 / self.sample_rate as f64;
+        eprintln!("sono: another song was picked, dropping {:.0} ms of sound", queued * 1000.0); // (for the phone test)
+        *self.shared.reopening.lock().unwrap() += 1;
+        if self.cut.send(()).is_err() {
+            self.shared.reopened();
+        }
+    }
+
+    /// Wait until the output closed by `silence` is open again (not for long: it opens much
+    /// quicker than a song does).
+    pub fn wait_open(&self) {
+        let n = self.shared.reopening.lock().unwrap();
+        let _ = self.shared.open_again.wait_timeout_while(n, std::time::Duration::from_secs(2), |n| *n > 0);
+    }
+
     pub fn toggle(&self) {
         if self.is_playing() { self.pause() } else { self.play() }
     }
@@ -733,7 +766,49 @@ fn sample_at(pieces: &[Vec<f32>], n: usize, pos: f64) -> (f32, f32) {
     (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
 }
 
-fn build<T>(dev: &cpal::Device, config: cpal::StreamConfig, sh: Arc<Shared>) -> Result<cpal::Stream, cpal::Error>
+fn find_device(want: Option<&str>) -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    match want {
+        None => host.default_output_device().ok_or_else(|| "no audio output device found".into()),
+        Some(w) => host
+            .output_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.description().map(|x| x.name().to_lowercase().contains(w)).unwrap_or(false))
+            .ok_or_else(|| format!("no output device matching '{w}'")),
+    }
+}
+
+/// The open sound output.
+struct Output {
+    stream: Option<cpal::Stream>,
+    /// Off once it's being closed, so what it complains about then is ignored.
+    live: Arc<AtomicBool>,
+    config: cpal::StreamConfig,
+    format: SampleFormat,
+}
+
+impl Output {
+    fn open(dev: &cpal::Device, config: cpal::StreamConfig, format: SampleFormat, sh: &Arc<Shared>) -> Result<Output, String> {
+        let live = Arc::new(AtomicBool::new(true));
+        let (sh, l) = (sh.clone(), live.clone());
+        let stream = match format {
+            SampleFormat::I16 => build::<i16>(dev, config, sh, l),
+            SampleFormat::I32 => build::<i32>(dev, config, sh, l),
+            SampleFormat::U16 => build::<u16>(dev, config, sh, l),
+            _ => build::<f32>(dev, config, sh, l),
+        }
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(Output { stream: Some(stream), live, config, format })
+    }
+
+    fn close(&mut self) {
+        self.live.store(false, Ordering::SeqCst);
+        self.stream = None;
+    }
+}
+
+fn build<T>(dev: &cpal::Device, config: cpal::StreamConfig, sh: Arc<Shared>, live: Arc<AtomicBool>) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -759,7 +834,10 @@ where
             }
         },
         move |e| {
-            *err_sh.error.lock().unwrap() = Some(e.to_string());
+            // (closing a stream can count as an error too: that's nothing to recover from)
+            if live.load(Ordering::SeqCst) {
+                *err_sh.error.lock().unwrap() = Some(e.to_string());
+            }
         },
         None,
     )

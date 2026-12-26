@@ -613,10 +613,61 @@ pub struct Want {
 /// The catalog's version of a song asked for by name, if it has one that matches well
 /// enough, with how sure the match is.
 pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
-    lookup_deezer(w).or_else(|| {
+    let mut best: Option<(WebTrack, f64)> = None;
+    for (i, r) in readings(w).iter().enumerate() {
+        // (another way to read the name has to be clearly better than the plain one)
+        let found = lookup_deezer(r).map(|(t, sc)| (t, if i == 0 { sc } else { sc - 0.02 }));
+        if let Some((t, sc)) = found
+            && sc >= MAYBE
+            && best.as_ref().is_none_or(|(_, b)| sc > *b)
+        {
+            best = Some((t, sc));
+        }
+        if best.as_ref().is_some_and(|(_, sc)| *sc >= SURE) {
+            break;
+        }
+    }
+    best.or_else(|| {
         // not in Deezer (or Deezer can't be reached): ask Apple
-        let q = format!("{} {}", primary_artist(&w.artist), crate::online::norm(&w.title));
-        best_of(w, itunes_songs(q.trim(), 10).unwrap_or_default())
+        let r = readings(w).swap_remove(0);
+        let q = format!("{} {}", primary_artist(&r.artist), crate::online::norm(&r.title));
+        best_of(&r, itunes_songs(q.trim(), 10).unwrap_or_default())
+    })
+}
+
+/// The ways a song's name can be meant, the likeliest first. Playlists hold whatever someone
+/// typed: "Creed - One Last Breath" by some channel, or the song and the artist the other way
+/// round.
+fn readings(w: &Want) -> Vec<Want> {
+    let artist = w.artist.trim();
+    let artist = artist.strip_suffix(" - Topic").unwrap_or(artist);
+    let artist = artist.strip_suffix("VEVO").unwrap_or(artist).trim();
+    let plain = Want { title: crate::online::tidy_title(&w.title, artist), artist: artist.to_string(), ..w.clone() };
+    let as_named = |title: &str, artist: &str| Want { title: title.trim().to_string(), artist: artist.trim().to_string(), ..w.clone() };
+    let halves = [" - ", " – ", " — ", " | "].iter().find_map(|sep| plain.title.split_once(sep)).filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty());
+    let mut out = Vec::new();
+    if let Some((a, b)) = halves {
+        out.push(as_named(b, a));
+        out.push(as_named(a, b));
+    }
+    if artist.is_empty() {
+        out.push(plain);
+    } else {
+        out.insert(0, plain.clone());
+        out.push(as_named(&plain.artist, &plain.title));
+    }
+    out
+}
+
+/// `ask`, once more after a moment if it didn't get through: a song whose question got lost
+/// looks just like a song that doesn't exist.
+fn ask_twice(shared_path: &str, deezer_path: &str) -> Result<Value, String> {
+    ask(shared_path, deezer_path).or_else(|e| {
+        if crate::net::blocked() || e.contains("said no") {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        ask(shared_path, deezer_path)
     })
 }
 
@@ -630,20 +681,25 @@ fn lookup_deezer(w: &Want) -> Option<(WebTrack, f64)> {
     }
     let title = crate::online::norm(&w.title);
     let first_artist = primary_artist(&w.artist);
-    let mut candidates: Vec<WebTrack> = Vec::new();
+    let songs = |v: Value| tracks_of(v.get("tracks").unwrap_or(&v));
+    let mut best = None;
     if !first_artist.is_empty() {
         let q = format!("artist:\"{}\" track:\"{}\"", first_artist.replace('"', ""), title.replace('"', ""));
-        if let Ok(v) = ask(&format!("/search?strict=1&q={}", enc(&q)), &format!("/search/track?q={}&limit=10", enc(&q))) {
-            candidates.extend(tracks_of(v.get("tracks").unwrap_or(&v)));
+        if let Ok(v) = ask_twice(&format!("/search?strict=1&q={}", enc(&q)), &format!("/search/track?q={}&limit=10", enc(&q))) {
+            best = best_of(w, songs(v));
         }
     }
-    if candidates.is_empty() {
+    // the same question the way a person types it finds some songs the exact one doesn't
+    if best.as_ref().is_none_or(|(_, sc)| *sc < SURE) {
         let q = format!("{first_artist} {title}");
-        if let Ok(v) = ask(&format!("/search?q={}", enc(q.trim())), &format!("/search/track?q={}&limit=10", enc(q.trim()))) {
-            candidates.extend(tracks_of(v.get("tracks").unwrap_or(&v)));
+        if let Ok(v) = ask_twice(&format!("/search?q={}", enc(q.trim())), &format!("/search/track?q={}&limit=10", enc(q.trim())))
+            && let Some(other) = best_of(w, songs(v))
+            && best.as_ref().is_none_or(|(_, sc)| other.1 > *sc)
+        {
+            best = Some(other);
         }
     }
-    best_of(w, candidates)
+    best
 }
 
 fn best_of(w: &Want, candidates: Vec<WebTrack>) -> Option<(WebTrack, f64)> {
@@ -749,6 +805,48 @@ pub fn version_tags(title: &str) -> Vec<&'static str> {
         out.push("remix");
     }
     out
+}
+
+/// A song as a key to find it by: its title without the extras that don't make it another
+/// recording ("feat. X", "Remastered 2011", "Official Video", "Album Version"). What does,
+/// stays: "(Live)", "(Part 2)", a remix.
+pub fn recording_key(title: &str) -> String {
+    const SAME: [&str; 15] = ["feat", "ft", "featuring", "with", "remaster", "remastered", "official", "video", "audio", "lyric", "lyrics", "explicit", "album version", "single version", "original mix"];
+    let same = |part: &str| {
+        let p = format!(" {} ", crate::search::fold(part));
+        SAME.iter().any(|w| p.contains(&format!(" {w} "))) && version_tags(part).is_empty()
+    };
+    let mut t = title.to_string();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut from = 0;
+        while let Some(a) = t[from..].find(open).map(|i| i + from) {
+            let Some(b) = t[a..].find(close).map(|i| i + a) else { break };
+            if same(&t[a + 1..b]) {
+                t.replace_range(a..=b, " ");
+            } else {
+                from = b + 1;
+            }
+        }
+    }
+    while let Some((head, extra)) = t.rsplit_once(" - ") {
+        if head.trim().is_empty() || !same(extra) {
+            break;
+        }
+        t = head.to_string();
+    }
+    let lower = t.to_ascii_lowercase();
+    if let Some(i) = [" feat. ", " feat ", " ft. ", " ft ", " featuring "].iter().filter_map(|f| lower.find(f)).min() {
+        t.truncate(i);
+    }
+    squash(&t)
+}
+
+/// Whether two songs with the same `recording_key` are the same recording: by the same
+/// artist (one of them the other's main one: "A, B" and "B, A" are alike) and about as long.
+pub fn same_recording(a: (&str, f64), b: (&str, f64)) -> bool {
+    let (x, y) = (artist_set(a.0), artist_set(b.0));
+    let by = x.first().is_some_and(|m| y.contains(m)) || y.first().is_some_and(|m| x.contains(m));
+    by && (a.1 <= 0.0 || b.1 <= 0.0 || (a.1 - b.1).abs() <= 12.0)
 }
 
 /// How sure Sono is that `got` is the song asked for, 0 to 1. Uses the ISRC when both
@@ -929,6 +1027,51 @@ mod tests {
                 confidence(&Want { title: name.clone(), artist: name.clone(), ..Default::default() }, &WebTrack { title: name.clone(), artist: name, ..Default::default() });
             }
         }
+    }
+
+    #[test]
+    fn a_name_can_be_read_more_than_one_way() {
+        let named = |title: &str, artist: &str| readings(&Want { title: title.into(), artist: artist.into(), ..Default::default() }).into_iter().map(|r| (r.artist, r.title)).collect::<Vec<_>>();
+        let is = |a: &str, t: &str| (a.to_string(), t.to_string());
+        assert_eq!(named("One Last Breath", "Creed")[0], is("Creed", "One Last Breath"));
+        assert_eq!(named("One Last Breath", "CreedVEVO")[0], is("Creed", "One Last Breath"));
+        assert_eq!(named("One Last Breath", "Creed - Topic")[0], is("Creed", "One Last Breath"));
+        // no artist given: the title says who
+        assert_eq!(named("Creed - One Last Breath (Official Video)", "")[0], is("Creed", "One Last Breath"));
+        // somebody's channel, not the artist
+        assert!(named("Creed - One Last Breath", "RockLyrics4U").contains(&is("Creed", "One Last Breath")));
+        assert!(named("One Last Breath - Creed", "RockLyrics4U").contains(&is("Creed", "One Last Breath")));
+        // the wrong way round
+        assert!(named("Creed", "One Last Breath").contains(&is("Creed", "One Last Breath")));
+        // the artist again in the title
+        assert_eq!(named("What I've Done - Linkin Park", "Linkin Park")[0], is("Linkin Park", "What I've Done"));
+    }
+
+    #[test]
+    fn one_recording_under_many_names() {
+        for (a, b) in [
+            ("One Last Breath", "One Last Breath (Remastered 2025)"),
+            ("Levitating", "Levitating (feat. DaBaby)"),
+            ("Levitating", "Levitating ft. DaBaby"),
+            ("Take On Me", "Take on Me - 2015 Remaster"),
+            ("Poker Face", "Poker Face [Official Music Video]"),
+        ] {
+            assert_eq!(recording_key(a), recording_key(b), "{a} / {b}");
+        }
+        for (a, b) in [
+            ("Hysteria", "Hysteria (Live from Wembley)"),
+            ("Another Brick in the Wall (Part 1)", "Another Brick in the Wall (Part 2)"),
+            ("Cold Heart", "Cold Heart (PNAU Remix)"),
+            ("Nights", "Nights - Live at Coachella"),
+            ("Alright", "Alright (Official Sped Up Audio)"),
+        ] {
+            assert_ne!(recording_key(a), recording_key(b), "{a} / {b}");
+        }
+        assert!(same_recording(("The Kid LAROI, Justin Bieber", 141.0), ("Justin Bieber, The Kid LAROI", 142.0)));
+        assert!(same_recording(("Creed", 0.0), ("Creed", 238.0)));
+        assert!(!same_recording(("Creed", 238.0), ("Creed", 308.0)));
+        assert!(!same_recording(("Creed", 238.0), ("Astiyan", 238.0)));
+        assert!(!same_recording(("", 238.0), ("Creed", 238.0)), "nobody knows whose it is");
     }
 
     #[test]

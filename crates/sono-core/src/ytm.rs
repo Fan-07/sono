@@ -713,17 +713,20 @@ fn playlist_page(v: &Value) -> (Vec<crate::online::Wanted>, Option<String>) {
         .filter_map(|r| {
             let t = parse_song_item(r, "", "", None)?;
             // a video someone uploaded: its title is whatever they typed, often "Artist - Song"
-            let upload = find_first(r, "musicVideoType").and_then(Value::as_str) == Some("MUSIC_VIDEO_TYPE_UGC");
+            let kind = find_first(r, "musicVideoType").and_then(Value::as_str).unwrap_or_default();
+            let upload = kind == "MUSIC_VIDEO_TYPE_UGC";
             let mut w = if upload {
                 crate::online::split_artist_title(&t.title, &t.artist)
             } else {
-                crate::online::Wanted { title: crate::online::strip_video_words(&t.title), artist: t.artist.clone(), ..Default::default() }
+                crate::online::Wanted { title: crate::online::tidy_title(&t.title, &t.artist), artist: t.artist.clone(), ..Default::default() }
             };
             if w.title.is_empty() {
                 w.title = t.title;
             }
             w.album = t.album;
-            w.duration = t.duration;
+            // a video runs longer than its song, often by a minute (an intro, credits): matching
+            // by that length would turn the right song down
+            w.duration = if kind.is_empty() || kind == "MUSIC_VIDEO_TYPE_ATV" { t.duration } else { 0.0 };
             Some(w)
         })
         .collect();
@@ -1205,7 +1208,7 @@ mod tests {
         ] }, "suggested": row("Not in it", "Nobody", "MUSIC_VIDEO_TYPE_ATV") } });
         let (songs, next) = playlist_page(&page);
         let names: Vec<_> = songs.iter().map(|w| (w.title.as_str(), w.artist.as_str(), w.duration)).collect();
-        assert_eq!(names, [("Stand by Me", "Ben E. King", 200.0), ("Higher", "Creed", 200.0), ("Stand by Me", "Ben E. King", 200.0)]);
+        assert_eq!(names, [("Stand by Me", "Ben E. King", 200.0), ("Higher", "Creed", 0.0), ("Stand by Me", "Ben E. King", 200.0)]);
         assert_eq!(next.as_deref(), Some("next"));
     }
 
