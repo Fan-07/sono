@@ -1392,8 +1392,14 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
     use lofty::config::WriteOptions;
     use lofty::file::TaggedFileExt;
     use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::probe::Probe;
     use lofty::tag::{Accessor, Tag, TagExt};
-    let Ok(mut file) = lofty::read_from_path(path) else {
+    // what kind of file it is comes from what's inside, not its name: a download is still
+    // called "….part" at this point, and going by the name left every one of them untagged
+    let Ok(mut on_disk) = std::fs::File::options().read(true).write(true).open(path) else {
+        return;
+    };
+    let Some(mut file) = Probe::new(std::io::BufReader::new(&mut on_disk)).guess_file_type().ok().and_then(|p| p.read().ok()) else {
         return;
     };
     let kind = file.primary_tag_type();
@@ -1418,7 +1424,8 @@ pub fn tag_file(path: &Path, t: &WebTrack, cover_jpeg: Option<Vec<u8>>) {
         let mime = if jpg.starts_with(&[0x89, b'P']) { MimeType::Png } else { MimeType::Jpeg };
         tag.push_picture(Picture::unchecked(jpg).pic_type(PictureType::CoverFront).mime_type(mime).build());
     }
-    let _ = tag.save_to_path(path, WriteOptions::default());
+    let _ = std::io::Seek::rewind(&mut on_disk);
+    let _ = tag.save_to(&mut on_disk, WriteOptions::default());
 }
 
 #[cfg(test)]
