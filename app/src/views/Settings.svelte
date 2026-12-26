@@ -102,6 +102,17 @@
     {/if}
   </div>
 
+  <div class="group">
+    <h2>Playback</h2>
+    <div class="row">
+      <span>Blend songs together<br /><span class="faint small">When a song ends, the next one comes in the way that suits the two best. Songs you pick yourself still start at once.</span></span>
+      <div class="seg" role="group" aria-label="Blend songs together">
+        <button aria-pressed={app.blend} onclick={() => app.setBlend(true)}>On</button>
+        <button aria-pressed={!app.blend} onclick={() => app.setBlend(false)}>Off</button>
+      </div>
+    </div>
+  </div>
+
   {#if !standalone}
   <div class="group" id="offline">
     <h2>Internet</h2>

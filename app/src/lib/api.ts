@@ -90,6 +90,7 @@ export const api = {
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   lyricsGet: (track: QItem) => invoke<Lyrics | null>("lyrics_get", { track }),
+  setBlend: (on: boolean) => invoke<void>("set_blend", { on }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setSpeed: (speed: number) => invoke<Status>("set_speed", { speed }),
   /** Stop after `minutes`, or when this song ends, or (neither) turn the timer off. */
