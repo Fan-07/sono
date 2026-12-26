@@ -76,6 +76,15 @@ impl Queue {
         self.at = cur.and_then(|c| self.order.iter().position(|&i| i == c)).unwrap_or(0);
     }
 
+    /// Where Previous goes: the song before, or round to the last one unless repeat is off.
+    pub fn prev_index(&self) -> Option<usize> {
+        match self.at {
+            0 if self.repeat == Repeat::Off || self.items.len() < 2 => None,
+            0 => Some(self.items.len() - 1),
+            at => Some(at - 1),
+        }
+    }
+
     /// Where Next goes: the following track, wrapping round unless repeat is off.
     pub fn next_index(&self) -> Option<usize> {
         let n = self.items.len();
@@ -850,6 +859,21 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn previous_is_the_song_before() {
+        let mut q = queue(3);
+        q.at = 2;
+        assert_eq!(q.prev_index(), Some(1));
+        q.at = 0;
+        assert_eq!(q.prev_index(), None);
+        q.repeat = Repeat::All;
+        assert_eq!(q.prev_index(), Some(2));
+        q = queue(1);
+        q.repeat = Repeat::All;
+        assert_eq!(q.prev_index(), None);
+        assert_eq!(Queue::default().prev_index(), None);
     }
 
     #[test]
