@@ -13,8 +13,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,12 @@ pub struct WebState {
     kept_path: PathBuf,
     /// Playlists being downloaded right now, by id.
     jobs: Mutex<HashSet<String>>,
+    /// Songs already on this device, whatever they were called where they came from: your
+    /// library, and what's kept for offline. By `recording_key`. See `twin`.
+    here: Mutex<HashMap<String, Vec<Here>>>,
+    /// Songs being saved right now, by `recording_key` (see `Claim`).
+    saving: Mutex<HashSet<String>>,
+    saved_one: Condvar,
     /// Cover art fetched this session, by album id.
     art: Mutex<HashMap<String, String>>,
     /// Pictures that couldn't be had, by album id, and when: asked for again after a while.
@@ -123,6 +129,9 @@ impl WebState {
             kept: Mutex::new(read(&data_dir.join("offline").join("kept.json")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             kept_path: data_dir.join("offline").join("kept.json"),
             jobs: Mutex::new(HashSet::new()),
+            here: Mutex::new(HashMap::new()),
+            saving: Mutex::new(HashSet::new()),
+            saved_one: Condvar::new(),
             art: Mutex::new(HashMap::new()),
             no_art: Mutex::new(HashMap::new()),
             seen_art: Mutex::new(HashMap::new()),
@@ -317,11 +326,76 @@ fn offline_path(st: &WebState, t: &WebTrack) -> PathBuf {
     st.offline_dir.join(library::id_of(&t.id)).join(online::file_name_for(t))
 }
 
-/// Your own copy of an online song, if there is one: downloaded to Music/Sono, or kept for
-/// offline.
+/// Your own copy of an online song, if there is one: downloaded to Music/Sono, kept for
+/// offline, or the same song from somewhere else.
 fn local_copy(st: &WebState, t: &WebTrack) -> Option<PathBuf> {
     // (downloads from before 1.4.11 sit loose in Music/Sono)
-    [saved_path(st, t), st.music_dir.join(online::file_name_for(t)), offline_path(st, t)].into_iter().find(|p| p.is_file())
+    [saved_path(st, t), st.music_dir.join(online::file_name_for(t)), offline_path(st, t)].into_iter().find(|p| p.is_file()).or_else(|| twin(st, t))
+}
+
+/// A song on this device.
+#[derive(Clone, Debug, PartialEq)]
+struct Here {
+    artist: String,
+    duration: f64,
+    path: PathBuf,
+}
+
+/// The file of this same recording that's already on this device under another name: from
+/// another album (a single and its album), another source, or your own music. Two playlists
+/// with the same song share one file through this.
+fn twin(web: &WebState, t: &WebTrack) -> Option<PathBuf> {
+    let here = web.here.lock().unwrap();
+    let same = here.get(&sono_core::catalog::recording_key(&t.title))?;
+    same.iter().find(|h| sono_core::catalog::same_recording((&h.artist, h.duration), (&t.artist, t.duration)) && h.path.is_file()).map(|h| h.path.clone())
+}
+
+fn add_here(here: &mut HashMap<String, Vec<Here>>, title: &str, h: Here) {
+    let key = sono_core::catalog::recording_key(title);
+    let all = here.entry(key.clone()).or_default();
+    if !key.is_empty() && !all.iter().any(|x| x.path == h.path) {
+        all.push(h);
+    }
+}
+
+/// Look again at which songs are on this device. For after the library has changed.
+pub fn note_library(app: &AppHandle) {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    // the songs kept inside Sono aren't in the library
+    let songs: Vec<WebTrack> = web.playlists_snapshot().iter().flat_map(web_songs).collect();
+    let kept: Vec<WebTrack> = songs.iter().map(|t| as_full(&web, t)).filter(|t| offline_path(&web, t).is_file()).collect();
+    // (this lock first and the library's inside it: never the other way round)
+    let mut here = web.here.lock().unwrap();
+    for all in here.values_mut() {
+        all.retain(|h| h.path.starts_with(&web.offline_dir));
+    }
+    for t in &kept {
+        add_here(&mut here, &t.title, Here { artist: t.artist.clone(), duration: t.duration, path: offline_path(&web, t) });
+    }
+    for t in &st.library.lock().unwrap().tracks {
+        add_here(&mut here, &t.title, Here { artist: t.artist.clone(), duration: t.duration, path: t.path.clone() });
+    }
+    here.retain(|_, all| !all.is_empty());
+}
+
+/// Held while a song is being saved. Anything else that wants to save the same song (another
+/// playlist downloading at the same time) waits, and then finds it's there already.
+struct Claim<'a>(&'a WebState, String);
+
+impl<'a> Claim<'a> {
+    fn on(web: &'a WebState, t: &WebTrack) -> Claim<'a> {
+        let key = sono_core::catalog::recording_key(&t.title);
+        let mut saving = web.saved_one.wait_while(web.saving.lock().unwrap(), |s| s.contains(&key)).unwrap();
+        saving.insert(key.clone());
+        Claim(web, key)
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.saving.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0.saved_one.notify_all();
+    }
 }
 
 /// A queue entry for an online song. A song you downloaded plays from your copy, so it
@@ -1138,10 +1212,17 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
         if !full.downloadable {
             return Err(fail("the artist only allows streaming this song, not downloading it"));
         }
-        let to = saved_path(&web, &full);
-        let existed = local_copy(&web, &full).is_some_and(|p| p.starts_with(&web.music_dir));
-        let to = if existed { local_copy(&web, &full).unwrap_or(to) } else { save_file(&web, &full).map_err(|e| crate::connection::explain(&app, e))? };
-        add_to_library(&app, &web.music_dir, &to)?;
+        let _claim = Claim::on(&web, &full);
+        // (a copy kept inside Sono for a playlist isn't in your library yet: that one's copied)
+        let have = local_copy(&web, &full).filter(|p| !p.starts_with(&web.offline_dir));
+        let existed = have.is_some();
+        let to = match have {
+            Some(p) => p,
+            None => save_file(&web, &full).map_err(|e| crate::connection::explain(&app, e))?,
+        };
+        if to.starts_with(&web.music_dir) {
+            add_to_library(&app, &web.music_dir, &to)?;
+        }
         Ok(Saved { path: to, existed })
     })
     .await
@@ -1179,7 +1260,7 @@ fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     let tmp = to.with_extension("part");
     let cached = cache_path(web, t);
     let kept = offline_path(web, t);
-    let copied = [cached, kept].iter().any(|from| from.is_file() && std::fs::copy(from, &tmp).is_ok());
+    let copied = [cached, kept].into_iter().chain(twin(web, t).filter(|p| p.extension() == to.extension())).any(|from| from.is_file() && std::fs::copy(from, &tmp).is_ok());
     if !copied
         && let Err(e) = download(&t.stream, &tmp)
     {
@@ -1243,6 +1324,7 @@ pub fn repair_downloads(app: &AppHandle) {
         }
         let _ = lib.save(&st.lib_path);
     }
+    note_library(app);
     st.covers.lock().unwrap().clear();
     let _ = rename_in_playlists(app, &fixed);
     let _ = app.emit("sono://library", ());
@@ -1279,6 +1361,11 @@ enum Got {
 /// it in full. Songs you already have count as done.
 fn fetch_song(app: &AppHandle, web: &WebState, t: &WebTrack, keys: &Keys) -> Result<Got, String> {
     if t.mine.is_some() {
+        return Ok(Got::Saved);
+    }
+    // (two playlists often share songs: only one of them fetches each)
+    let _claim = Claim::on(web, t);
+    if twin(web, t).is_some_and(|p| !p.starts_with(&web.offline_dir)) {
         return Ok(Got::Saved);
     }
     let Some(full) = full_version(web, t, keys) else { return Ok(Got::NoFreeCopy) };
@@ -1382,6 +1469,7 @@ pub fn rename_in_playlists(app: &AppHandle, changed: &[library::Track]) -> Res<(
 fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
     let st = app.state::<AppState>();
     let track = library::read_track(file);
+    let (title, here) = (track.title.clone(), Here { artist: track.artist.clone(), duration: track.duration, path: track.path.clone() });
     let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
     let mut lib = st.library.lock().unwrap();
     if !lib.folders.iter().any(|f| folder.starts_with(f)) {
@@ -1393,6 +1481,7 @@ fn add_to_library(app: &AppHandle, folder: &Path, file: &Path) -> Res<()> {
     }
     lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
     drop(lib);
+    add_here(&mut app.state::<WebState>().here.lock().unwrap(), &title, here);
     st.covers.lock().unwrap().clear();
     Ok(())
 }
@@ -1637,6 +1726,8 @@ pub struct OfflineProgress {
     /// No free library has these in full (previews, and songs not found at all): they
     /// can't be downloaded.
     pub none: usize,
+    /// Songs that were in your library to begin with (not counted in the numbers above).
+    pub local: usize,
     /// Still fetching songs.
     pub running: bool,
 }
@@ -1659,19 +1750,22 @@ fn no_free_copy(web: &WebState, t: &WebTrack) -> bool {
 }
 
 fn have_copy(web: &WebState, t: &WebTrack) -> bool {
-    t.mine.is_some() || local_copy(web, &as_full(web, t)).is_some_and(|_| !as_full(web, t).preview)
+    t.mine.is_some() || twin(web, t).is_some() || local_copy(web, &as_full(web, t)).is_some_and(|_| !as_full(web, t).preview)
 }
 
 fn progress_of(web: &WebState, id: &str, failed: usize) -> Option<OfflineProgress> {
-    let (songs, not_found) = {
-        let all = web.playlists.lock().unwrap();
-        let p = all.iter().find(|p| p.id == id && p.offline)?;
-        (web_songs(p), p.items.iter().filter(|i| i.local.is_none() && i.web.is_none()).count())
-    };
+    let p = web.playlists.lock().unwrap().iter().find(|p| p.id == id && p.offline).cloned()?;
+    Some(count_songs(web, &p, failed))
+}
+
+fn count_songs(web: &WebState, p: &Playlist, failed: usize) -> OfflineProgress {
+    let songs = web_songs(p);
+    let not_found = p.items.iter().filter(|i| i.local.is_none() && i.web.is_none()).count();
+    let local = p.items.iter().filter(|i| i.local.as_ref().is_some_and(|f| f.is_file())).count();
     let done = songs.iter().filter(|t| have_copy(web, t)).count();
     let none = not_found + songs.iter().filter(|t| !have_copy(web, t) && no_free_copy(web, t)).count();
-    let running = web.jobs.lock().unwrap().contains(id);
-    Some(OfflineProgress { id: id.to_string(), done, total: songs.len() + not_found, failed, none, running })
+    let running = web.jobs.lock().unwrap().contains(&p.id);
+    OfflineProgress { id: p.id.clone(), done, total: songs.len() + not_found, failed, none, local, running }
 }
 
 /// Keep one online song in full for offline. Nothing to do if you already have a copy.
@@ -1700,24 +1794,38 @@ fn keep_song_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     // its name and cover go inside, so the lock screen and the library show them offline
     let cover = t.art.as_deref().and_then(art);
     online::tag_file(&tmp, t, cover);
-    std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))
+    std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))?;
+    add_here(&mut web.here.lock().unwrap(), &t.title, Here { artist: t.artist.clone(), duration: t.duration, path: to });
+    Ok(())
 }
 
-/// Whether a kept song is still wanted: by a downloaded playlist, or saved on its own.
+/// Whether a kept song is still wanted: by a downloaded playlist (one that has the same song
+/// under another id counts too: it plays this copy), or saved on its own.
 fn still_needed(web: &WebState, id: &str) -> bool {
-    if web.kept.lock().unwrap().iter().any(|k| k == id) {
+    folder_needed(web, &web.offline_dir.join(library::id_of(id)))
+}
+
+/// The same for the folder a kept song sits in.
+fn folder_needed(web: &WebState, dir: &Path) -> bool {
+    let is = |id: &str| web.offline_dir.join(library::id_of(id)) == dir;
+    if web.kept.lock().unwrap().iter().any(|k| is(k)) {
         return true;
     }
     let songs: Vec<WebTrack> = web.playlists.lock().unwrap().iter().filter(|p| p.offline).flat_map(web_songs).collect();
-    songs.iter().any(|w| w.id == id || as_full(web, w).id == id)
+    songs.iter().any(|w| is(&w.id) || is(&as_full(web, w).id) || twin(web, w).is_some_and(|p| p.starts_with(dir)))
 }
 
 /// Delete the kept copies of a playlist's songs that nothing else wants any more. (Songs
 /// saved to your music folder are yours now, and stay.)
 fn forget_unneeded(web: &WebState, p: &Playlist) {
     for t in web_songs(p).iter().map(|t| as_full(web, t)) {
-        if !still_needed(web, &t.id) {
-            let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&t.id)));
+        // its own copy, or the one it shared with another playlist
+        let own = web.offline_dir.join(library::id_of(&t.id));
+        let shared = twin(web, &t).filter(|p| p.starts_with(&web.offline_dir)).and_then(|p| p.parent().map(Path::to_path_buf));
+        for dir in [Some(own), shared].into_iter().flatten() {
+            if !folder_needed(web, &dir) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
         }
     }
 }
@@ -1834,12 +1942,24 @@ pub fn playlists_offline(web: State<'_, WebState>) -> Vec<OfflineProgress> {
     ids.iter().filter_map(|id| progress_of(&web, id, 0)).collect()
 }
 
+/// How many of a playlist's songs are on this device already, downloaded playlist or not.
+#[tauri::command]
+pub async fn playlist_count(app: AppHandle, id: String) -> Res<OfflineProgress> {
+    blocking(move || {
+        let web = app.state::<WebState>();
+        let p = web.playlists_snapshot().into_iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        Ok(count_songs(&web, &p, 0))
+    })
+    .await
+}
+
 /// "Save for offline" on one song, for songs whose artist only allows streaming (songs you
 /// can download are saved to your library with Download instead). Kept inside the app.
 #[tauri::command]
 pub async fn web_keep(app: AppHandle, track: WebTrack) -> Res<()> {
     blocking(move || {
         let web = app.state::<WebState>();
+        let _claim = Claim::on(&web, &track);
         keep_song(&web, &track).map_err(|e| crate::connection::explain(&app, e))?;
         remember_kept(&web, &track.id)
     })
@@ -2009,6 +2129,9 @@ fn fill_in(items: &mut [PItem], want: &online::Wanted, found: &PItem) {
             continue;
         }
         slot.sure = found.sure;
+        if slot.duration <= 0.0 {
+            slot.duration = found.web.as_ref().map_or(0.0, |w| w.duration);
+        }
         if slot.album.is_empty() {
             slot.album = found.album.clone();
         }
@@ -2033,7 +2156,6 @@ fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
         };
         let so_far = Mutex::new(ImportProgress { id: id.clone(), done: 0, total: songs.len(), found: 0, full: 0, running: true });
         let _ = app.emit("sono://import", so_far.lock().unwrap().clone());
-        let next = AtomicUsize::new(0);
         let results: Mutex<Vec<(usize, PItem)>> = Mutex::new(Vec::new());
         // false: the playlist was deleted
         let put = |found: &[(usize, PItem)]| {
@@ -2044,33 +2166,28 @@ fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
             }
             true
         };
-        std::thread::scope(|scope| {
-            for _ in 0..6.min(songs.len()) {
-                scope.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, Ordering::SeqCst);
-                        let Some(w) = songs.get(i).filter(|_| !sono_core::net::blocked()) else { break };
-                        let one = [(i, match_one(w, &local, &keys))];
-                        if !put(&one) {
-                            break;
-                        }
-                        let [(i, item)] = one;
-                        let plays = item.local.is_some() || item.web.as_ref().is_some_and(|x| !x.stream.is_empty());
-                        let whole = !lacking(&item);
-                        results.lock().unwrap().push((i, item));
-                        let mut p = so_far.lock().unwrap();
-                        p.done += 1;
-                        p.found += plays as usize;
-                        p.full += whole as usize;
-                        // (kept now and then, in case Sono is closed halfway)
-                        if p.done.is_multiple_of(25) {
-                            let _ = web.save_playlists();
-                        }
-                        let _ = app.emit("sono://import", p.clone());
-                    }
-                });
+        let find = |i: usize| (!sono_core::net::blocked()).then(|| match_one(&songs[i], &local, &keys));
+        let tell = |i: usize, item: PItem, settled: bool| {
+            let one = [(i, item)];
+            if !put(&one) {
+                return false;
             }
-        });
+            let [(i, item)] = one;
+            if settled {
+                let mut p = so_far.lock().unwrap();
+                p.done += 1;
+                p.found += (item.local.is_some() || item.web.as_ref().is_some_and(|x| !x.stream.is_empty())) as usize;
+                p.full += !lacking(&item) as usize;
+                // (kept now and then, in case Sono is closed halfway)
+                if p.done.is_multiple_of(25) {
+                    let _ = web.save_playlists();
+                }
+                let _ = app.emit("sono://import", p.clone());
+            }
+            results.lock().unwrap().push((i, item));
+            true
+        };
+        find_all(songs.len(), std::time::Duration::from_secs(3), find, tell);
         // once more for all of them: an edit made on screen meanwhile may have put back the
         // list as it was before some were found
         put(&results.into_inner().unwrap());
@@ -2081,6 +2198,48 @@ fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
     });
 }
 
+/// Run `find` for songs 0 to `n`, a few at a time, and hand each answer to `tell` (with true
+/// once it's the final one). Songs it came back empty-handed for are looked for once more at the
+/// end, slowly: asking for a whole playlist at once is more than some places answer, and a
+/// question that got no answer looks just like a song nobody has. That's how songs went
+/// missing from an import that a search found right after.
+/// `find` says None, or `tell` false, to stop.
+fn find_all(n: usize, rest: std::time::Duration, find: impl Fn(usize) -> Option<PItem> + Sync, tell: impl Fn(usize, PItem, bool) -> bool + Sync) {
+    let again: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    let stop = AtomicBool::new(false);
+    let pass = |songs: &[usize], threads: usize, last: bool| {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..threads.min(songs.len()) {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::SeqCst)
+                        && let Some(&i) = songs.get(next.fetch_add(1, Ordering::SeqCst))
+                    {
+                        let Some(item) = find(i) else {
+                            stop.store(true, Ordering::SeqCst);
+                            break;
+                        };
+                        let settled = last || !lacking(&item);
+                        if !settled {
+                            again.lock().unwrap().push(i);
+                        }
+                        if !tell(i, item, settled) {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                    }
+                });
+            }
+        });
+    };
+    pass(&(0..n).collect::<Vec<_>>(), 6, false);
+    let mut left = std::mem::take(&mut *again.lock().unwrap());
+    if !left.is_empty() && !stop.load(Ordering::SeqCst) {
+        left.sort_unstable();
+        std::thread::sleep(rest);
+        pass(&left, 2, true);
+    }
+}
+
 fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Keys) -> PItem {
     let item = PItem { title: w.title.clone(), artist: w.artist.clone(), album: w.album.clone(), duration: w.duration, ..Default::default() };
     let (nt, na) = (online::norm(&w.title), online::norm(&sono_core::catalog::primary_artist(&w.artist)));
@@ -2088,6 +2247,15 @@ fn match_one(w: &online::Wanted, local: &[(String, String, PathBuf)], keys: &Key
         return PItem { local: Some(path.clone()), sure: Some(1.0), ..item };
     }
     let cat = sono_core::catalog::lookup(w);
+    // (yours under its proper name, which the playlist may not have used)
+    if let Some((c, cs)) = &cat {
+        let (nt, na) = (online::norm(&c.title), online::norm(&sono_core::catalog::primary_artist(&c.artist)));
+        if *cs >= sono_core::catalog::SURE
+            && let Some((_, _, path)) = local.iter().find(|(t, a, _)| same_song(t, a, &nt, &na))
+        {
+            return PItem { local: Some(path.clone()), sure: Some(*cs), ..item };
+        }
+    }
     // look for a free copy under the catalog's spelling of the song: it's what uploads use
     let want = match &cat {
         Some((c, _)) => online::Wanted {
@@ -2119,6 +2287,103 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn songs_missed_in_the_rush_are_looked_for_again() {
+        let hit = |i: usize| PItem { web: Some(song(&i.to_string())), ..Default::default() };
+        let asked = Mutex::new(HashMap::<usize, usize>::new());
+        let settled = Mutex::new(Vec::new());
+        // every third song gets no answer the first time, and song 4 doesn't exist
+        let find = |i: usize| {
+            let mut a = asked.lock().unwrap();
+            let n = a.entry(i).or_default();
+            *n += 1;
+            Some(if i == 4 || (i.is_multiple_of(3) && *n == 1) { PItem::default() } else { hit(i) })
+        };
+        let tell = |i: usize, item: PItem, last: bool| {
+            if last {
+                settled.lock().unwrap().push((i, !lacking(&item)));
+            }
+            true
+        };
+        find_all(10, std::time::Duration::ZERO, find, tell);
+        let mut got = settled.into_inner().unwrap();
+        got.sort_unstable();
+        assert_eq!(got, (0..10).map(|i| (i, i != 4)).collect::<Vec<_>>(), "each song counted once, all but one found");
+        assert_eq!(asked.lock().unwrap()[&1], 1, "found songs aren't looked for twice");
+        // (offline mode turned on, or the playlist deleted: it stops)
+        let n = AtomicUsize::new(0);
+        find_all(100, std::time::Duration::ZERO, |_| { n.fetch_add(1, Ordering::SeqCst); None }, |_, _, _| true);
+        assert!(n.load(Ordering::SeqCst) <= 6);
+    }
+
+    #[test]
+    fn the_same_song_is_never_downloaded_twice() {
+        let dir = std::env::temp_dir().join(format!("sono-twin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let web = WebState::new(&dir, dir.join("Music"));
+        let named = |id: &str, title: &str, artist: &str, album: &str, duration: f64| WebTrack { id: id.into(), source: "audius".into(), title: title.into(), artist: artist.into(), album: album.into(), duration, stream: format!("https://x/{id}"), ..Default::default() };
+        let calls = AtomicUsize::new(0);
+        let get = |_: &str, to: &Path| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(60)); // long enough for the others to run into it
+            std::fs::write(to, b"music").map_err(|e| e.to_string())
+        };
+        let same = [
+            named("a", "One Last Breath", "Creed", "Weathered", 238.0),
+            named("b", "One Last Breath", "Creed", "Greatest Hits", 239.0),
+            named("c", "One Last Breath (Remastered 2025)", "Creed", "The Best Of", 0.0),
+        ];
+        // three playlists downloading at the same moment, each with its own copy of the song
+        std::thread::scope(|sc| {
+            for t in &same {
+                sc.spawn(|| {
+                    let _claim = Claim::on(&web, t);
+                    keep_song_with(&web, t, get, |_| None).unwrap();
+                });
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let copies: HashSet<_> = same.iter().map(|t| local_copy(&web, t).unwrap()).collect();
+        assert_eq!(copies.len(), 1, "they all play from the one file");
+        assert!(same.iter().all(|t| have_copy(&web, t)));
+        // other recordings are other songs
+        assert!(!have_copy(&web, &named("d", "One Last Breath (Live)", "Creed", "", 238.0)));
+        assert!(!have_copy(&web, &named("e", "One Last Breath", "Astiyan", "", 238.0)));
+
+        // removing one playlist's download leaves the copy another one plays
+        let list = |id: &str, t: &WebTrack| Playlist { id: id.into(), offline: true, items: vec![PItem { web: Some(t.clone()), ..Default::default() }], ..Default::default() };
+        *web.playlists.lock().unwrap() = vec![list("1", &same[0]), list("2", &same[1])];
+        for (gone, left) in [(0, true), (1, false)] {
+            web.playlists.lock().unwrap()[gone].offline = false;
+            let p = web.playlists.lock().unwrap()[gone].clone();
+            forget_unneeded(&web, &p);
+            assert_eq!(have_copy(&web, &same[1]), left);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_playlist_counts_what_is_here_already() {
+        let dir = std::env::temp_dir().join(format!("sono-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let web = WebState::new(&dir, dir.join("Music"));
+        let yours = dir.join("yours.mp3");
+        std::fs::write(&yours, b"music").unwrap();
+        let mut p = offline_playlist("p", &["a", "b"]);
+        p.offline = false;
+        p.items.push(PItem { local: Some(yours), ..Default::default() });
+        p.items.push(PItem { title: "nobody has it".into(), ..Default::default() });
+        keep_song_with(&web, &song("a"), |_, to| std::fs::write(to, b"music").map_err(|e| e.to_string()), |_| None).unwrap();
+        let c = count_songs(&web, &p, 0);
+        assert_eq!((c.done, c.total, c.none, c.local), (1, 3, 1, 1));
+        // looked for again: the missing one turned up, and still has to be downloaded
+        p.items[3].web = Some(song("c"));
+        let c = count_songs(&web, &p, 0);
+        assert_eq!((c.done, c.total, c.none, c.local), (1, 3, 0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
