@@ -16,6 +16,8 @@ export type WebTrack = {
   mine?: string | null;
   /** Honest audio quality/format label (e.g. "FLAC", "320 kbps"). */
   quality?: string | null;
+  /** True only after a full-copy lookup actually ran and found nothing. */
+  missing?: boolean;
 };
 export type Found = { tracks: WebTrack[]; failed: string[] };
 export type Sources = { tidal: boolean; saavn: boolean; ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };

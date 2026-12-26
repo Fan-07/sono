@@ -62,6 +62,9 @@ pub struct WebTrack {
     pub mine: Option<String>,
     /// Honest audio quality/format label (e.g. "FLAC", "320 kbps", "129 kbps").
     pub quality: Option<String>,
+    /// True once a full-copy lookup actually ran and found nothing (so UI can dim it honestly).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 /// Keys and optional server addresses for sources that support them.

@@ -30,6 +30,7 @@ const REFERER: &str = "https://music.youtube.com/";
 const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 const FILTER_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+const FILTER_VIDEOS: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
 
 const MIN_DURATION_TOLERANCE_MS: i64 = 10_000;
 const SHORT_TRACK_THRESHOLD_MS: i64 = 90_000;
@@ -503,6 +504,7 @@ fn make_track(video_id: &str, title: String, artist: String, album: String, dura
         canonical: false,
         mine: None,
         quality: None,
+        missing: false,
     }
 }
 
@@ -593,11 +595,11 @@ fn parse_two_row_song(r: &Value) -> Option<WebTrack> {
 
 // ---------------------------------------------------------------- catalog API
 
-pub fn search_songs(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+fn search_with_filter(query: &str, filter: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let v = post_json(
         "search",
         WEB_REMIX,
-        json!({ "context": client_context(WEB_REMIX), "query": query, "params": FILTER_SONGS }),
+        json!({ "context": client_context(WEB_REMIX), "query": query, "params": filter }),
         Duration::from_secs(12),
     )?;
     let mut rows = Vec::new();
@@ -615,6 +617,36 @@ pub fn search_songs(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> 
         }
     }
     Ok(out)
+}
+
+pub fn search_songs(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    search_with_filter(query, FILTER_SONGS, limit)
+}
+
+/// Split a video title like `"Drake - Too Good ft. Rihanna"` into `("Drake", "Too Good ft. Rihanna")`
+/// so label/fan-channel uploads match cleanly when a track is missing from `FILTER_SONGS`.
+fn split_video_title(title: &str) -> Option<(String, String)> {
+    let (a, b) = title.split_once(" - ")?;
+    let a = a.trim();
+    let b = b.trim();
+    if a.is_empty() || b.is_empty() || a.len() > 80 {
+        return None;
+    }
+    Some((a.to_string(), b.to_string()))
+}
+
+/// Search YouTube Music videos (used as a fallback when a song is missing from `FILTER_SONGS`,
+/// e.g. tracks only indexed as videos or audio uploads). Version tags and duration checks in
+/// `catalog::confidence` still reject remixes, covers, slowed/sped-up edits, and karaoke.
+pub fn search_videos(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    let mut tracks = search_with_filter(query, FILTER_VIDEOS, limit)?;
+    for t in &mut tracks {
+        if let Some((artist, clean_title)) = split_video_title(&t.title) {
+            t.artist = artist;
+            t.title = clean_title;
+        }
+    }
+    Ok(tracks)
 }
 
 /// Browse a YouTube / YouTube Music playlist via InnerTube. Returns `(name, picture, tracks)`.
@@ -1167,6 +1199,13 @@ mod tests {
         assert!(!duration_matches(30_000, Some(200_000)));
         assert!(duration_matches(195_000, Some(200_000)));
         assert!(duration_matches(30_000, None));
+    }
+
+    #[test]
+    fn splits_video_artist_and_title() {
+        assert_eq!(split_video_title("Drake - Too Good ft. Rihanna"), Some(("Drake".into(), "Too Good ft. Rihanna".into())));
+        assert_eq!(split_video_title("Just A Song Title"), None);
+        assert_eq!(split_video_title(" - Empty Artist"), None);
     }
 
     #[test]

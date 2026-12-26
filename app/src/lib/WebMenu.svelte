@@ -82,9 +82,9 @@
     {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if one}
       {#if !net.offlineMode}
-      {#if one.downloadable || (one.preview && one.stream && !one.mine)}
-        <button role="menuitem" disabled={web.saved.has(one.id)} onclick={() => then(() => web.download(one))}>
-          <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : "Download"}
+      {#if one.downloadable || (one.preview && !one.mine && !one.missing && !web.missing.has(one.id))}
+        <button role="menuitem" disabled={web.saved.has(one.id) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
+          <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
         </button>
       {:else if !one.preview && one.stream}
         <!-- streaming-only: kept inside Sono for offline, not as a file -->

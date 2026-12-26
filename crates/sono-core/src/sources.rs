@@ -171,6 +171,32 @@ impl MusicSource for YouTubeMusic {
     fn search(&self, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
         crate::ytm::search_songs(query, limit)
     }
+    /// Try `FILTER_SONGS` first, then retry with the album name, and finally check
+    /// YouTube Music videos (`"{artist} {title} audio"`) for tracks not indexed as songs.
+    fn find(&self, want: &Want) -> Result<Vec<WebTrack>, String> {
+        let q = plain_query(want);
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut found = self.search(&q, 10)?;
+        if online::best_match(want, &found).is_some() {
+            return Ok(found);
+        }
+        let album = online::norm(&want.album);
+        if !album.is_empty() {
+            let qa = format!("{q} {album}");
+            if let Ok(more) = self.search(&qa, 10) {
+                found.extend(more);
+                if online::best_match(want, &found).is_some() {
+                    return Ok(found);
+                }
+            }
+        }
+        if let Ok(vids) = crate::ytm::search_videos(&format!("{q} audio"), 8) {
+            found.extend(vids);
+        }
+        Ok(found)
+    }
     fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
         if t.stream.is_empty() {
             return Err("this song has nothing to play".into());

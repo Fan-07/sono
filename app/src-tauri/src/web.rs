@@ -371,6 +371,7 @@ fn upgraded(app: &AppHandle, mut tracks: Vec<WebTrack>) -> Vec<WebTrack> {
         if let Some(full) = web.full_copy(t) {
             *t = full;
         }
+        t.missing = no_free_copy(&web, t);
     }
     mark_mine(&app.state::<AppState>(), &mut tracks);
     tracks
@@ -779,6 +780,7 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
                     if let Some(full) = web.full_copy(t) {
                         *t = full;
                     }
+                    t.missing = no_free_copy(&web, t);
                 }
                 let mut results = search::results(&q, tracks, artists, local.clone(), &taste);
                 mark_mine(&st, &mut results.tracks);
@@ -834,13 +836,12 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
     .await
 }
 
-/// How many of a search's previews to look for full copies of, best first.
-const UPGRADE_TOP: usize = 20;
+/// How many of a search's catalog entries to look for full copies of, best first.
+const UPGRADE_TOP: usize = 60;
 
-/// Look on the free libraries for full copies of the best few previews among `shown`, a
-/// few at a time, calling `found` each time one turns up. Stops when `current` says a newer
-/// search has started. Each preview is only looked for once a session (found ones are
-/// remembered for good).
+/// Look on the music sources for full copies of the catalog entries among `shown`, a
+/// few at a time, calling `found` each time one finishes (found or marked missing). Stops
+/// when `current` says a newer search has started or offline mode turns on.
 fn find_full_copies(web: &WebState, shown: &[WebTrack], current: &(dyn Fn() -> bool + Sync), found: impl Fn() + Sync) {
     let todo: Vec<&WebTrack> = {
         let known = web.full_copies.lock().unwrap();
@@ -852,16 +853,15 @@ fn find_full_copies(web: &WebState, shown: &[WebTrack], current: &(dyn Fn() -> b
     let keys = web.keys.lock().unwrap().clone();
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..3 {
+        for _ in 0..4 {
             scope.spawn(|| {
-                while current() {
+                while current() && !sono_core::net::blocked() {
                     let Some(t) = todo.get(next.fetch_add(1, Ordering::SeqCst)) else { break };
                     let want =
                         online::Wanted { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, isrc: t.isrc.clone() };
                     let full = online::find_free(&want, &keys).map(|(f, _)| sono_core::catalog::adopt(t, f));
-                    let hit = full.is_some();
                     web.remember_full_copy(&t.id, full);
-                    if hit && current() {
+                    if current() && !sono_core::net::blocked() {
                         found();
                     }
                 }

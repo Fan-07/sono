@@ -14,9 +14,10 @@
   const saved = $derived(web.saved.has(t.id));
   const saving = $derived(web.saving.has(t.id));
   const kept = $derived(web.kept.has(t.id));
+  const unavailable = $derived(!!t.missing || web.missing.has(t.id));
 </script>
 
-<div class="row" class:current class:gone={!t.stream}>
+<div class="row" class:current class:gone={unavailable}>
   <button class="main" onclick={onplay} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play">
     <span class="cv">
       <Cover id={"web:" + t.id} size="44px" radius="12px" />
@@ -38,13 +39,13 @@
   <div class="acts">
     {#if t.mine}
       <span class="icon-btn off done" title="Already in your library"><Icon name="check" size={20} /></span>
-    {:else if t.downloadable || (t.preview && t.stream)}
-      <!-- a preview: Sono looks for a full free copy to download, and says if there's none -->
-      <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Downloaded" : "Download"} title={saved ? "Downloaded" : saving ? "Downloading…" : t.preview ? "Download the full song, if a free library has it" : "Download (free)"}>
+    {:else if t.downloadable || (t.preview && !unavailable)}
+      <!-- a catalog entry: Sono looks for a full copy on demand when downloaded, and says if there's none -->
+      <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Downloaded" : "Download"} title={saved ? "Downloaded" : saving ? "Downloading…" : t.preview ? "Find and download the full song" : "Download (free)"}>
         {#if saving}<span class="spin"></span>{:else}<Icon name={saved ? "check" : "save"} size={20} />{/if}
       </button>
     {:else if t.preview}
-      <span class="icon-btn off" title="No free library has this song: nothing to download"><Icon name="stream" size={20} /></span>
+      <span class="icon-btn off" title="No full copy was found online for this song"><Icon name="stream" size={20} /></span>
     {:else}
       <!-- the artist allows streaming only: kept inside Sono for offline -->
       <button class="icon-btn" class:done={kept} onclick={() => web.toggleKeep(t)} disabled={saving} aria-label={kept ? "Saved for offline" : "Save for offline"} title={kept ? "Saved for offline inside Sono (click to remove)" : "The artist allows streaming only: save it inside Sono to play offline"}>

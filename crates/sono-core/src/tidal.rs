@@ -183,6 +183,7 @@ fn parse_track(v: &Value) -> Option<WebTrack> {
         canonical: true,
         mine: None,
         quality,
+        missing: false,
     })
 }
 

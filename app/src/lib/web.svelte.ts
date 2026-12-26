@@ -29,6 +29,8 @@ class Web {
   saving = $state<Set<string>>(new Set());
   /** Streaming-only songs saved for offline inside the app, by id. */
   kept = $state<Set<string>>(new Set());
+  /** Catalog songs whose on-demand full-copy lookup actually ran and found nothing. */
+  missing = $state<Set<string>>(new Set());
   /** How far each downloaded playlist has got, by playlist id. */
   offline = $state<Record<string, OfflineProgress>>({});
   /** The "Download all" running now (or that just ended). */
@@ -181,9 +183,22 @@ class Web {
   async download(t: WebTrack) {
     if (this.saving.has(t.id) || this.saved.has(t.id)) return;
     this.saving = new Set([...this.saving, t.id]);
-    const r = await app.run(webapi.download(t));
-    this.saving = new Set([...this.saving].filter((x) => x !== t.id));
+    let r: { path: string; existed: boolean } | undefined;
+    try {
+      r = await webapi.download(t);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e);
+      if (msg.toLowerCase().includes("no full copy")) {
+        this.missing = new Set([...this.missing, t.id]);
+      }
+      app.say(msg);
+    } finally {
+      this.saving = new Set([...this.saving].filter((x) => x !== t.id));
+    }
     if (!r) return;
+    if (this.missing.has(t.id)) {
+      this.missing = new Set([...this.missing].filter((x) => x !== t.id));
+    }
     this.saved = new Set([...this.saved, t.id]);
     localStorage.setItem("sono.saved", JSON.stringify([...this.saved]));
     app.library = await api.libraryGet();
