@@ -17,7 +17,6 @@
   import Widgets from "./lib/Widgets.svelte";
   import { skin, mountSkin } from "./lib/skin.svelte";
   import Discover from "./views/Discover.svelte";
-  import Playlists from "./views/Playlists.svelte";
   import WebMenu from "./lib/WebMenu.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
   import { closeOnBack, goBackStep } from "./lib/back.svelte";
@@ -101,7 +100,7 @@
   const go = (id: typeof app.screen) => leavePlayer(() => (app.screen = id));
 
   // a new screen slides in from the side its tab is on; the player comes up from the bottom
-  const ORDER = ["listen", "library", "discover", "playlists", "cipher", "themes", "settings"];
+  const ORDER = ["listen", "library", "discover", "cipher", "themes", "settings"];
   let last = app.screen;
   function cameFrom() {
     const was = last;
@@ -273,8 +272,6 @@
         <Library />
       {:else if app.screen === "discover" && !net.offlineMode}
         <Discover />
-      {:else if app.screen === "playlists"}
-        <Playlists />
       {:else if app.screen === "cipher" && !net.offlineMode}
         <Cipher />
       {:else if app.screen === "themes"}

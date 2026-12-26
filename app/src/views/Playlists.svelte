@@ -1,4 +1,6 @@
 <script lang="ts">
+  // Two halves, both shown by Library: all your playlists (its Playlists section), and with
+  // `page`, the open one, over the top of it.
   import { closeOnBack } from "../lib/back.svelte";
   // Your playlists: make them, decorate them, fill them with your own songs and free online
   // ones, or bring one over from Spotify / YouTube Music by pasting its link.
@@ -15,6 +17,8 @@
   import { net } from "../lib/net.svelte";
   import { zoomTo } from "../lib/zoom";
 
+  let { page = false, query = "" }: { page?: boolean; query?: string } = $props();
+
   let editing = $state<Playlist | null>(null);
   let importOpen = $state(false);
   let importText = $state("");
@@ -28,7 +32,7 @@
     web.init();
   });
 
-  closeOnBack(() => !!web.openId, () => closeList());
+  closeOnBack(() => page && !!web.openId, () => closeList());
   const open = $derived(web.playlists.find((p) => p.id === web.openId) ?? null);
   const byPath = $derived(new Map(app.library.tracks.map((t) => [t.path, t])));
   const stats = $derived.by(() => {
@@ -81,6 +85,16 @@
     return () => clearTimeout(t);
   });
 
+  /** Your own ones first, then the ones brought over, by where they came from. */
+  const groups = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    const hits = web.playlists.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
+    const from = (p: Playlist) => (p.source?.includes("spotify") ? "From Spotify" : p.source?.includes("youtu") ? "From YouTube Music" : "Your playlists");
+    return ["Your playlists", "From Spotify", "From YouTube Music"].map((name) => ({ name, lists: hits.filter((p) => from(p) === name) })).filter((g) => g.lists.length);
+  });
+  /** This playlist's songs are being looked up right now. */
+  const looking = $derived(!!open && web.importing?.id === open.id);
+
   function blank(): Playlist {
     return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
   }
@@ -127,11 +141,9 @@
   }
 
   async function doImport() {
-    if (await web.importFrom(importText)) {
+    if (await web.importFrom(importText, importDownload)) {
       importOpen = false;
       importText = "";
-      const p = web.playlists.find((x) => x.id === web.openId);
-      if (importDownload && p) web.toggleDownload(p);
     }
   }
   async function readTextFile(e: Event) {
@@ -144,7 +156,8 @@
 </script>
 
 <section class="pls">
-  {#if open}
+  {#if page}
+    {#if open}
     <div class="scroll body">
       <button class="icon-btn back" onclick={closeList} aria-label="Back to playlists"><Icon name="back" /></button>
       <header class="phead">
@@ -155,7 +168,7 @@
           <h1>{open.name}</h1>
           {#if open.description}<div class="desc">{open.description}</div>{/if}
           <div class="faint">
-            {#if stats.missing || stats.previews}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{open.offline && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
+            {#if !looking && (stats.missing || stats.previews)}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{open.offline && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
           </div>
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
@@ -178,7 +191,8 @@
       {#if open.offline && dl?.running && dl.total}
         <div class="progress" title="Downloading {dl.done} of {dl.total}"><div class="fill" style="width:{(dl.done / dl.total) * 100}%"></div></div>
       {/if}
-      {#if web.importing && web.importing.total}
+      {#if looking && web.importing?.total}
+        <div class="importing small"><span class="spin"></span>Finding songs: {web.importing.done} of {web.importing.total}. You can keep using Sono.</div>
         <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
       {/if}
 
@@ -198,7 +212,7 @@
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
             {@const away = (kind === "web" || kind === "preview") && !net.online && !!ready && !ready.has(it.web!.id)}
-            {@const kept = kind === "web" && !!open.offline && !!ready?.has(it.web!.id)}
+            {@const kept = (kind === "web" || kind === "preview") && !!open.offline && !!ready?.has(it.web!.id)}
             <li
               class:over={dragOver === n && dragFrom !== null && dragFrom > n}
               class:under={dragOver === n && dragFrom !== null && dragFrom < n}
@@ -223,7 +237,7 @@
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
                 <span class="where">
-                  {#if kind === "missing"}Not found{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
+                  {#if kind === "missing"}{looking ? "Looking…" : "Not found"}{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -238,20 +252,25 @@
         </ol>
       {/if}
     </div>
+    {/if}
   {:else}
-    <header class="bar">
-      <h1>Playlists</h1>
-      <div class="tools">
-        {#if !net.offlineMode}<button class="btn tonal" onclick={() => (importOpen = !importOpen)}><Icon name="link" size={18} />Import</button>{/if}
-        <button class="btn" onclick={() => (editing = blank())}><Icon name="plus" size={18} />New playlist</button>
-      </div>
-    </header>
-
     <div class="scroll body">
+      <div class="actions">
+        <button class="action" onclick={() => (editing = blank())}>
+          <span class="aicon"><Icon name="plus" size={22} /></span>
+          <span class="atext"><span class="pname">New playlist</span><span class="pcount">Empty</span></span>
+        </button>
+        {#if !net.offlineMode}
+          <button class="action" aria-expanded={importOpen} onclick={() => (importOpen = !importOpen)}>
+            <span class="aicon"><Icon name="link" size={22} /></span>
+            <span class="atext"><span class="pname">Import</span><span class="pcount">Link or file</span></span>
+          </button>
+        {/if}
+      </div>
       {#if importOpen && !net.offlineMode}
         <div class="import card">
           <h2>Bring a playlist over</h2>
-          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). Sono finds the real song in its catalog, then a free full copy on the music libraries. Songs with no free copy play a 30-second preview, and anything it can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
+          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). The playlist shows up right away and its songs are found one by one. Anything Sono can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
           <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
           {#if web.importing}
             <div class="importing">
@@ -286,19 +305,20 @@
           <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
         </div>
       {/if}
-      <div class="grid" class:stagger={fresh}>
-        {#each web.playlists as p, i (p.id)}
-          <button class="pl" style="--i:{i}" onclick={(e) => openList(p.id, e)}>
-            <span class="tile" data-zoom="playlist-{p.id}"><PlaylistArt playlist={p} /></span>
-            <span class="pname">{p.name}</span>
-            <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}</span>
-          </button>
-        {/each}
-        <button class="pl newtile" style="--i:{web.playlists.length}" onclick={() => (editing = blank())}>
-          <span class="newart"><Icon name="plus" size={36} /></span>
-          <span class="pname">New playlist</span>
-        </button>
-      </div>
+      {#each groups as g (g.name)}
+        {#if groups.length > 1 || g.name !== "Your playlists"}<h2 class="gname">{g.name}</h2>{/if}
+        <div class="grid" class:stagger={fresh}>
+          {#each g.lists as p, i (p.id)}
+            <button class="pl" style="--i:{i}" onclick={(e) => openList(p.id, e)}>
+              <span class="tile" data-zoom="playlist-{p.id}"><PlaylistArt playlist={p} /></span>
+              <span class="pname">{p.name}</span>
+              <span class="pcount">{p.items.length} {p.items.length === 1 ? "song" : "songs"}{p.offline ? " · Downloaded" : ""}</span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        {#if query && web.playlists.length}<p class="muted">No playlists match “{query}”.</p>{/if}
+      {/each}
     </div>
   {/if}
 </section>
@@ -308,9 +328,21 @@
 {/if}
 
 <style>
-  .pls { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 36px 18px; }
-  .tools { display: flex; gap: 10px; }
+  .pls { flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+  .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 45%), 1fr)); gap: 12px; margin-bottom: 26px; }
+  .action {
+    display: flex; align-items: center; gap: 14px; min-width: 0; padding: 10px; text-align: left;
+    border-radius: var(--r-m); background: var(--surface-2); border: 1px solid var(--line);
+    transition: background 120ms var(--ease), transform var(--spring-time) var(--spring);
+  }
+  .action:hover { background: var(--surface-3); }
+  .action:active { transform: scale(0.97); }
+  .aicon { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: calc(var(--r-m) - 6px); background: var(--surface-3); }
+  .atext { min-width: 0; display: flex; flex-direction: column; }
+  .atext .pcount { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gname { margin-bottom: 14px; }
+  .grid + .gname { margin-top: 32px; }
+  .importing.small { font-size: 13px; margin-bottom: 10px; }
   .body { flex: 1; min-height: 0; padding: 0 36px 28px; position: relative; }
   h2 { margin: 0; font-size: 20px; font-weight: 600; }
 
@@ -320,12 +352,10 @@
   .pl :global(.art) { transition: border-radius var(--spring-time) var(--spring); }
   .tile, .acover { display: block; }
   .tile { transition: transform var(--spring-time) var(--spring); }
-  .pl:active :is(.tile, .newart) { transform: scale(0.95); }
+  .pl:active .tile { transform: scale(0.95); }
   .pl:hover :global(.art) { border-radius: var(--r-l) !important; }
   .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pcount { color: var(--ink-2); font-size: 13px; }
-  .newart { aspect-ratio: 1; border-radius: var(--r-m); border: 2px dashed var(--line); display: grid; place-items: center; color: var(--ink-3); margin-bottom: 10px; transition: border-color 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring); }
-  .newtile:hover .newart { border-color: var(--ink-3); color: var(--ink); }
 
   .card { background: var(--surface-2); border: 1px solid var(--line); }
   .import { display: flex; flex-direction: column; gap: 12px; margin-bottom: 26px; }
@@ -383,8 +413,9 @@
     /* album / playlist page: cover on top, then the title and buttons, like phone music apps */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
     .pinfo h1 { font-size: 30px; }
-    .bar { flex-wrap: wrap; gap: 12px; padding: 0 16px 14px; }
     .body { padding: 0 16px 18px; }
+    .action { gap: 10px; padding: 8px; }
+    .aicon { width: 40px; height: 40px; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(calc(min(140px, 50vw - 24px) * var(--covers, 1)), 1fr)); gap: 20px 14px; }
     /* the big picture goes on top: beside it, the name had room for one letter a line */
     .phead { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 18px; }

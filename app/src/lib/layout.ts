@@ -4,7 +4,7 @@
 import { phone } from "./platform";
 import { standalone } from "./standalone";
 
-export type TabId = "listen" | "library" | "discover" | "playlists" | "cipher";
+export type TabId = "listen" | "library" | "discover" | "cipher";
 export type BarId = TabId | "themes" | "settings";
 
 export type Layout = {
@@ -46,7 +46,6 @@ export const TABS: { id: TabId; label: string; icon: string }[] = ([
   { id: "listen", label: "Listen", icon: "listen" },
   { id: "library", label: "Library", icon: "library" },
   { id: "discover", label: "Discover", icon: "globe" },
-  { id: "playlists", label: "Playlists", icon: "playlist" },
   { id: "cipher", label: "Cipher", icon: "cipher" },
 ] as { id: TabId; label: string; icon: string }[]).filter((t) => exists(t.id));
 
@@ -129,7 +128,8 @@ export function readLayout(saved: unknown): Layout {
   for (const [k, v] of Object.entries(s.names ?? {})) if (KNOWN.has(k) && typeof v === "string" && v.trim()) names[k as BarId] = v;
   return {
     hidden: Array.isArray(s.hidden) ? s.hidden.filter((x) => KNOWN.has(x)) : d.hidden,
-    start: TABS.some((t) => t.id === s.start) ? s.start! : d.start,
+    // (Playlists was a tab of its own once; it's in Library now)
+    start: (s.start as string) === "playlists" ? "library" : TABS.some((t) => t.id === s.start) ? s.start! : d.start,
     names,
     labels: s.labels ?? d.labels,
     edges: s.edges === "joined" || s.edges === "card" ? s.edges : "auto",
@@ -200,7 +200,7 @@ export function justMyLibrary(phone: boolean): Version {
     layout: {
       ...plain(),
       // (a phone has its own volume buttons)
-      hidden: ["listen", "discover", "playlists", "cipher", "themes", "settings", ...(phone ? ["volume"] : []), "menu-cipher"].filter(exists),
+      hidden: ["listen", "discover", "cipher", "themes", "settings", ...(phone ? ["volume"] : []), "menu-cipher"].filter(exists),
       start: "library",
       edges: "joined",
     },
