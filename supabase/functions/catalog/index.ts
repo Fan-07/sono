@@ -1,14 +1,18 @@
 // Sono's shared index: one small web service every copy of Sono can ask.
 //
-// - Song and artist info (from Deezer's free public API), remembered in the database as
-//   people search, so popular lookups are answered from here and the database grows into
-//   an index of everything Sono users care about. Never audio.
+// - Who's who: tens of thousands of artists and their best-known songs, from MusicBrainz and
+//   ListenBrainz (free to copy). It fills itself: a timer calls /crawl every minute, which
+//   fetches the most listened-to artists' songs and finds more artists through theirs.
+//   Never audio.
+// - Searches: the index works out who was meant (typos, capitals and all), Deezer's free
+//   public API is asked for them, and its answer is kept for a day.
 // - Whole Spotify playlists (their embed page only shows 100 songs), when Spotify lets
 //   this project's Spotify app read them (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).
 // - Taste transfer codes: leave a bundle under a short code, collect it on another device.
 //
 // Answers use Deezer's own shapes ({ data: [...] }), so the app reads them with the same
-// code it uses when it asks Deezer directly.
+// code it uses when it asks Deezer directly. Songs and artists from the index carry an
+// `mbid` instead of Deezer's id.
 //
 // Routes (GET unless said):
 //   /search?q=            artists + songs (+ the artist's top songs when q is their name)
@@ -18,8 +22,11 @@
 //   /spotify?kind=&id=    a Spotify playlist or album as a list of songs
 //   POST /transfer        { ...anything } -> { code }
 //   /transfer?code=       -> { payload }
+//   POST /crawl           fill the index a little more (only with the timer's key)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
@@ -80,32 +87,6 @@ async function deezer(path: string): Promise<any> {
   throw new Error("deezer busy");
 }
 
-// remember songs and artists for the fuzzy index (best effort: never fails a request)
-async function remember(tracks: DTrack[], artists: DTrack[]) {
-  try {
-    const t = tracks.filter(Boolean).map((x) => ({
-      id: x.id,
-      title: x.title,
-      artist: x.contributors?.length ? x.contributors.map((c: any) => c.name).join(", ") : x.artist?.name ?? "",
-      artist_id: x.artist?.id ?? null,
-      album: x.album?.title ?? null,
-      album_id: x.album?.id ?? null,
-      cover: x.album?.cover_xl ?? null,
-      duration: x.duration ?? 0,
-      rank: x.rank ?? 0,
-      isrc: x.isrc ?? null,
-      has_preview: !!x.preview,
-      link: x.link ?? null,
-      updated_at: new Date().toISOString(),
-    }));
-    if (t.length) await db.from("catalog_tracks").upsert(t, { onConflict: "id", ignoreDuplicates: false });
-    const a = artists.filter(Boolean).map((x) => ({ id: x.id, name: x.name, fans: x.nb_fan ?? 0, picture: x.picture_xl ?? null, updated_at: new Date().toISOString() }));
-    if (a.length) await db.from("catalog_artists").upsert(a, { onConflict: "id" });
-  } catch (_) {
-    // the index is a nice-to-have
-  }
-}
-
 async function cached(key: string, make: () => Promise<unknown>): Promise<unknown> {
   const { data } = await db.from("lookup_cache").select("payload, created_at").eq("key", key).maybeSingle();
   if (data && Date.now() - new Date(data.created_at).getTime() < DAY) return data.payload;
@@ -119,75 +100,212 @@ const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 
 // ------------------------------------------------------------------ routes
 
+// a song or artist from the index, in Deezer's shape. Listens become Deezer's 0-1,000,000
+// popularity, on a log scale (the most played songs have a few hundred thousand listens)
+function fromRow(r: any) {
+  return {
+    id: r.mbid,
+    mbid: r.mbid,
+    title: r.title,
+    duration: r.duration,
+    rank: Math.round(Math.min(1, Math.log1p(r.listens) / 13) ** 2 * 1_000_000),
+    link: "https://musicbrainz.org/recording/" + r.mbid,
+    preview: "",
+    readable: true,
+    artist: { name: r.artist },
+    album: { title: r.album, cover_xl: r.release_mbid ? `https://coverartarchive.org/release/${r.release_mbid}/front-500` : null },
+  };
+}
+
+const artistRow = (r: any) => ({ id: r.mbid, mbid: r.mbid, name: r.aka ?? r.name, listens: r.listens });
+
+async function indexed(q: string) {
+  const [t, a] = await Promise.all([db.rpc("sono_search_tracks", { q, max: 20 }), db.rpc("sono_search_artists", { q, max: 6 })]);
+  return { tracks: (t.data ?? []).map(fromRow), artists: (a.data ?? []).map(artistRow) };
+}
+
+// edits to get from one word to another, swapped neighbours counting once
+function edits(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// the well-known artist this search is a misspelling of, if it is one
+function meant(q: string, artists: any[]): string | null {
+  const k = fold(q);
+  if (artists.some((a) => fold(a.name) === k && a.listens >= 1000)) return null;
+  const near = artists.filter((a) => a.listens >= 20000 && k.length >= 5 && edits(k, fold(a.name)) <= (k.length >= 8 ? 2 : 1));
+  near.sort((x, y) => y.listens - x.listens);
+  return near[0]?.name ?? null;
+}
+
 async function search(q: string, strict: boolean) {
   const key = (strict ? "strict:" : "search:") + q.toLowerCase().trim();
+  if (strict) {
+    return await cached(key, async () => {
+      const t = await deezer(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
+      return { tracks: { data: (t.data ?? []).map(slimTrack).filter(Boolean) } };
+    });
+  }
+  const known = indexed(q).catch(() => ({ tracks: [], artists: [] }));
   try {
     return await cached(key, async () => {
-      if (strict) {
-        const t = await deezer(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
-        const tracks = (t.data ?? []).map(slimTrack).filter(Boolean);
-        await remember(tracks, []);
-        return { tracks: { data: tracks } };
-      }
+      const own = await known;
+      const ask = meant(q, own.artists) ?? q;
       const [a, t] = await Promise.all([
-        deezer(`/search/artist?q=${encodeURIComponent(q)}&limit=6`),
-        deezer(`/search/track?q=${encodeURIComponent(q)}&limit=30`),
+        deezer(`/search/artist?q=${encodeURIComponent(ask)}&limit=6`),
+        deezer(`/search/track?q=${encodeURIComponent(ask)}&limit=30`),
       ]);
       const artists = (a.data ?? []).map(slimArtist).filter(Boolean);
       let tracks = (t.data ?? []).map(slimTrack).filter(Boolean);
-      const named = artists.find((x: any) => fold(x.name) === fold(q));
+      const named = artists.filter((x: any) => fold(x.name) === fold(ask)).sort((x: any, y: any) => y.nb_fan - x.nb_fan)[0];
       if (named) {
         const top = ((await deezer(`/artist/${named.id}/top?limit=15`)).data ?? []).map(slimTrack).filter(Boolean);
         const have = new Set(top.map((x: any) => x.id));
         tracks = [...top, ...tracks.filter((x: any) => !have.has(x.id))];
       }
-      await remember(tracks, artists);
+      // artists and songs only the index has go after Deezer's
+      const names = new Set(artists.map((x: any) => fold(x.name)));
+      artists.push(...own.artists.filter((x: any) => !names.has(fold(x.name))));
+      tracks.push(...own.tracks);
       return { artists: { data: artists }, tracks: { data: tracks } };
     });
   } catch (_) {
-    // Deezer unreachable: answer from what's been remembered
-    const [{ data: ta }, { data: aa }] = await Promise.all([
-      db.rpc("sono_search_tracks", { q, max: 30 }),
-      strict ? Promise.resolve({ data: [] }) : db.rpc("sono_search_artists", { q, max: 6 }),
-    ]);
-    const tracks = (ta ?? []).map(fromRow);
-    const artists = (aa ?? []).map((r: any) => ({ id: r.id, name: r.name, nb_fan: r.fans, picture_xl: r.picture }));
-    if (!tracks.length && !artists.length) return { error: "nothing found and the catalog is unreachable" };
-    return strict ? { tracks: { data: tracks } } : { artists: { data: artists }, tracks: { data: tracks } };
+    // Deezer unreachable: the index answers alone
+    const own = await known;
+    if (!own.tracks.length && !own.artists.length) return { error: "nothing found and the catalog is unreachable" };
+    return { artists: { data: own.artists }, tracks: { data: own.tracks } };
   }
 }
 
-function fromRow(r: any) {
-  return {
-    id: r.id,
-    title: r.title,
-    duration: r.duration,
-    rank: r.rank,
-    isrc: r.isrc,
-    link: r.link,
-    preview: r.has_preview ? "https://www.deezer.com/track/" + r.id : "",
-    readable: true,
-    artist: { id: r.artist_id, name: r.artist },
-    album: { id: r.album_id, title: r.album, cover_xl: r.cover },
-  };
-}
-
 async function artistTop(id: string, limit: number) {
+  if (/^[0-9a-f-]{36}$/.test(id)) {
+    const { data } = await db.from("catalog_tracks").select("*").eq("artist_mbid", id).order("listens", { ascending: false }).limit(limit);
+    return { data: (data ?? []).map(fromRow) };
+  }
   return await cached(`artist:${id}:${limit}`, async () => {
     const v = await deezer(`/artist/${encodeURIComponent(id)}/top?limit=${limit}`);
-    const tracks = (v.data ?? []).map(slimTrack).filter(Boolean);
-    await remember(tracks, []);
-    return { data: tracks };
+    return { data: (v.data ?? []).map(slimTrack).filter(Boolean) };
   });
 }
 
 async function byIsrc(code: string) {
-  const { data } = await db.from("catalog_tracks").select("*").eq("isrc", code.toUpperCase()).order("rank", { ascending: false }).limit(1);
-  if (data?.length) return fromRow(data[0]);
-  const v = slimTrack(await deezer(`/track/isrc:${encodeURIComponent(code)}`));
-  if (!v) return { error: "not found" };
-  await remember([v], []);
-  return v;
+  return await cached(`isrc:${code.toUpperCase()}`, async () => slimTrack(await deezer(`/track/isrc:${encodeURIComponent(code)}`)) ?? { error: "not found" });
+}
+
+// ------------------------------------------------------------------ filling the index
+
+const LB = "https://api.listenbrainz.org/1";
+const SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json?algorithm=session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30&artist_mbids=";
+const UA = { "User-Agent": "Sono index (+https://github.com/Fan-07/sono)", Accept: "application/json" };
+const BATCH = 60;
+/** Artists fewer people than this listen to aren't worth the room. */
+const MIN_LISTENS = 300;
+
+async function lb(url: string, init: RequestInit = {}): Promise<any> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20_000) });
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, (Number(res.headers.get("x-ratelimit-reset-in")) || 5) * 1000 + 200));
+      continue;
+    }
+    // close to the limit: wait for the next window instead of hitting it
+    if (Number(res.headers.get("x-ratelimit-remaining") ?? 9) < 3) await new Promise((r) => setTimeout(r, (Number(res.headers.get("x-ratelimit-reset-in")) || 5) * 1000));
+    if (!res.ok) throw new Error(`listenbrainz ${res.status}`);
+    return await res.json();
+  }
+  throw new Error("listenbrainz busy");
+}
+
+async function seed() {
+  for (const range of ["all_time", "year", "month"]) {
+    const v = await lb(`${LB}/stats/sitewide/artists?range=${range}&count=1000`);
+    const rows = (v.payload?.artists ?? []).filter((a: any) => a.artist_mbid && a.artist_name)
+      .map((a: any) => ({ mbid: a.artist_mbid, name: a.artist_name, listens: range === "all_time" ? a.listen_count : 0 }));
+    const unique = [...new Map(rows.map((r: any) => [r.mbid, r])).values()];
+    await db.from("catalog_artists").upsert(unique, { onConflict: "mbid", ignoreDuplicates: range !== "all_time" });
+  }
+}
+
+/** How many of an artist's songs to keep: more for the ones people search for most. */
+const songsFor = (listens: number) => (listens > 500_000 ? 60 : listens > 100_000 ? 25 : listens > 20_000 ? 10 : 3);
+
+async function crawlOne(a: any, found: Map<string, string>) {
+  const recs: any[] = await lb(`${LB}/popularity/top-recordings-for-artist/${a.mbid}`);
+  const credits = new Map<string, number>();
+  const seen = new Set<string>();
+  const songs: any[] = [];
+  for (const r of recs) {
+    if (!r.recording_mbid || !r.recording_name) continue;
+    if (r.artists?.[0]?.artist_mbid === a.mbid) {
+      const n = r.artists[0].artist_credit_name;
+      credits.set(n, (credits.get(n) ?? 0) + (r.total_listen_count ?? 0));
+    }
+    const k = fold(r.recording_name);
+    if (songs.length >= songsFor(a.listens) || seen.has(k)) continue;
+    seen.add(k);
+    songs.push({
+      mbid: r.recording_mbid,
+      title: r.recording_name,
+      artist: r.artist_name,
+      artist_mbid: a.mbid,
+      album: r.release_name ?? null,
+      release_mbid: r.caa_release_mbid ?? null,
+      duration: Math.round((r.length ?? 0) / 1000),
+      listens: r.total_listen_count ?? 0,
+    });
+  }
+  if (songs.length) {
+    const { error } = await db.from("catalog_tracks").upsert(songs, { onConflict: "mbid" });
+    if (error) throw new Error(error.message);
+  }
+  const aka = [...credits.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+  await db.from("catalog_artists").update({ aka: aka && fold(aka) !== fold(a.name) ? aka : null, crawled_at: new Date().toISOString() }).eq("mbid", a.mbid);
+  for (const s of await lb(SIMILAR + a.mbid).catch(() => [])) if (s.artist_mbid && s.name) found.set(s.artist_mbid, s.name);
+}
+
+async function crawl() {
+  const { count } = await db.from("catalog_artists").select("mbid", { count: "exact", head: true });
+  if (!count) await seed();
+  const { data: batch } = await db.rpc("sono_claim", { n: BATCH });
+  const todo = [...(batch ?? [])].sort((x: any, y: any) => y.listens - x.listens);
+  const found = new Map<string, string>();
+  const stop = Date.now() + 100_000;
+  let ok = 0, failed = 0;
+  await Promise.all([0, 1, 2].map(async () => {
+    for (let a = todo.shift(); a && Date.now() < stop; a = todo.shift()) {
+      try {
+        await crawlOne(a, found);
+        ok++;
+      } catch (e) {
+        failed++;
+        console.log("crawl", a.name, String((e as Error).message ?? e));
+      }
+    }
+  }));
+  // artists like those that aren't in the index yet, if enough people listen to them
+  const ids = [...found.keys()];
+  const fresh: string[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await db.from("catalog_artists").select("mbid").in("mbid", ids.slice(i, i + 150));
+    const have = new Set((data ?? []).map((r: any) => r.mbid));
+    fresh.push(...ids.slice(i, i + 150).filter((x) => !have.has(x)));
+  }
+  let added = 0;
+  for (let i = 0; i < fresh.length; i += 500) {
+    const counts: any[] = await lb(`${LB}/popularity/artist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artist_mbids: fresh.slice(i, i + 500) }) }).catch(() => []);
+    const rows = counts.filter((c) => (c.total_listen_count ?? 0) >= MIN_LISTENS).map((c) => ({ mbid: c.artist_mbid, name: found.get(c.artist_mbid)!, listens: c.total_listen_count })).filter((r) => r.name);
+    if (rows.length) await db.from("catalog_artists").upsert(rows, { onConflict: "mbid", ignoreDuplicates: true });
+    added += rows.length;
+  }
+  console.log(`crawled ${ok}, failed ${failed}, found ${added} new artists`);
 }
 
 // ------------------------------------------------------------------ Spotify playlists
@@ -310,6 +428,13 @@ Deno.serve(async (req) => {
   const p = url.searchParams;
   try {
     if (route === "/transfer") return req.method === "POST" ? await transferPut(req) : await transferGet(p.get("code") ?? "");
+    if (route === "/crawl" && req.method === "POST") {
+      const { data } = await db.from("crawl_settings").select("key").single();
+      if (!data?.key || req.headers.get("x-sono-key") !== data.key) return json({ error: "no" }, 403);
+      // answer at once and carry on in the background: the timer doesn't wait
+      EdgeRuntime.waitUntil(crawl().catch((e) => console.log("crawl failed", String(e?.message ?? e))));
+      return json({ ok: true });
+    }
     if (req.method !== "GET") return json({ error: "GET only" }, 405);
     switch (route) {
       case "/search": {
