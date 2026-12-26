@@ -242,6 +242,10 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # the emulator gets an "old" Sono, to see that it says there's a newer one
+      - name: Pretend to be an older version
+        run: python3 scripts/set-version.py 1.0.0
+
       - name: Build the app for the emulator
         working-directory: app
         run: |
@@ -285,6 +289,7 @@ jobs:
           disable-animations: true
           script: |
             bash .github/scripts/android-smoke.sh out/Sono-x86_64.apk
+            python3 .github/scripts/android-update.py out/phone-test/update
             PKG=io.github.fan07.sono.offline OUT=out/phone-test/offline bash .github/scripts/android-smoke.sh out/Sono-Offline-x86_64.apk
             python3 .github/scripts/android-edit.py out/phone-test/edit
             python3 .github/scripts/android-widgets.py out/phone-test/widgets
