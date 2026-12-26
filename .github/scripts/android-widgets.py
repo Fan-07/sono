@@ -126,6 +126,11 @@ for _ in range(20):
     time.sleep(1)
 
 run("adb", "logcat", "-c")
+# the emulator's screen is tiny (320x640): try the shape of a phone people have
+W, H = 720, 1520
+adb("wm", "size", f"{W}x{H}")
+adb("wm", "density", "280")
+time.sleep(8)
 adb("input", "keyevent", "KEYCODE_WAKEUP")
 adb("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", str(song), "-t", "audio/mpeg", "--grant-read-uri-permission", "-n", MAIN)
 check("the song with a cover plays", wait_state(3, 40), state())
@@ -138,10 +143,10 @@ check("it pauses", wait_state(2), state())
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
 for button, name in (("Add player", "player"), ("Add cover", "cover")):
-    for _ in range(6): # (it's further down the page)
-        if any(n[1] == button for n in screen()):
+    for _ in range(12):  # (it's further down the page)
+        if any(n[1] == button and n[3] < H * 0.7 for n in screen()):
             break
-        adb("input", "swipe", "500", "1500", "500", "900", "300")
+        adb("input", "swipe", str(W // 2), str(H * 65 // 100), str(W // 2), str(H * 35 // 100), "400")
         time.sleep(1)
     if name == "player":
         shot("settings")
@@ -230,5 +235,7 @@ crash = run("adb", "logcat", "-d", "-b", "crash")
 check("no crashes with widgets", PKG not in crash, crash[-1500:])
 print("\n".join(l for l in run("adb", "logcat", "-d").splitlines() if re.search(r" Sono *:|RemoteViews.*sono|exceeds maximum bitmap|AppWidget.*fan07", l))[-4000:])
 adb("am", "force-stop", PKG)
+adb("wm", "size", "reset")
+adb("wm", "density", "reset")
 print(f"{fails} check(s) failed")
 sys.exit(fails > 0)
