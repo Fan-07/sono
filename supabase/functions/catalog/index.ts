@@ -120,7 +120,7 @@ function fromRow(r: any) {
 const artistRow = (r: any) => ({ id: r.mbid, mbid: r.mbid, name: r.aka ?? r.name, listens: r.listens });
 
 async function indexed(q: string) {
-  const [t, a] = await Promise.all([db.rpc("sono_search_tracks", { q, max: 20 }), db.rpc("sono_search_artists", { q, max: 6 })]);
+  const [t, a] = await Promise.all([db.rpc("sono_search_tracks", { q, max: 20 }), db.rpc("sono_search_artists", { q, max: 20 })]);
   return { tracks: (t.data ?? []).map(fromRow), artists: (a.data ?? []).map(artistRow) };
 }
 
@@ -137,17 +137,21 @@ function edits(a: string, b: string): number {
   return d[a.length][b.length];
 }
 
-// the well-known artist this search is a misspelling of, if it is one
+// a name without what people leave out or write their own way: "The", "and", "&"
+const core = (s: string) => fold(s.toLowerCase().replace(/^the\s+(?=\S)/, "").replace(/\$/g, "s").replace(/\s(&|and|n'?)\s/g, " "));
+
+// the well-known artist this search names without its "The" or with a typo, if it does
+// ("killers", "weekend"). The app decides whether that's who was meant, or a song
 function meant(q: string, artists: any[]): string | null {
-  const k = fold(q);
-  if (artists.some((a) => fold(a.name) === k && a.listens >= 20_000)) return null;
-  const near = artists.filter((a) => a.listens >= 500_000 && k.length >= 5 && edits(k, fold(a.name)) <= (k.length >= 8 ? 2 : 1));
+  const k = core(q);
+  const letters = k.length < 5 ? 0 : k.length < 8 ? 1 : k.length < 11 ? 2 : 3;
+  const near = artists.filter((a) => core(a.name) === k || (letters && a.listens >= (k.length < 8 ? 1_000_000 : 100_000) && edits(k, core(a.name)) <= letters));
   near.sort((x, y) => y.listens - x.listens);
   return near[0]?.name ?? null;
 }
 
 async function search(q: string, strict: boolean) {
-  const key = (strict ? "strict:" : "search:") + q.toLowerCase().trim();
+  const key = (strict ? "strict:" : "find:") + q.toLowerCase().trim();
   if (strict) {
     return await cached(key, async () => {
       const t = await deezer(`/search/track?q=${encodeURIComponent(q)}&limit=10`);
@@ -158,14 +162,17 @@ async function search(q: string, strict: boolean) {
   try {
     return await cached(key, async () => {
       const own = await known;
-      const ask = meant(q, own.artists) ?? q;
-      const [a, t] = await Promise.all([
-        deezer(`/search/artist?q=${encodeURIComponent(ask)}&limit=6`),
-        deezer(`/search/track?q=${encodeURIComponent(ask)}&limit=30`),
+      // both what was typed and who it probably means
+      const who = meant(q, own.artists) ?? q;
+      const [a, t, w] = await Promise.all([
+        deezer(`/search/artist?q=${encodeURIComponent(q)}&limit=6`),
+        deezer(`/search/track?q=${encodeURIComponent(q)}&limit=30`),
+        fold(who) === fold(q) ? { data: [] } : deezer(`/search/artist?q=${encodeURIComponent(who)}&limit=3`),
       ]);
-      const artists = (a.data ?? []).map(slimArtist).filter(Boolean);
+      const seen = new Set<number>();
+      const artists = [...(w.data ?? []), ...(a.data ?? [])].map(slimArtist).filter((x: any) => x && !seen.has(x.id) && seen.add(x.id));
       let tracks = (t.data ?? []).map(slimTrack).filter(Boolean);
-      const named = artists.filter((x: any) => fold(x.name) === fold(ask)).sort((x: any, y: any) => y.nb_fan - x.nb_fan)[0];
+      const named = artists.filter((x: any) => core(x.name) === core(who)).sort((x: any, y: any) => y.nb_fan - x.nb_fan)[0];
       if (named) {
         const top = ((await deezer(`/artist/${named.id}/top?limit=15`)).data ?? []).map(slimTrack).filter(Boolean);
         const have = new Set(top.map((x: any) => x.id));
@@ -173,7 +180,7 @@ async function search(q: string, strict: boolean) {
       }
       // artists and songs only the index has go after Deezer's
       const names = new Set(artists.map((x: any) => fold(x.name)));
-      artists.push(...own.artists.filter((x: any) => !names.has(fold(x.name))));
+      artists.push(...own.artists.slice(0, 6).filter((x: any) => !names.has(fold(x.name))));
       tracks.push(...own.tracks);
       return { artists: { data: artists }, tracks: { data: tracks } };
     });
@@ -207,8 +214,10 @@ const SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json?algorith
 const UA = { "User-Agent": "Sono index (+https://github.com/Fan-07/sono)", Accept: "application/json" };
 /** Their song lists need a (free) account's token: listenbrainz.org/settings. */
 const TOKEN = Deno.env.get("LISTENBRAINZ_TOKEN") ?? "";
-/** They ask for one call a second at most; a run a minute, two calls an artist. */
-const BATCH = 24;
+/** They ask for one call a second at most, and a run starts every minute. */
+const BATCH = 46;
+/** Enough of both: then only artists fetched over a month ago are fetched again. */
+const WANT_ARTISTS = 20_000, WANT_SONGS = 800_000;
 /** Artists fewer people than this listen to aren't worth the room. */
 const MIN_LISTENS = 1000;
 
@@ -255,9 +264,9 @@ async function seed() {
 }
 
 /** How many of an artist's songs to keep: more for the ones people search for most. */
-const songsFor = (listens: number) => (listens > 10_000_000 ? 60 : listens > 2_000_000 ? 25 : listens > 200_000 ? 10 : 3);
+const songsFor = (listens: number) => (listens > 2_000_000 ? 120 : listens > 500_000 ? 60 : listens > 100_000 ? 32 : 18);
 
-async function crawlOne(a: any, found: Map<string, string>) {
+async function crawlOne(a: any, found: Map<string, string> | null): Promise<number> {
   const recs: any[] = await lb(`${LB}/popularity/top-recordings-for-artist/${a.mbid}`);
   const credits = new Map<string, number>();
   const seen = new Set<string>();
@@ -288,22 +297,31 @@ async function crawlOne(a: any, found: Map<string, string>) {
   }
   const aka = [...credits.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
   await db.from("catalog_artists").update({ aka: aka && fold(aka) !== fold(a.name) ? aka : null, crawled_at: new Date().toISOString() }).eq("mbid", a.mbid);
-  for (const s of await lb(SIMILAR + a.mbid).catch(() => [])) if (s.artist_mbid && s.name) found.set(s.artist_mbid, s.name);
+  if (found) for (const s of await lb(SIMILAR + a.mbid).catch(() => [])) if (s.artist_mbid && s.name) found.set(s.artist_mbid, s.name);
+  return songs.length;
 }
 
 async function crawl() {
   if (!TOKEN) return console.log("no LISTENBRAINZ_TOKEN yet, nothing fetched");
   const { count } = await db.from("catalog_artists").select("mbid", { count: "exact", head: true });
   if (!count) await seed();
-  const { data: batch } = await db.rpc("sono_claim", { n: BATCH });
+  const { count: done } = await db.from("catalog_artists").select("mbid", { count: "exact", head: true }).not("crawled_at", "is", null);
+  const { count: songs } = await db.from("catalog_tracks").select("mbid", { count: "estimated", head: true });
+  if ((done ?? 0) >= WANT_ARTISTS && (songs ?? 0) >= WANT_SONGS) {
+    await db.from("crawl_settings").update({ want_artists: done }).eq("only_row", true).gt("want_artists", done);
+  }
+  // looking for more artists takes a second call each: only when few are left to do
+  const grow = (count ?? 0) - (done ?? 0) < 500;
+  const { data: batch } = await db.rpc("sono_claim", { n: grow ? BATCH / 2 : BATCH });
   const todo = [...(batch ?? [])].sort((x: any, y: any) => y.listens - x.listens);
   const found = new Map<string, string>();
   const stop = Date.now() + 48_000;
-  let ok = 0, failed = 0;
-  await Promise.all([0, 1, 2].map(async () => {
+  let ok = 0, failed = 0, kept = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => {
     for (let a = todo.shift(); a && Date.now() < stop; a = todo.shift()) {
       try {
-        await crawlOne(a, found);
+        const n = await crawlOne(a, grow ? found : null);
+        kept += n;
         ok++;
       } catch (e) {
         failed++;
@@ -322,7 +340,7 @@ async function crawl() {
     fresh.push(...ids.slice(i, i + 150).filter((x) => !have.has(x)));
   }
   const added = await addArtists(new Map(fresh.map((id) => [id, found.get(id)!]))).catch(() => 0);
-  console.log(`crawled ${ok}, failed ${failed}, found ${added} new artists`);
+  console.log(`crawled ${ok}, failed ${failed}, kept ${kept} songs, found ${added} new artists`);
 }
 
 // ------------------------------------------------------------------ Spotify playlists
