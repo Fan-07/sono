@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artistArtId, fame, importSummary, itemKind, parseTaste, searchDelay, squashName, downloadState } from "./webapi";
+import { albumArtId, artistArtId, downloadState, fame, importSummary, itemKind, mergeAlbums, parseTaste, searchDelay, squashName, type WebTrack } from "./webapi";
 
 describe("taste", () => {
   it("splits on commas, semicolons and lines, and drops blanks", () => {
@@ -79,4 +79,15 @@ describe("the download button", () => {
   it("says downloading while it does", () => {
     expect(p(3, 10, { running: true }).kind).toBe("running");
   });
+});
+
+it("albums asked for and albums made from songs are one list", () => {
+  const song = { id: "deezer:1" } as WebTrack;
+  const asked = [{ title: "Pinkerton", artist: "Weezer", art: null, tracks: [], count: 10 }, { title: "Pinkerton", artist: "Port Ross", art: null, tracks: [], count: 1 }];
+  const made = [{ title: "PINKERTON", artist: "Weezer, Guest", art: null, tracks: [song] }, { title: "Rare Demos", artist: "Weezer", art: null, tracks: [song] }];
+  const all = mergeAlbums(asked, made);
+  expect(all.map((a) => [a.title, a.artist, a.count, a.tracks.length])).toEqual([["Pinkerton", "Weezer", 10, 1], ["Pinkerton", "Port Ross", 1, 0], ["Rare Demos", "Weezer", undefined, 1]]);
+  expect(asked[0].tracks.length).toBe(0);
+  expect(albumArtId(all[0])).toBe("web:album:pinkerton|weezer");
+  expect(albumArtId(all[2])).toBe("web:deezer:1");
 });

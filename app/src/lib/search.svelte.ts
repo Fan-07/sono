@@ -4,16 +4,18 @@
 import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
-import { webapi, searchDelay, type ArtistHit, type AlbumHit, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, type ArtistHit, type AlbumHit, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
 /** A page opened from the results: an artist's songs or an album's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
   /** The newest answer for the current search. */
   update = $state<SearchUpdate | null>(null);
+  /** The albums a search for albums found, and for which words. */
+  private asked = $state<{ q: string; albums: AlbumHit[] } | null>(null);
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
   history = $state<SearchEntry[]>([]);
@@ -43,6 +45,12 @@ class Search {
 
   async loadRecent() {
     this.recent = (await webapi.recent().catch(() => null)) ?? this.recent;
+  }
+
+  get albums(): AlbumHit[] {
+    const u = this.update;
+    if (!u) return [];
+    return mergeAlbums(this.asked?.q === u.query.trim() ? this.asked.albums : [], u.results.albums);
   }
 
   get searching() {
@@ -80,6 +88,8 @@ class Search {
     if (!q) return;
     const seq = ++this.seq;
     app.run(webapi.searchLive(seq, q, sources, typing));
+    if (this.asked?.q === q) return;
+    webapi.albums(q).then((albums) => { if (seq === this.seq) this.asked = { q, albums }; }).catch(() => {});
   }
 
   clear() {
@@ -152,11 +162,12 @@ class Search {
     const page: Page = { kind: "album", album: al, tracks: null };
     this.page = page;
     const opened = this.page;
-    const slow = new Promise<null>((r) => setTimeout(() => r(null), 12_000));
-    const tracks = await Promise.race([webapi.album(al).catch(() => null), slow]);
+    const slow = new Promise<null>((r) => setTimeout(() => r(null), 15_000));
+    const got = await Promise.race([webapi.album(al).catch(() => null), slow]);
+    const tracks = got?.tracks;
     // closed, or something else opened, while waiting
     if (this.page !== opened) return;
-    this.page = { ...page, tracks: tracks?.length ? tracks : al.tracks, failed: !tracks?.length };
+    this.page = { ...page, tracks: tracks?.length ? tracks : al.tracks, from: got?.from, failed: !tracks?.length };
   }
 }
 

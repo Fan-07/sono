@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { artistArtId, fame, type SearchUpdate, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, webapi, fame, type SearchUpdate, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -19,11 +19,12 @@
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
   const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
+  const albums = $derived(search.albums);
   const chips: [Filter, string, number][] = $derived([
     ["all", "All", 1],
     ["songs", "Songs", r.tracks.length],
     ["artists", "Artists", r.artists.length],
-    ["albums", "Albums", r.albums.length],
+    ["albums", "Albums", albums.length],
     ["yours", "Your library", local.length],
   ]);
   const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length);
@@ -80,11 +81,11 @@
       {/if}
     {:else}
       <div class="hero">
-        <Cover id={"web:" + (p.album.tracks[0]?.id ?? p.album.title)} size="132px" />
+        <Cover id={albumArtId(p.album)} size="132px" />
         <div>
           <p class="kicker">Album</p>
           <h2 class="big">{p.album.title}</h2>
-          <p class="muted">{p.album.artist}{p.tracks && !p.failed ? ` · ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          <p class="muted">{p.album.artist}{p.album.year ? ` · ${p.album.year}` : ""}{p.tracks && !p.failed ? ` · ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => search.playSong(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
@@ -100,6 +101,13 @@
             <WebRow {t} onplay={() => search.playSong(p.tracks!, i)} />
           {/each}
         </div>
+        {#if p.from?.length}
+          <!-- Discogs asks for these words and the link wherever its data is used -->
+          <p class="muted from">
+            {#each p.from.filter(([n]) => n !== "Discogs") as [name, link], i (name)}{i ? ", " : "Song list from "}{#if link}<button class="link" onclick={() => app.run(webapi.open(link))}>{name}</button>{:else}{name}{/if}{/each}{p.from.some(([n]) => n !== "Discogs") ? "." : ""}
+            {#each p.from.filter(([n]) => n === "Discogs") as [name, link] (name)}<button class="link" onclick={() => app.run(webapi.open(link ?? "https://www.discogs.com"))}>Data provided by Discogs</button>.{/each}
+          </p>
+        {/if}
       {/if}
     {/if}
   </div>
@@ -189,12 +197,12 @@
       </div>
     {/if}
 
-    {#if r.albums.length}
+    {#if albums.length}
       <h3>Albums</h3>
       <div class="shelf">
-        {#each r.albums as al (al.title + al.artist)}
+        {#each albums as al (al.title + al.artist)}
           <button class="card" onclick={() => search.openAlbum(al)}>
-            <Cover id={"web:" + al.tracks[0].id} size="120px" />
+            <Cover id={albumArtId(al)} size="120px" />
             <span class="cname">{al.title}</span>
             <span class="cmeta">{al.artist}</span>
           </button>
@@ -238,11 +246,11 @@
     </div>
   {:else if f === "albums"}
     <div class="grid">
-      {#each r.albums as al (al.title + al.artist)}
+      {#each albums as al (al.title + al.artist)}
         <button class="card" onclick={() => search.openAlbum(al)}>
-          <Cover id={"web:" + al.tracks[0].id} size="140px" />
+          <Cover id={albumArtId(al)} size="140px" />
           <span class="cname">{al.title}</span>
-          <span class="cmeta">{al.artist} · {al.tracks.length} songs</span>
+          <span class="cmeta">{al.artist}{al.count ? ` · ${al.count} ${al.count === 1 ? "song" : "songs"}` : ""}</span>
         </button>
       {/each}
     </div>
@@ -325,6 +333,8 @@
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }
   .hero p.muted { margin: 0; }
+  .from { margin: 18px 0 0; font-size: 12.5px; }
+  .from .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 
   @media (max-width: 700px) {
     .topgrid { grid-template-columns: 1fr; }

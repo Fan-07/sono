@@ -333,8 +333,9 @@ async function mbSongs(q: string) {
 
 /** The main artist, for telling whose album it is. */
 const lead = (s: string) => core(s.replace(/\s\(\d+\)/g, "").replace(/\*/g, "").split(/,\s|\s(?:feat\.?|ft\.?|featuring)\s/i)[0]);
-/** An album's name, without the "- EP" and "- Single" Apple adds. */
-const albumName = (s: string) => s.replace(/\s+-\s+(EP|Single)$/i, "").trim();
+/** An album's name, without the "- EP" and "- Single" Apple adds, and "(Remastered)". */
+const albumName = (s: string) => s.replace(/\s+-\s+(EP|Single)$/i, "").replace(/\s*[([](?:\d{4}\s)?remaster(?:ed)?(?:\s\d{4})?(?:\sversion)?[)\]]/i, "").trim() || s;
+const sameAlbum = (a: string, b: string) => fold(albumName(a)) === fold(albumName(b));
 /** A song's name, without "(feat. …)", "[Remastered 2009]" and the like. */
 const songKey = (s: string) => fold(s.replace(/[([{][^)\]}]*[)\]}]/g, " ").replace(/\s-\s(?:\d{4}\s)?(?:remaster|live|radio edit|single version|mono|stereo).*$/i, "").replace(/\s(?:feat\.|ft\.|featuring)\s.*$/i, "")) || fold(s);
 
@@ -384,7 +385,7 @@ async function albumsOnDiscogs(q: string): Promise<Album[]> {
 }
 
 async function albums(q: string) {
-  return await cached("albums2:" + q.toLowerCase().trim(), async () => {
+  return await cached("albums3:" + q.toLowerCase().trim(), async () => {
     const own = (await db.rpc("sono_search_artists", { q, max: 20 })).data?.map(artistRow) ?? [];
     const famous = meant(q, own);
     const who = famous ?? q;
@@ -419,9 +420,9 @@ async function albums(q: string) {
       const [title, artist] = [core(albumName(a.title)), lead(a.artist)];
       const text = " " + sonoFold(a.title + " " + a.artist) + " ";
       const hit = title === want ? 3 : artist === them ? (!famous ? 1.5 : them === want ? 3 : 2) : words.every((w) => text.includes(" " + w)) ? (title.startsWith(want) ? 1.5 : 1) : 0;
-      const fame = Math.log10(1 + (known.get(sonoFold(a.artist.split(/,\s/)[0])) ?? 0)) / 4 + (famous ? Math.log10(1 + a.fans) / (them === want ? 1 : 3) : 0);
+      const fame = Math.log10(1 + (known.get(sonoFold(a.artist.split(/,\s/)[0])) ?? 0)) / 3 + (famous ? Math.log10(1 + a.fans) / (them === want ? 1 : 3) : 0);
       const small = a.kind === "single" || a.count === 1 ? 2 : 0;
-      return { a, hit, score: hit + fame - small + a.from.length * 0.1 - a.order * 0.01 };
+      return { a, hit, score: hit + fame - small + a.from.length * 0.1 - a.order * 0.003 };
     });
     // only listed somewhere without a song count: worth showing when it's plainly what was asked
     const fits = scored.filter((x) => x.hit > 0 && (x.a.count > 0 || x.a.from.length > 1));
@@ -440,11 +441,11 @@ type List = { from: string; link: string | null; cover: string | null; songs: an
 async function listOnDeezer(title: string, artist: string, id: string, track: string): Promise<List | null> {
   if (!id && track) {
     const t = await deezer(`/track/${enc(track)}`).catch(() => null);
-    if (t && fold(t.album?.title ?? "") === fold(title)) id = String(t.album.id);
+    if (t && sameAlbum(t.album?.title ?? "", title)) id = String(t.album.id);
   }
   if (!id) {
     const v = await deezerSearch(`/search/album?q=${enc(`${artist.split(/,\s/)[0]} ${title}`)}&limit=25`);
-    id = String((v.data ?? []).find((a: any) => fold(a.title) === fold(title) && lead(a.artist?.name ?? "") === lead(artist))?.id ?? "");
+    id = String((v.data ?? []).find((a: any) => sameAlbum(a.title, title) && lead(a.artist?.name ?? "") === lead(artist))?.id ?? "");
   }
   if (!id) return null;
   const [about, songs] = await Promise.all([deezer(`/album/${enc(id)}`), deezer(`/album/${enc(id)}/tracks?limit=500`)]);
@@ -454,15 +455,15 @@ async function listOnDeezer(title: string, artist: string, id: string, track: st
 
 async function listOnApple(title: string, artist: string): Promise<List | null> {
   const found = await apple(`/search?term=${enc(`${artist.split(/,\s/)[0]} ${title}`)}&entity=album&media=music&limit=15`);
-  const a = found.find((x) => fold(albumName(x.collectionName ?? "")) === fold(albumName(title)) && lead(x.artistName ?? "") === lead(artist));
+  const a = found.find((x) => sameAlbum(x.collectionName ?? "", title) && lead(x.artistName ?? "") === lead(artist));
   if (!a) return null;
   const songs = (await apple(`/lookup?id=${a.collectionId}&entity=song&limit=200`)).filter((x) => x.kind === "song").map(appleSong);
   return { from: "Apple Music", link: a.collectionViewUrl ?? null, cover: big(a.artworkUrl100), songs };
 }
 
 async function listOnMusicBrainz(title: string, artist: string): Promise<List | null> {
-  const v = await mb(`/release?query=${enc(`release:${quoted(title)} AND artist:${quoted(artist.split(/,\s/)[0])} AND status:official`)}&limit=50`);
-  const same = (v.releases ?? []).filter((x: any) => fold(x.title) === fold(title) && lead(credit(x["artist-credit"])) === lead(artist) && x["track-count"]);
+  const v = await mb(`/release?query=${enc(`release:${quoted(albumName(title))} AND artist:${quoted(artist.split(/,\s/)[0])} AND status:official`)}&limit=50`);
+  const same = (v.releases ?? []).filter((x: any) => sameAlbum(x.title, title) && lead(credit(x["artist-credit"])) === lead(artist) && x["track-count"]);
   if (!same.length) return null;
   // the edition with the usual number of songs
   const often = new Map<number, number>();
@@ -479,8 +480,8 @@ async function listOnMusicBrainz(title: string, artist: string): Promise<List | 
 
 async function listOnDiscogs(title: string, artist: string): Promise<List | null> {
   const by = artist.split(/,\s/)[0];
-  const v = await discogs(`/database/search?type=master&release_title=${enc(title)}&artist=${enc(by)}&per_page=10`);
-  const hit = (v.results ?? []).find((x: any) => fold(x.title.slice(x.title.indexOf(" - ") + 3)) === fold(title));
+  const v = await discogs(`/database/search?type=master&release_title=${enc(albumName(title))}&artist=${enc(by)}&per_page=10`);
+  const hit = (v.results ?? []).find((x: any) => sameAlbum(x.title.slice(x.title.indexOf(" - ") + 3), title));
   if (!hit) return null;
   const m = await discogs(`/masters/${hit.id}`);
   const all = (m.tracklist ?? []).flatMap((t: any) => (t.type_ === "index" && t.sub_tracks?.length ? t.sub_tracks : [t])).filter((t: any) => t.title && t.type_ !== "heading");
@@ -517,7 +518,7 @@ function putTogether(lists: List[]): any[] {
 }
 
 async function album(title: string, artist: string, id: string, track: string) {
-  return await cached(`album:${id || fold(title) + "|" + lead(artist)}`, async () => {
+  return await cached(`album2:${id || fold(title) + "|" + lead(artist)}`, async () => {
     const lists = (await Promise.all([
       within(5000, listOnDeezer(title, artist, id, track)),
       within(3500, listOnApple(title, artist)),

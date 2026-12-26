@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::online::{WebTrack, enc};
-use crate::search::{ArtistHit, Query, also_ask, meant, squash};
+use crate::search::{AlbumHit, ArtistHit, Query, also_ask, meant, squash};
 
 /// Sono's shared index (see the `supabase/` folder in the repository).
 pub const SHARED: &str = "https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog";
@@ -67,7 +67,11 @@ pub fn track(v: &Value) -> Option<WebTrack> {
     }
     let art = ["cover_xl", "cover_big", "cover_medium"].iter().map(|k| s(&v["album"][*k])).find(|u| u.starts_with("http"));
     // songs only Sono's own index has go by their MusicBrainz id
-    let source = if v["mbid"].is_string() { "musicbrainz" } else { "deezer" };
+    let source = match v["src"].as_str() {
+        Some(place @ ("itunes" | "discogs")) => place,
+        _ if v["mbid"].is_string() => "musicbrainz",
+        _ => "deezer",
+    };
     Some(WebTrack {
         id: format!("{source}:{id}"),
         source: source.into(),
@@ -299,13 +303,20 @@ pub fn search(query: &str) -> Result<Found, String> {
     Ok(found)
 }
 
+/// The same search in Sono's own database, which also asks Deezer, Apple and MusicBrainz
+/// and puts their answers together.
+pub fn search_shared(query: &str) -> Result<Found, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Found::default());
+    }
+    shared_within(&format!("/search?v=2&q={}", enc(q)), Duration::from_secs(10))
+        .map(|v| Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) })
+        .ok_or_else(|| "the shared index can't be reached".into())
+}
+
 fn ask_places(q: &str) -> Result<Found, String> {
     first_with_songs(&[
-        &|| {
-            shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3))
-                .map(|v| Found { artists: artists_of(&v["artists"]), tracks: tracks_of(&v["tracks"]) })
-                .ok_or_else(|| "the shared index can't be reached".into())
-        },
         &|| search_deezer(q),
         &|| Ok(Found { artists: Vec::new(), tracks: itunes_songs(q, 25)? }),
     ])
@@ -399,6 +410,77 @@ pub fn artist_top(id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let id = id.strip_prefix("deezer:").unwrap_or(id);
     let v = ask(&format!("/artist?id={}&limit={limit}", enc(id)), &format!("/artist/{}/top?limit={limit}", enc(id)))?;
     Ok(tracks_of(&v))
+}
+
+/// Albums for a search, the likeliest first, each with how many songs it has. Sono's
+/// database asks Deezer, Apple, MusicBrainz and Discogs; without it Deezer is asked alone.
+pub fn albums(query: &str) -> Result<Vec<AlbumHit>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(v) = shared_within(&format!("/albums?q={}", enc(q)), Duration::from_secs(12)) {
+        let found = albums_of(&v);
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    Ok(albums_of(&deezer(&format!("/search/album?q={}&limit=25", enc(q)))?))
+}
+
+fn albums_of(v: &Value) -> Vec<AlbumHit> {
+    v["data"].as_array().map(|a| a.iter().filter_map(album_hit).collect()).unwrap_or_default()
+}
+
+/// An album, as Sono's database or Deezer itself tells it.
+fn album_hit(v: &Value) -> Option<AlbumHit> {
+    let title = s(&v["title"]);
+    let artist = v["artist"].as_str().map_or_else(|| s(&v["artist"]["name"]), str::to_string);
+    if title.is_empty() || artist.is_empty() {
+        return None;
+    }
+    let id = Some(s(&v["deezer"])).filter(|i| !i.is_empty()).or_else(|| v["artist"].is_object().then(|| s(&v["id"])).filter(|i| !i.is_empty()));
+    Some(AlbumHit {
+        title,
+        artist,
+        art: ["cover_xl", "cover_big", "cover"].iter().map(|k| s(&v[*k])).find(|u| u.starts_with("http")),
+        count: v["count"].as_u64().or(v["nb_tracks"].as_u64()).map(|n| n as u32).filter(|n| *n > 0),
+        year: v["year"].as_u64().map(|y| y as u32).filter(|y| *y > 0),
+        id: id.map(|i| format!("deezer:{i}")),
+        ..Default::default()
+    })
+}
+
+/// An album's songs, and the places that listed them (their name and page).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AlbumSongs {
+    pub tracks: Vec<WebTrack>,
+    pub from: Vec<(String, Option<String>)>,
+}
+
+/// Every song of an album, from as many places as know it. Sono's database compares their
+/// lists; without it, Deezer or else Apple is asked (see `album_songs`).
+pub fn album_page(title: &str, artist: &str, id: Option<&str>, known: &[WebTrack]) -> Result<AlbumSongs, String> {
+    if known.is_empty() || known.iter().any(|t| t.canonical) {
+        let id = id.and_then(|i| i.strip_prefix("deezer:")).unwrap_or_default();
+        let track = known.iter().find_map(|t| t.id.strip_prefix("deezer:")).unwrap_or_default();
+        let ask = format!("/album?title={}&artist={}&deezer={}&track={}", enc(title), enc(&primary_artist(artist)), enc(id), enc(track));
+        if let Some(v) = shared_within(&ask, Duration::from_secs(7)) {
+            let list = tracks_of(&v);
+            // (none of the songs already found on it: that's some other album)
+            if !list.is_empty() && (known.is_empty() || shared_songs(&list, known) > 0) {
+                let from = v["from"].as_array().map(|a| a.iter().map(|f| (s(&f["name"]), Some(s(&f["link"])).filter(|l| l.starts_with("https://")))).collect()).unwrap_or_default();
+                return Ok(AlbumSongs { tracks: with_known(list, known), from });
+            }
+        }
+        if !id.is_empty()
+            && let Ok(list) = deezer_album(id)
+            && !list.is_empty()
+        {
+            return Ok(AlbumSongs { tracks: with_known(list, known), from: Vec::new() });
+        }
+    }
+    Ok(AlbumSongs { tracks: album_songs(title, artist, known)?, from: Vec::new() })
 }
 
 /// Every song of an album, in the album's own order. A search only brings back some of an
@@ -1177,5 +1259,25 @@ mod tests {
         assert_eq!(best_album(likely.clone(), &known, get).unwrap().unwrap().len(), 3);
         // none of the songs are on it: not the album
         assert_eq!(best_album(likely, &on_album(&["Beverly Hills"]), get).unwrap(), None);
+    }
+
+    #[test]
+    fn albums_come_with_their_song_counts() {
+        let ours = serde_json::json!({"title": "Pinkerton", "artist": "Weezer", "count": 10, "year": 1996, "cover": "https://x/c.jpg", "deezer": 287798, "from": ["Deezer", "Discogs"]});
+        let a = album_hit(&ours).unwrap();
+        assert_eq!((a.count, a.year, a.id.as_deref(), a.art.as_deref()), (Some(10), Some(1996), Some("deezer:287798"), Some("https://x/c.jpg")));
+        let deezers = serde_json::json!({"id": 287798, "title": "Pinkerton", "nb_tracks": 10, "cover": "https://api.deezer.com/album/287798/image", "cover_xl": "https://x/xl.jpg", "artist": {"name": "Weezer"}});
+        let b = album_hit(&deezers).unwrap();
+        assert_eq!((b.artist.as_str(), b.count, b.id.as_deref(), b.art.as_deref()), ("Weezer", Some(10), Some("deezer:287798"), Some("https://x/xl.jpg")));
+        // only somewhere that doesn't count songs: no made-up number
+        assert_eq!(album_hit(&serde_json::json!({"title": "X", "artist": "Y", "count": 0, "deezer": null})).map(|a| (a.count, a.id)), Some((None, None)));
+    }
+
+    #[test]
+    fn songs_say_which_place_they_came_from() {
+        let from = |v: serde_json::Value| track(&v).unwrap().id;
+        assert_eq!(from(serde_json::json!({"id": 5, "title": "A", "src": "itunes", "artist": {"name": "B"}})), "itunes:5");
+        assert_eq!(from(serde_json::json!({"id": "9-1", "title": "A", "src": "discogs", "artist": {"name": "B"}})), "discogs:9-1");
+        assert_eq!(from(serde_json::json!({"id": 5, "title": "A", "artist": {"name": "B"}})), "deezer:5");
     }
 }

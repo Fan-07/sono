@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes" | "musicbrainz";
+export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes" | "musicbrainz" | "discogs";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
@@ -55,7 +55,10 @@ export type Received = { playlists: number; searches: number; played: number };
 
 /** An artist a search found: `id` ("audius:…") when they have a page on a library. */
 export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null; verified?: boolean };
-export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[] };
+/** `tracks` are the ones the search found; `count` is how many the album has, when known. */
+export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; id?: string };
+/** All of an album's songs, and who listed them: [name, page]. */
+export type AlbumSongs = { tracks: WebTrack[]; from: [string, string | null][] };
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
 export type Top = ({ kind: "artist" } & ArtistHit) | ({ kind: "song" } & WebTrack) | { kind: "local"; id: string };
 export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: ArtistHit[]; albums: AlbumHit[]; local: string[] };
@@ -70,7 +73,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog", musicbrainz: "Catalog" };
+export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog", musicbrainz: "Catalog", discogs: "Catalog" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
@@ -89,7 +92,9 @@ export const webapi = {
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
   /** All of an album's songs, in its order (a search only finds some of them). */
-  album: (al: AlbumHit) => invoke<WebTrack[]>("web_album", { title: al.title, artist: al.artist, tracks: al.tracks }),
+  album: (al: AlbumHit) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks }),
+  /** Albums for a search, best match first, with how many songs each has. */
+  albums: (query: string) => invoke<AlbumHit[]>("web_albums", { query }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
   topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
   history: () => invoke<SearchEntry[]>("search_history"),
@@ -170,6 +175,25 @@ export function parseTaste(text: string): string[] {
 /** The cover-art id for an artist's picture (web.rs keeps their pictures under it). */
 export function artistArtId(a: { name: string }): string {
   return "web:artist:" + squashName(a.name);
+}
+
+/** The cover-art id for an album: its own (web.rs keeps it under this), or a song's. */
+export function albumArtId(a: AlbumHit): string {
+  return a.tracks.length && !a.count ? "web:" + a.tracks[0].id : `web:album:${squashName(a.title)}|${squashName(a.artist)}`;
+}
+
+/** The albums a search for albums found, then the ones only its songs know of. One entry
+ * each, and an album's songs that were found go with it. */
+export function mergeAlbums(asked: AlbumHit[], fromSongs: AlbumHit[]): AlbumHit[] {
+  const key = (a: AlbumHit) => squashName(a.title) + "|" + squashName(a.artist.split(/, | feat\. | ft\. /)[0]);
+  const by = new Map<string, AlbumHit>();
+  for (const a of asked) if (!by.has(key(a))) by.set(key(a), { ...a });
+  for (const a of fromSongs) {
+    const e = by.get(key(a));
+    if (!e) by.set(key(a), a);
+    else if (!e.tracks.length) e.tracks = a.tracks;
+  }
+  return [...by.values()];
 }
 
 /** Letters and digits only, lowercase, accents dropped: like `search::squash` in Rust. */

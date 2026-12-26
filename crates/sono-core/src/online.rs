@@ -716,7 +716,10 @@ type LiveJob<'a> = (&'static str, Box<dyn FnOnce() -> Result<Answer, String> + S
 fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<LiveJob<'a>> {
     let mut jobs: Vec<LiveJob> = Vec::new();
     // who's who: real artists, their real songs and how popular they are
+    // (two of them side by side: Sono's own database, which asks several more places, and
+    // Deezer itself. Whichever is first shows first, and one being down goes unnoticed)
     jobs.push(("Catalog", Box::new(move || crate::catalog::search(query).map(|f| (f.tracks, f.artists)))));
+    jobs.push(("Catalog", Box::new(move || crate::catalog::search_shared(query).map(|f| (f.tracks, f.artists)))));
     if sources.tidal {
         let custom = keys.tidal_url.clone();
         jobs.push(("TIDAL Lossless", Box::new(move || crate::tidal::search_songs_with(query, 15, custom.as_deref()).map(|t| (t, Vec::new())))));
