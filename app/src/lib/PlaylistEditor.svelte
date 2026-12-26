@@ -31,7 +31,7 @@
     try {
       picture = await squareImage(f);
     } catch (err) {
-      app.say(String((err as Error).message ?? err));
+      app.oops(String((err as Error).message ?? err));
     }
   }
 
