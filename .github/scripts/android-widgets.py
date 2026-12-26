@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Sono's widgets and its wave on Android's own player, on the emulator: play a song with a
+cover, add both widgets from Settings, use their buttons (with Sono running and not), and look
+at the wave in the notification shade and on the lock screen.
+
+usage: android-widgets.py output-folder   (after android-smoke.sh has installed the app)"""
+import base64, os, re, subprocess, sys, time
+import xml.etree.ElementTree as ET
+
+PKG = "io.github.fan07.sono"
+MAIN = f"{PKG}/{PKG}.MainActivity"
+OUT = sys.argv[1]
+os.makedirs(OUT, exist_ok=True)
+fails = 0
+
+
+def check(what, ok, more=""):
+    global fails
+    fails += not ok
+    print(("PASS: " if ok else "FAIL: ") + what + ("" if ok else f" {more}"))
+    print(f"::{'notice' if ok else 'error'} title=Phone test::{'PASS' if ok else 'FAIL'} {what}{'' if ok else ' ' + str(more)}", flush=True)
+
+
+def run(*a):
+    return subprocess.run(a, capture_output=True, text=True, errors="replace").stdout
+
+
+def adb(*a):
+    return run("adb", "shell", *a)
+
+
+def shot(name):
+    with open(f"{OUT}/{name}.png", "wb") as f:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f)
+
+
+def show(*names):
+    """The screenshots, small and side by side, in the log too: some places can't get at the files."""
+    ins = [x for n in names for x in ("-i", f"{OUT}/{n}.png")]
+    lay = "".join(f"[{i}]scale=360:-2[s{i}];" for i in range(len(names)))
+    lay += "".join(f"[s{i}]" for i in range(len(names))) + (f"hstack={len(names)}" if len(names) > 1 else "null")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", lay, "-q:v", "6", "-frames:v", "1", f"{OUT}/sheet.jpg"])
+    data = base64.b64encode(open(f"{OUT}/sheet.jpg", "rb").read()).decode()
+    print(f"PICTURE {names[0]}")
+    for i in range(0, len(data), 3000):
+        print("P64:" + data[i:i + 3000])
+    print("PICTURE END", flush=True)
+
+
+def screen():
+    adb("uiautomator", "dump", "/sdcard/ui.xml")
+    try:
+        root = ET.fromstring(run("adb", "exec-out", "cat", "/sdcard/ui.xml"))
+    except ET.ParseError:
+        return []
+    out = []
+    for n in root.iter("node"):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds", "[0,0][0,0]"))[:4])
+        if x2 > x1 and y2 > y1:
+            out.append((n.get("package", ""), (n.get("text") or n.get("content-desc") or "").strip(), (x1 + x2) // 2, (y1 + y2) // 2))
+    return out
+
+
+def find(pattern, secs=20):
+    end = time.time() + secs
+    seen = []
+    while time.time() < end:
+        seen = screen()
+        hits = [n for n in seen if re.fullmatch(pattern, n[1], re.I)]
+        if hits:
+            return hits[-1]
+        time.sleep(1)
+    print("on screen:", [n[1] for n in seen if n[1]][:40])
+    return None
+
+
+def tap(pattern, what, secs=20):
+    n = find(pattern, secs)
+    if not n:
+        shot("stuck")
+        show("stuck")
+        check(what, False, "(it isn't on screen)")
+        sys.exit(1)
+    adb("input", "tap", str(n[2]), str(n[3]))
+    time.sleep(1.5)
+
+
+def state():
+    """3 = playing, 2 = paused."""
+    mine = False
+    for l in adb("dumpsys", "media_session").splitlines():
+        mine = mine or f"package={PKG}" in l and f"package={PKG}." not in l
+        m = mine and re.search(r"\{state=[A-Z_]*\(?(\d+)", l)
+        if m:
+            return int(m[1])
+
+
+def wait_state(want, secs=15):
+    end = time.time() + secs
+    while time.time() < end:
+        if state() == want:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def moved(a, b, crop):
+    """How different two screenshots are in a part of the screen (0 to 255)."""
+    px = [subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/{n}.png", "-vf", f"crop={crop},scale=120:120,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout for n in (a, b)]
+    return sum(abs(x - y) for x, y in zip(*px)) / max(1, len(px[0]))
+
+
+# a song with a colourful cover, and sound at every height that gets louder and quieter
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=600x600:c0=0x1b2a6b:c1=0xe0457b:c2=0xffb347:n=3:seed=4:d=1:r=1", "-frames:v", "1", f"{OUT}/cover.png"], check=True)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.35*sin(2*PI*70*t)*(0.6+0.4*sin(2*PI*0.3*t))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
+                "-i", f"{OUT}/cover.png", "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "-b:a", "128k",
+                "-metadata", "title=Wave Test", "-metadata", "artist=The Emulators", "-metadata", "album=Widgets", f"{OUT}/wave-test.mp3"], check=True)
+run("adb", "push", f"{OUT}/wave-test.mp3", "/sdcard/Music/wave-test.mp3")
+adb("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+song = None
+for _ in range(20):
+    m = re.search(r"_id=(\d+)", adb("content", "query", "--uri", "content://media/external/audio/media", "--projection", "_id", "--where", r"_display_name=\'wave-test.mp3\'"))
+    if m:
+        song = f"content://media/external/audio/media/{m[1]}"
+        break
+    time.sleep(1)
+
+run("adb", "logcat", "-c")
+adb("input", "keyevent", "KEYCODE_WAKEUP")
+adb("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", str(song), "-t", "audio/mpeg", "--grant-read-uri-permission", "-n", MAIN)
+check("the song with a cover plays", wait_state(3, 40), state())
+
+# 1. the widgets, added from Settings
+tap("Settings", "Settings")
+for button, name in (("Add player", "player"), ("Add cover", "cover")):
+    for _ in range(6): # (it's further down the page)
+        if any(n[1] == button for n in screen()):
+            break
+        adb("input", "swipe", "500", "1500", "500", "900", "300")
+        time.sleep(1)
+    if name == "player":
+        shot("settings")
+    tap(button, f"Settings has {button}")
+    shot(f"ask-{name}")
+    tap("Add to home screen|Add automatically|Add", f"the home screen asks to add the {name}")
+adb("input", "keyevent", "KEYCODE_HOME")
+time.sleep(12)
+show("settings", "ask-player", "ask-cover")
+placed = [l for l in adb("dumpsys", "appwidget").splitlines() if "provider=" in l.lower() and f"{PKG}/" in l]
+print("\n".join(placed)[:2000])
+title = find("Wave Test", 15)
+for i in range(3):
+    shot(f"home-{i}")
+    time.sleep(0.2)
+show("home-0", "home-1", "home-2")
+check("the widget shows the song that's on", title is not None)
+check("the wave in the widgets moves", moved("home-0", "home-1", "iw:ih*0.85:0:ih*0.08") + moved("home-1", "home-2", "iw:ih*0.85:0:ih*0.08") > 0.15)
+
+# 2. their buttons, Sono running
+tap("Pause", "the widget has a pause button")
+check("pause on the widget pauses", wait_state(2), state())
+check("and the widget says so", find("Play", 10) is not None)
+shot("home-paused")
+tap("Play", "the widget has a play button")
+check("play on the widget plays", wait_state(3), state())
+top = [n for n in screen() if n[0] == PKG and "Library" in n[1]]
+check("without opening Sono", not top)
+
+# 3. Android's own player: notification shade and lock screen
+adb("cmd", "statusbar", "expand-notifications")
+time.sleep(4)
+for i in range(3):
+    shot(f"shade-{i}")
+    time.sleep(1.3)
+show("shade-0", "shade-1", "shade-2")
+check("the wave in the notification shade moves", moved("shade-0", "shade-1", "iw:ih*0.5:0:ih*0.1") + moved("shade-1", "shade-2", "iw:ih*0.5:0:ih*0.1") > 0.1)
+adb("cmd", "statusbar", "collapse")
+adb("input", "keyevent", "KEYCODE_SLEEP")
+time.sleep(3)
+adb("input", "keyevent", "KEYCODE_WAKEUP")
+time.sleep(4)
+shot("lock-0")
+time.sleep(1.5)
+shot("lock-1")
+adb("wm", "dismiss-keyguard")
+time.sleep(2)
+
+# 4. Sono gone (Android tidied it up): the button still gets the music going
+adb("input", "keyevent", "KEYCODE_HOME")
+time.sleep(1)
+tap("Pause", "the pause button is still there")
+wait_state(2)
+time.sleep(2)
+pid = adb("pidof", PKG).strip()
+for _ in range(20): # (Android only lets go of it once it's been in the background for a bit)
+    adb("am", "kill", PKG)
+    time.sleep(3)
+    if adb("pidof", PKG).strip() != pid:
+        break
+print("killed:", pid, "->", adb("pidof", PKG).strip() or "gone")
+if adb("pidof", PKG).strip() == pid:
+    print("Android kept Sono around, so this part can't be tried")
+else:
+    shot("home-gone")
+    check("the last song stays on the widget when Sono isn't running", find("Wave Test", 10) is not None)
+    tap("Play", "the play button is still there")
+    ok = wait_state(3, 40)
+    if not ok:
+        shot("home-gone-tapped")
+    check("play on the widget starts Sono and carries on with the song", ok, state())
+shot("end")
+show("home-paused", "lock-0", "lock-1", "end")
+
+crash = run("adb", "logcat", "-d", "-b", "crash")
+check("no crashes with widgets", PKG not in crash, crash[-1500:])
+print("\n".join(l for l in run("adb", "logcat", "-d").splitlines() if re.search(r" Sono *:|RemoteViews.*sono|exceeds maximum bitmap|AppWidget.*fan07", l))[-4000:])
+adb("am", "force-stop", PKG)
+print(f"{fails} check(s) failed")
+sys.exit(fails > 0)
