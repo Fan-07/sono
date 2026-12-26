@@ -58,6 +58,11 @@ pub fn fold(s: &str) -> String {
                 prev_alnum = true;
                 continue;
             }
+            // "P!nk", but not "Panic! at"
+            '!' if prev_alnum && next_alnum => {
+                out.push('i');
+                continue;
+            }
             '&' | '+' => {
                 out.push_str(" and ");
                 prev_alnum = false;
@@ -671,26 +676,68 @@ pub enum Close {
     Start,
 }
 
-/// How closely a search names an artist, if it does.
-pub fn closeness(q: &Query, name: &str) -> Option<Close> {
+/// Other things famous artists get called.
+const NICKNAMES: &[(&str, &str)] = &[
+    ("1d", "one direction"),
+    ("21 pilots", "twenty one pilots"),
+    ("bmth", "bring me the horizon"),
+    ("chilli peppers", "red hot chili peppers"),
+    ("chili peppers", "red hot chili peppers"),
+    ("dead mouse", "deadmau5"),
+    ("deadmouse", "deadmau5"),
+    ("jlo", "jennifer lopez"),
+    ("j lo", "jennifer lopez"),
+    ("mcr", "my chemical romance"),
+    ("mgk", "machine gun kelly"),
+    ("nin", "nine inch nails"),
+    ("p diddy", "diddy"),
+    ("ratm", "rage against the machine"),
+    ("rhcp", "red hot chili peppers"),
+    ("slim shady", "eminem"),
+    ("soad", "system of a down"),
+    ("ye", "kanye west"),
+];
+
+/// A folded name without what people leave out or write their own way: a leading "the",
+/// and "and" / "n" ("Guns N' Roses", "guns and roses").
+fn core(folded: &str) -> String {
+    let rest = folded.strip_prefix("the ").unwrap_or(folded);
+    let words: Vec<&str> = rest.split(' ').collect();
+    let last = words.len().saturating_sub(1);
+    words.iter().enumerate().filter(|(i, w)| *i == 0 || *i == last || !matches!(**w, "and" | "n")).map(|(_, w)| *w).collect()
+}
+
+/// How closely a search names an artist, if it does, and how many letters off it is.
+fn nearness(q: &Query, name: &str) -> Option<(Close, usize)> {
     let folded = fold(name);
-    let name = folded.replace(' ', "");
-    if name.is_empty() || q.squashed.is_empty() {
+    let folded = folded.trim();
+    if folded.is_empty() || q.squashed.is_empty() {
         return None;
     }
-    if name == q.squashed {
-        return Some(Close::Exact);
+    let (typed, real) = (core(q.folded.trim()), core(folded));
+    if folded.replace(' ', "") == q.squashed || typed == real || NICKNAMES.iter().any(|(nick, who)| *nick == q.folded.trim() && *who == folded) {
+        return Some((Close::Exact, 0));
     }
-    let (ql, nl) = (q.squashed.chars().count(), name.chars().count());
-    if ql >= 4 && ql * 2 >= nl && folded.strip_prefix(q.folded.as_str()).is_some_and(|rest| rest.starts_with(' ')) {
-        return Some(Close::Start);
+    let (ql, nl) = (typed.chars().count(), real.chars().count());
+    let start = |name: &str| name.strip_prefix(q.folded.trim()).is_some_and(|rest| rest.starts_with(' '));
+    if ql >= 4 && ql * 2 >= nl && (start(folded) || folded.strip_prefix("the ").is_some_and(start)) {
+        return Some((Close::Start, 0));
     }
     let typos = match ql {
-        0..=4 => 0,
+        0..=3 => 0,
+        // only a last letter left off ("adel"): four letters are one away from anything
+        4 => usize::from(nl == 5 && real.starts_with(&typed)),
         5..=7 => 1,
-        _ => 2,
+        8..=10 => 2,
+        _ => 3,
     };
-    (typos > 0 && typo_distance(&q.squashed, &name, typos) <= typos).then_some(Close::Typo)
+    let off = if typos > 0 { typo_distance(&typed, &real, typos) } else { usize::MAX };
+    (off <= typos).then_some((Close::Typo, off))
+}
+
+/// How closely a search names an artist, if it does.
+pub fn closeness(q: &Query, name: &str) -> Option<Close> {
+    nearness(q, name).map(|(how, _)| how)
 }
 
 /// How well known a real artist is, about as many as they have fans. An account on a
@@ -700,27 +747,46 @@ fn renown(a: &ArtistHit) -> u64 {
 }
 
 /// The artist a search means, and how it named them. A famous artist named with a typo is
-/// meant rather than a nobody whose name really is spelled that way.
+/// meant rather than a little-known one whose name really is spelled that way ("weekend").
 pub fn meant<'a>(q: &Query, artists: &'a [ArtistHit]) -> Option<(&'a ArtistHit, Close)> {
-    let best = |want: Close| artists.iter().filter(|a| closeness(q, &a.name) == Some(want)).max_by_key(|a| renown(a));
+    let near: Vec<(&ArtistHit, Close, usize)> = artists.iter().filter_map(|a| nearness(q, &a.name).map(|(how, off)| (a, how, off))).collect();
+    // every letter further off takes someone better known
+    let best = |want: Close| near.iter().filter(|(_, how, _)| *how == want).max_by_key(|(a, _, off)| renown(a) >> (2 * off)).map(|(a, _, _)| *a);
     let exact = best(Close::Exact);
-    let enough = exact.map_or(0, renown).saturating_mul(1000);
     // short names are easily one letter from another: only the very famous count then
-    let famous = if q.squashed.chars().count() < 8 { 1_000_000 } else { 100_000 };
-    if let Some(a) = best(Close::Typo).filter(|a| renown(a) >= famous.max(enough)) {
+    let (famous, times) = if q.squashed.chars().count() < 8 { (1_000_000, 100) } else { (25_000, 10) };
+    let enough = exact.map_or(0, renown).saturating_mul(times).max(famous);
+    if let Some(a) = best(Close::Typo).filter(|a| renown(a) >= enough) {
         return Some((a, Close::Typo));
     }
-    if exact.is_some_and(|a| renown(a) >= 1000) {
-        return exact.map(|a| (a, Close::Exact));
-    }
-    if let Some(a) = best(Close::Start).filter(|a| renown(a) >= 1_000_000) {
+    // "blink" is blink-182, though there's a small Blink
+    if let Some(a) = best(Close::Start).filter(|a| renown(a) >= exact.map_or(0, renown).saturating_mul(100).max(1_000_000)) {
         return Some((a, Close::Start));
     }
     exact.map(|a| (a, Close::Exact))
 }
 
-/// Whether a well-known song is called exactly what was searched for: then the search
-/// means the song, not an artist with a similar name.
+/// Whether the search is more likely after a hit song called exactly that than after this
+/// artist ("creep" isn't Creed, "blinding lights" isn't a small band). The better known the
+/// artist, the bigger the hit has to be: "weekend" is The Weeknd despite songs called that.
+fn hides(q: &Query, tracks: &[WebTrack], a: &ArtistHit, how: Close) -> bool {
+    let fame = renown(a);
+    let to_the_letter = squash(&a.name) == q.squashed;
+    if how == Close::Exact && fame >= if to_the_letter { 250_000 } else { 1_000_000 } {
+        return false;
+    }
+    let bar = 400_000.0 + 130_000.0 * (fame as f64 / 1_000_000.0).max(1.0).log2();
+    names_a_hit(q, tracks, bar.min(750_000.0) as u64)
+}
+
+/// The artist whose songs a search should bring up besides what was typed: one named with
+/// a typo, or without the "The".
+pub fn also_ask(q: &Query, artists: &[ArtistHit], tracks: &[WebTrack]) -> Option<String> {
+    let (a, how) = meant(q, artists)?;
+    (how != Close::Start && renown(a) >= 1000 && fold(&a.name).trim() != q.folded.trim() && !hides(q, tracks, a, how)).then(|| a.name.clone())
+}
+
+/// Whether a well-known song is called exactly what was searched for.
 fn names_a_hit(q: &Query, tracks: &[WebTrack], rank: u64) -> bool {
     tracks.iter().any(|t| t.canonical && t.plays.unwrap_or(0) >= rank && squash(&t.title) == q.squashed)
 }
@@ -835,6 +901,10 @@ pub fn group_artists(q: &Query, ranked: &[(WebTrack, Scored)], profiles: &[Artis
             }
             let fame = (a.followers.unwrap_or(0).max(renown(&a)) as f64).ln_1p() / 16.0 + (a.plays as f64).ln_1p() / 40.0;
             a.score = r.score() + fame.min(0.4) + (a.songs as f64).min(5.0) * 0.01;
+            // an account hardly anyone follows, that only has a word in common
+            if !a.verified && a.followers.unwrap_or(0) < 1000 && closeness(q, &a.name) != Some(Close::Exact) {
+                a.score -= 0.5;
+            }
             Some(a)
         })
         .collect();
@@ -891,7 +961,7 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
     let hit = names_a_hit(q, &songs, 400_000);
     if let Some((a, how)) = meant(q, artists)
         && renown(a) >= 1000
-        && ((how == Close::Exact && renown(a) >= 250_000) || !hit)
+        && !hides(q, &songs, a, how)
     {
         // a well-known artist is the top result even when some song shares the name
         // ("weezer" is Weezer, not a song called "Weezer")
@@ -921,10 +991,7 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
 pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: Vec<(String, f64)>, taste: &Taste) -> Results {
     // a famous artist's name with a typo in it, or run together ("kanyewest"): everything's
     // ranked as if it was spelled right
-    let fixed = match meant(q, profiles) {
-        Some((a, Close::Typo | Close::Exact)) if renown(a) >= 1000 && fold(&a.name) != q.folded && !names_a_hit(q, &tracks, 300_000) => Some(Query { typing: q.typing, ..Query::new(&a.name) }),
-        _ => None,
-    };
+    let fixed = also_ask(q, profiles, &tracks).map(|name| Query { typing: q.typing, ..Query::new(&name) });
     let q = fixed.as_ref().unwrap_or(q);
     let mut ranked = rank_tracks(q, tracks, taste);
     let artists = group_artists(q, &ranked, profiles);
@@ -1368,6 +1435,67 @@ mod tests {
                 who.extend(crate::known::like(&q));
             }
         }
+    }
+
+    fn top_for(typed: &str, artists: &[ArtistHit], tracks: Vec<WebTrack>) -> String {
+        let q = Query { typing: false, ..Query::new(typed) };
+        match results(&q, tracks, artists, Vec::new(), &Taste::default()).top {
+            Some(Top::Artist(a)) => format!("@{}", a.name),
+            Some(Top::Song(t)) => format!("{} by {}", t.title, t.artist),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn weekend_means_the_weeknd() {
+        // what Deezer has for "weekend", small bands and songs called that included
+        let artists = [star("Weekend", 6566), star("Vampire Weekend", 476_532), star("Weekend Nachos", 47_536), star("The Weeknd", 14_901_916)];
+        let songs = || vec![catalog("1", "Weekend", "MEDUZA", 466_441, 180.0), catalog("2", "Starboy", "The Weeknd", 960_000, 230.0)];
+        for typed in ["weekend", "the weekend", "weeknd", "Weekend"] {
+            assert_eq!(top_for(typed, &artists, songs()), "@The Weeknd", "{typed}");
+        }
+        // the small ones are still found, by their own names
+        assert_eq!(top_for("weekend nachos", &artists, songs()), "@Weekend Nachos");
+        assert_eq!(top_for("vampire weekend", &artists, songs()), "@Vampire Weekend");
+        let r = results(&Query::new("weekend"), songs(), &artists, Vec::new(), &Taste::default());
+        assert!(r.artists.iter().any(|a| a.name == "Weekend"));
+        // a barely followed account doesn't get above anyone
+        let nobody = ArtistHit { name: "Weekend Warrior Beats".into(), followers: Some(6), ..Default::default() };
+        let r = results(&Query::new("weekend"), songs(), &[&artists[..], &[nobody]].concat(), Vec::new(), &Taste::default());
+        assert_eq!(r.artists[0].name, "The Weeknd");
+        assert_ne!(r.artists[1].name, "Weekend Warrior Beats");
+    }
+
+    #[test]
+    fn famous_names_the_way_people_type_them() {
+        for (typed, name, fans, small) in [
+            ("killers", "The Killers", 2_255_227, 0),
+            ("the coldplay", "Coldplay", 15_000_000, 0),
+            ("beetles", "The Beatles", 8_213_247, 3771),
+            ("1975", "The 1975", 610_464, 136),
+            ("lord", "Lorde", 3_000_000, 12),
+            ("hosier", "Hozier", 1_427_074, 11_775),
+            ("lincoln park", "Linkin Park", 12_000_000, 0),
+            ("guns and roses", "Guns N' Roses", 8_000_000, 0),
+            ("pink", "P!nk", 5_000_000, 0),
+            ("21 pilots", "Twenty One Pilots", 5_000_000, 0),
+            ("arjit singh", "Arijit Singh", 234_682, 13_214),
+            ("blink", "blink-182", 2_348_747, 5707),
+        ] {
+            assert_eq!(top_for(typed, &[star(typed, small), star(name, fans)], Vec::new()), format!("@{name}"), "{typed}");
+        }
+        // someone known by that very name stays themselves
+        assert_eq!(top_for("creed", &[star("Creed", 1_542_544), star("Creedence", 900_000)], Vec::new()), "@Creed");
+        assert_eq!(top_for("banks", &[star("BANKS", 300_000), star("Tanks", 5_000_000)], Vec::new()), "@BANKS");
+        assert_eq!(top_for("the the", &[star("The The", 60_000)], Vec::new()), "@The The");
+    }
+
+    #[test]
+    fn hits_one_letter_from_a_famous_name() {
+        let creed = [star("Creed", 1_542_544)];
+        assert_eq!(top_for("creep", &creed, vec![catalog("1", "Creep", "Radiohead", 950_000, 238.0)]), "Creep by Radiohead");
+        let animals = [star("The Animals", 359_744)];
+        assert_eq!(top_for("animals", &animals, vec![catalog("1", "Animals", "Maroon 5", 919_036, 231.0)]), "Animals by Maroon 5");
     }
 
     #[test]

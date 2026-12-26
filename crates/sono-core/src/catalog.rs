@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::online::{WebTrack, enc};
-use crate::search::{ArtistHit, Close, Query, meant, squash};
+use crate::search::{ArtistHit, Query, also_ask, meant, squash};
 
 /// Sono's shared index (see the `supabase/` folder in the repository).
 pub const SHARED: &str = "https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog";
@@ -262,6 +262,38 @@ pub fn search(query: &str) -> Result<Found, String> {
     if q.is_empty() {
         return Ok(Found::default());
     }
+    // a famous name with a typo in it, or without its "The", is asked for as it's really
+    // spelled too, at the same time: what was typed may still be a song
+    let typed = Query { typing: false, ..Query::new(q) };
+    let known = crate::known::like(&typed);
+    let guess = also_ask(&typed, &known, &[]);
+    let (found, guessed) = std::thread::scope(|sc| {
+        let g = guess.as_deref().map(|name| sc.spawn(move || ask_places(name)));
+        (ask_places(q), g.and_then(|g| g.join().ok()))
+    });
+    let mut found = match (found, &guessed) {
+        (Ok(f), _) => f,
+        (Err(_), Some(Ok(_))) => Found::default(),
+        (Err(e), _) => return Err(e),
+    };
+    // the answer may know better who it was
+    let who: Vec<ArtistHit> = found.artists.iter().chain(&known).cloned().collect();
+    let more = match also_ask(&typed, &who, &found.tracks) {
+        Some(name) if guess.as_ref() != Some(&name) => ask_places(&name).ok(),
+        Some(_) => guessed.and_then(Result::ok),
+        None => None,
+    };
+    if let Some(m) = more {
+        let mut artists = m.artists;
+        artists.extend(std::mem::take(&mut found.artists).into_iter().filter(|a| a.id.is_none() || !artists.iter().any(|b| b.id == a.id)).collect::<Vec<_>>());
+        let mut tracks = m.tracks;
+        tracks.extend(std::mem::take(&mut found.tracks).into_iter().filter(|t| !tracks.iter().any(|u| u.id == t.id)).collect::<Vec<_>>());
+        found = Found { artists, tracks };
+    }
+    Ok(found)
+}
+
+fn ask_places(q: &str) -> Result<Found, String> {
     first_with_songs(&[
         &|| {
             shared_within(&format!("/search?q={}", enc(q)), Duration::from_secs(3))
@@ -298,13 +330,6 @@ fn first_with_songs(places: &[&dyn Fn() -> Result<Found, String>]) -> Result<Fou
 }
 
 fn search_deezer(q: &str) -> Result<Found, String> {
-    // a famous name with a typo in it is asked for the way it's spelled
-    let typed = Query { typing: false, ..Query::new(q) };
-    let known = crate::known::like(&typed);
-    let q = match meant(&typed, &known) {
-        Some((a, Close::Typo)) => a.name.as_str(),
-        _ => q,
-    };
     let (artists, tracks) = std::thread::scope(|sc| {
         // who's who matters most: asked twice before giving up
         let who = format!("/search/artist?q={}&limit=6", enc(q));
