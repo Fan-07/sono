@@ -11,6 +11,7 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 
 use crate::Error;
 use crate::audio::{self, Audio};
+use crate::blend::{self, Plan};
 
 const TAP_LEN: usize = 1 << 15;
 
@@ -27,6 +28,207 @@ struct State {
     speed: f64,
     /// Waiting for a song that's still downloading to catch up.
     buffering: bool,
+    /// The song that takes over near the end of this one (see `Engine::arm`).
+    next: Option<Next>,
+    /// The song before, still sounding under this one.
+    tail: Option<Tail>,
+    /// How many times `next` has taken over.
+    blends: u64,
+    /// Songs the audio thread is done with. Freeing them takes a moment, which that thread
+    /// doesn't have, so another one does it.
+    spent: Vec<Arc<Pcm>>,
+    fade: Fade,
+}
+
+struct Next {
+    track: Arc<Pcm>,
+    plan: Plan,
+}
+
+struct Tail {
+    track: Arc<Pcm>,
+    pos: f64,
+    /// Frames since the new song started.
+    at: f64,
+    plan: Plan,
+}
+
+/// Loudness on top of the volume, for getting out of another app's way (and back) smoothly.
+struct Fade {
+    level: f32,
+    target: f32,
+    /// Change per frame.
+    step: f32,
+    /// What playing normally means now: 1, or less while ducked.
+    base: f32,
+    /// Pause once it's silent.
+    pausing: bool,
+}
+
+impl Fade {
+    fn new() -> Fade {
+        Fade { level: 1.0, target: 1.0, step: 0.0, base: 1.0, pausing: false }
+    }
+    fn to(&mut self, target: f32, frames: f64) {
+        self.target = target;
+        self.step = ((target - self.level).abs() as f64 / frames.max(1.0)) as f32;
+    }
+    /// Forget any fade: at normal loudness right away.
+    fn settle(&mut self) {
+        self.pausing = false;
+        self.level = self.base;
+        self.target = self.base;
+    }
+    fn advance(&mut self) -> f32 {
+        if self.level < self.target {
+            self.level = (self.level + self.step).min(self.target);
+        } else if self.level > self.target {
+            self.level = (self.level - self.step).max(self.target);
+        }
+        self.level
+    }
+}
+
+impl State {
+    fn new() -> State {
+        State {
+            track: None,
+            pos: 0.0,
+            playing: false,
+            finished: false,
+            volume: 0.8,
+            speed: 1.0,
+            buffering: false,
+            next: None,
+            tail: None,
+            blends: 0,
+            spent: Vec::with_capacity(8),
+            fade: Fade::new(),
+        }
+    }
+
+    /// Stop the song before, if it's still sounding.
+    fn drop_tail(&mut self) {
+        if let Some(t) = self.tail.take() {
+            self.spent.push(t.track);
+        }
+    }
+
+    /// Fill `data` (`ch` channels a frame) with the next stretch of sound, and `mono` with
+    /// what was heard, for the visualizer.
+    fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], ch: usize, rate: f64, mono: &mut Vec<f32>) {
+        let frames = data.len() / ch;
+        let (vol, speed) = (self.volume, self.speed);
+        // every song that may sound in this stretch, held for as long as it lasts
+        let main = self.track.clone();
+        let next = self.next.as_ref().map(|n| n.track.clone());
+        let tail = self.tail.as_ref().map(|t| t.track.clone());
+        let main = main.as_ref().map(|t| Held::new(t));
+        let next = next.as_ref().map(|t| Held::new(t));
+        let tail = tail.as_ref().map(|t| Held::new(t));
+        let (mut now, mut before) = (main.as_ref(), tail.as_ref());
+        let mut waiting = false;
+        for f in 0..frames {
+            let (mut l, mut r) = (0.0, 0.0);
+            let active = self.playing && now.is_some();
+            if active {
+                let mut song = now.unwrap();
+                // time for the next song to take over: it's the playing one from here on
+                // (or it has run out: a rounding error mustn't leave it waiting for good)
+                let ran_out = song.done && self.pos >= song.have as f64;
+                if self.next.as_ref().is_some_and(|n| ran_out || self.pos >= n.plan.out_at * rate) {
+                    let n = self.next.take().unwrap();
+                    self.drop_tail();
+                    let old = self.track.replace(n.track).unwrap();
+                    let over = (self.pos - n.plan.out_at * rate).max(0.0);
+                    if n.plan.len > 0.0 {
+                        self.tail = Some(Tail { track: old, pos: self.pos, at: 0.0, plan: n.plan });
+                    } else {
+                        self.spent.push(old);
+                    }
+                    // (a seek can land well past the moment it was due: still from its start)
+                    self.pos = n.plan.in_at * rate + if over < speed { over } else { 0.0 };
+                    self.blends += 1;
+                    before = now;
+                    now = next.as_ref();
+                    song = now.unwrap();
+                }
+                // a song still downloading: wait for it rather than run off the end
+                if !song.done && self.pos + 1.0 >= song.have as f64 {
+                    waiting = true;
+                } else {
+                    (l, r) = song.at(self.pos);
+                    if self.pos < song.have as f64 {
+                        self.pos += speed;
+                    }
+                }
+                if let (Some(t), Some(b)) = (self.tail.as_mut(), before) {
+                    let (out, inn) = t.plan.gains(t.at / rate);
+                    let (tl, tr) = b.at(t.pos);
+                    // two songs at once can add up to more than fits: round it off
+                    (l, r) = (soften(l * inn + tl * out), soften(r * inn + tr * out));
+                    t.pos += speed;
+                    t.at += speed;
+                    let over = t.at >= t.plan.len * rate || t.pos >= b.have as f64;
+                    if over && t.at >= t.plan.rise * rate {
+                        self.drop_tail();
+                    }
+                }
+                let level = self.fade.advance();
+                l *= level;
+                r *= level;
+                if self.fade.pausing && level <= 0.0 {
+                    self.playing = false;
+                    self.fade.settle();
+                }
+            }
+            let out = &mut data[f * ch..(f + 1) * ch];
+            if ch == 1 {
+                out[0] = T::from_sample((l + r) * 0.5 * vol);
+            } else {
+                out[0] = T::from_sample(l * vol);
+                out[1] = T::from_sample(r * vol);
+                for o in &mut out[2..] {
+                    *o = T::from_sample(0.0f32);
+                }
+            }
+            if active {
+                // what the visualizer sees is what you hear: quieter when turned down
+                mono.push((l + r) * 0.5 * vol);
+            }
+        }
+        self.buffering = waiting;
+        if self.playing && self.next.is_none() && now.is_some_and(|s| s.done && self.pos >= s.have as f64) {
+            self.finished = true;
+            self.playing = false;
+        }
+    }
+}
+
+/// A song while the audio thread reads it.
+struct Held<'a> {
+    pieces: std::sync::RwLockReadGuard<'a, Vec<Vec<f32>>>,
+    have: usize,
+    done: bool,
+}
+
+impl<'a> Held<'a> {
+    fn new(p: &'a Pcm) -> Held<'a> {
+        // (`done` first: once it's set, `frames` is final)
+        let done = p.is_done();
+        let pieces = p.pieces.read().unwrap();
+        Held { pieces, have: p.frames(), done }
+    }
+    fn at(&self, pos: f64) -> (f32, f32) {
+        sample_at(&self.pieces, self.have, pos)
+    }
+}
+
+/// Leaves normal levels alone and bends the ones that would clip.
+fn soften(x: f32) -> f32 {
+    const KNEE: f32 = 0.9;
+    let over = x.abs() - KNEE;
+    if over <= 0.0 { x } else { x.signum() * (KNEE + (1.0 - KNEE) * (over / (1.0 - KNEE)).tanh()) }
 }
 
 /// Frames per piece of a track's audio.
@@ -108,6 +310,17 @@ impl Pcm {
     }
     pub fn abandon(&self) {
         self.abandoned.store(true, Ordering::Relaxed);
+    }
+    /// `n` frames from `from` (as many as there are), mixed down to mono.
+    fn mono(&self, from: usize, n: usize) -> Vec<f32> {
+        let pieces = self.pieces.read().unwrap();
+        let end = (from + n).min(self.frames());
+        (from..end)
+            .map(|i| {
+                let (p, j) = (&pieces[i / CHUNK], (i % CHUNK) * 2);
+                (p[j] + p[j + 1]) * 0.5
+            })
+            .collect()
     }
     /// Its length in frames: what's arrived once it's all in, the expected length before.
     fn length(&self) -> usize {
@@ -223,7 +436,7 @@ impl Engine {
     /// Open the default output, or the first device whose name contains `device`.
     pub fn new(device: Option<&str>) -> Result<Engine, Error> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { track: None, pos: 0.0, playing: false, finished: false, volume: 0.8, speed: 1.0, buffering: false }),
+            state: Mutex::new(State::new()),
             tap: Mutex::new(Tap { ring: vec![0.0; TAP_LEN], written: 0 }),
             latency: AtomicUsize::new(0),
             error: Mutex::new(None),
@@ -304,6 +517,9 @@ impl Engine {
         if let Some(old) = s.track.replace(p.0) {
             old.abandon();
         }
+        s.next = None;
+        s.drop_tail();
+        s.fade.settle();
         s.buffering = false;
         s.pos = 0.0;
         s.finished = false;
@@ -315,8 +531,90 @@ impl Engine {
         if let Some(old) = s.track.take() {
             old.abandon();
         }
+        s.next = None;
+        s.drop_tail();
+        s.fade.settle();
         s.playing = false;
         s.pos = 0.0;
+    }
+
+    /// Work out how `next` should follow the song now playing (`album`: they follow each
+    /// other on one album). None if that song isn't all here yet.
+    pub fn plan_blend(&self, next: &Prepared, album: bool) -> Option<Plan> {
+        let now = self.shared.state.lock().unwrap().track.clone()?;
+        if !now.is_done() || now.failed().is_some() || !next.0.is_done() {
+            return None;
+        }
+        let rate = self.sample_rate as f64;
+        let n = (blend::LISTEN * rate) as usize;
+        let tail = now.mono(now.frames().saturating_sub(n), n);
+        let head = next.0.mono(0, n);
+        Some(blend::plan(&tail, now.frames() as f64 / rate, &head, next.0.frames() as f64 / rate, self.sample_rate, album))
+    }
+
+    /// Have `next` take over from the playing song at the moment `plan` says, by itself.
+    /// `blends` counts up when it has. Loading another song cancels it.
+    pub fn arm(&self, next: Prepared, plan: Plan) {
+        let mut s = self.shared.state.lock().unwrap();
+        if s.track.is_some() {
+            s.next = Some(Next { track: next.0, plan });
+        }
+    }
+
+    /// Cancel `arm`. False if there was nothing to cancel (it has already taken over, say).
+    pub fn disarm(&self) -> bool {
+        self.shared.state.lock().unwrap().next.take().is_some()
+    }
+
+    /// How many times an armed song has taken over. (Also frees the songs that are done with,
+    /// so call it now and then.)
+    pub fn blends(&self) -> u64 {
+        let (n, spent) = {
+            let mut s = self.shared.state.lock().unwrap();
+            let spent = if s.spent.is_empty() { Vec::new() } else { std::mem::replace(&mut s.spent, Vec::with_capacity(8)) };
+            (s.blends, spent)
+        };
+        drop(spent);
+        n
+    }
+
+    /// Whether the whole song is here (not still downloading, or cut short).
+    pub fn has_whole_track(&self) -> bool {
+        self.shared.state.lock().unwrap().track.as_ref().is_some_and(|t| t.is_done() && t.failed().is_none())
+    }
+
+    /// Fade out over `secs`, then pause. It counts as paused from the start of the fade.
+    pub fn fade_out(&self, secs: f64) {
+        let mut s = self.shared.state.lock().unwrap();
+        if s.playing {
+            s.fade.pausing = true;
+            s.fade.to(0.0, secs * self.sample_rate as f64);
+        }
+    }
+
+    /// Play, coming in from silence over `secs` (or from wherever a fade out had got to).
+    pub fn fade_in(&self, secs: f64) {
+        let faded = self.shared.state.lock().unwrap().playing;
+        self.play();
+        let mut s = self.shared.state.lock().unwrap();
+        if !faded {
+            s.fade.level = 0.0;
+        }
+        let base = s.fade.base;
+        s.fade.to(base, secs * self.sample_rate as f64);
+    }
+
+    /// Play at `level` (0 to 1) of the normal loudness from now on, getting there over `secs`.
+    /// The volume setting stays as it is.
+    pub fn duck(&self, level: f32, secs: f64) {
+        let mut s = self.shared.state.lock().unwrap();
+        s.fade.base = level.clamp(0.0, 1.0);
+        if !s.playing {
+            s.fade.settle();
+        } else if !s.fade.pausing {
+            let base = s.fade.base;
+            s.fade.to(base, secs * self.sample_rate as f64);
+        }
     }
 
     pub fn play(&self) {
@@ -326,15 +624,25 @@ impl Engine {
             s.finished = false;
         }
         s.playing = s.track.is_some();
+        // (caught while fading out: come back up instead)
+        if s.fade.pausing {
+            s.fade.pausing = false;
+            let base = s.fade.base;
+            s.fade.to(base, 0.2 * self.sample_rate as f64);
+        }
     }
+    /// Silent at once, along with a song still fading out under this one.
     pub fn pause(&self) {
-        self.shared.state.lock().unwrap().playing = false;
+        let mut s = self.shared.state.lock().unwrap();
+        s.playing = false;
+        s.fade.settle();
     }
     pub fn toggle(&self) {
         if self.is_playing() { self.pause() } else { self.play() }
     }
     pub fn is_playing(&self) -> bool {
-        self.shared.state.lock().unwrap().playing
+        let s = self.shared.state.lock().unwrap();
+        s.playing && !s.fade.pausing
     }
     pub fn is_finished(&self) -> bool {
         self.shared.state.lock().unwrap().finished
@@ -361,6 +669,7 @@ impl Engine {
     pub fn seek_to(&self, secs: f64) {
         let mut s = self.shared.state.lock().unwrap();
         let frames = s.track.as_ref().map_or(0, |t| t.length());
+        s.drop_tail();
         s.pos = (secs.max(0.0) * self.sample_rate as f64).min(frames as f64);
         s.finished = s.pos >= frames as f64 && frames > 0;
         if s.finished {
@@ -438,56 +747,8 @@ where
             let ts = info.timestamp();
             let lat = ts.playback.saturating_duration_since(ts.callback).as_secs_f64();
             sh.latency.store((lat * rate) as usize, Ordering::Relaxed);
-            let frames = data.len() / ch;
             mono.clear();
-            {
-                let mut s = sh.state.lock().unwrap();
-                let vol = s.volume;
-                let speed = s.speed;
-                let track = s.track.clone();
-                let active = s.playing && track.is_some();
-                let pieces = track.as_ref().map(|t| t.pieces.read().unwrap());
-                let have = track.as_ref().map_or(0, |t| t.frames());
-                let done = track.as_ref().is_none_or(|t| t.is_done());
-                let mut waiting = false;
-                for f in 0..frames {
-                    let (l, r) = if active {
-                        // a song still downloading: wait for it rather than run off the end
-                        if !done && s.pos + 1.0 >= have as f64 {
-                            waiting = true;
-                            (0.0, 0.0)
-                        } else {
-                            let (l, r) = sample_at(pieces.as_ref().unwrap(), have, s.pos);
-                            if s.pos < have as f64 {
-                                s.pos += speed;
-                            }
-                            (l, r)
-                        }
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    let out = &mut data[f * ch..(f + 1) * ch];
-                    if ch == 1 {
-                        out[0] = T::from_sample((l + r) * 0.5 * vol);
-                    } else {
-                        out[0] = T::from_sample(l * vol);
-                        out[1] = T::from_sample(r * vol);
-                        for o in &mut out[2..] {
-                            *o = T::from_sample(0.0f32);
-                        }
-                    }
-                    if active {
-                        // what the visualizer sees is what you hear: quieter when turned down
-                        mono.push((l + r) * 0.5 * vol);
-                    }
-                }
-                drop(pieces);
-                s.buffering = waiting;
-                if active && done && s.pos >= have as f64 {
-                    s.finished = true;
-                    s.playing = false;
-                }
-            }
+            sh.state.lock().unwrap().render(data, ch, rate, &mut mono);
             if !mono.is_empty() {
                 let mut tap = sh.tap.lock().unwrap();
                 for &m in &mono {
@@ -518,6 +779,119 @@ mod tests {
         assert_eq!(sample_at(&t, 3, 2.0), (0.5, 0.5), "the last frame plays as is");
         assert_eq!(sample_at(&t, 3, 3.0), (0.0, 0.0), "past the end is silence");
         assert_eq!(sample_at(&t, 3, -1.0), (0.0, 0.0));
+    }
+
+    const RATE: f64 = 1000.0;
+
+    /// A song of `n` frames all at `level`.
+    fn flat(n: usize, level: f32) -> Arc<Pcm> {
+        Arc::new(Pcm::complete(&vec![level; n * 2]))
+    }
+    fn playing(track: Arc<Pcm>) -> State {
+        State { track: Some(track), playing: true, volume: 1.0, ..State::new() }
+    }
+    fn hear(s: &mut State, frames: usize) -> Vec<f32> {
+        let mut data = vec![0.0f32; frames * 2];
+        s.render(&mut data, 2, RATE, &mut Vec::new());
+        data.chunks(2).map(|f| f[0]).collect()
+    }
+    fn plan(kind: blend::Kind, out_at: f64, len: f64) -> Plan {
+        Plan { kind, out_at, in_at: 0.0, len, rise: len, hold: false }
+    }
+
+    #[test]
+    fn a_gapless_join_misses_no_sample() {
+        let ramp = |from: usize, n: usize| Arc::new(Pcm::complete(&(from..from + n).flat_map(|i| [i as f32 / 1000.0; 2]).collect::<Vec<_>>()));
+        // however the join falls in the stretches the device asks for
+        for block in [7, 50, 100, 333] {
+            let mut s = playing(ramp(0, 100));
+            s.next = Some(Next { track: ramp(100, 100), plan: plan(blend::Kind::Gapless, 0.1, 0.0) });
+            let mut out = Vec::new();
+            while !s.finished {
+                out.extend(hear(&mut s, block));
+            }
+            for (i, v) in out[..200].iter().enumerate() {
+                assert!((v - i as f32 / 1000.0).abs() < 1e-6, "sample {i} is {v}, in stretches of {block}");
+            }
+            assert_eq!((s.blends, s.spent.len()), (1, 1));
+        }
+    }
+
+    #[test]
+    fn a_join_a_hair_past_the_end_still_happens() {
+        let mut s = playing(flat(100, 0.4));
+        s.next = Some(Next { track: flat(100, 0.2), plan: plan(blend::Kind::Gapless, 0.1 + 1e-9, 0.0) });
+        hear(&mut s, 150);
+        assert_eq!((s.blends, s.pos), (1, 50.0));
+    }
+
+    #[test]
+    fn songs_cross_and_the_new_one_is_the_playing_one() {
+        let (a, b) = (flat(1000, 0.4), flat(1000, 0.4));
+        let mut s = playing(a);
+        s.next = Some(Next { track: b.clone(), plan: plan(blend::Kind::Beats, 0.5, 0.4) });
+        let before = hear(&mut s, 500);
+        assert!(before.iter().all(|&v| v == 0.4) && s.blends == 0);
+        let during = hear(&mut s, 400);
+        assert_eq!(s.blends, 1);
+        assert!(Arc::ptr_eq(s.track.as_ref().unwrap(), &b));
+        assert_eq!(s.pos, 400.0, "the time shown is the new song's");
+        assert!(during.iter().all(|&v| (0.39..0.6).contains(&v)), "no dip and no jump");
+        let after = hear(&mut s, 100);
+        assert!(s.tail.is_none() && after.iter().all(|&v| v == 0.4));
+        assert!(!s.finished);
+    }
+
+    #[test]
+    fn a_blend_can_be_paused() {
+        let mut s = playing(flat(1000, 0.4));
+        s.next = Some(Next { track: flat(1000, 0.4), plan: plan(blend::Kind::Beats, 0.5, 0.4) });
+        hear(&mut s, 600);
+        s.playing = false;
+        assert!(hear(&mut s, 300).iter().all(|&v| v == 0.0), "both songs go quiet");
+        assert!(s.tail.is_some(), "and carry on together after");
+    }
+
+    #[test]
+    fn a_seek_past_the_moment_still_starts_the_next_from_its_beginning() {
+        let mut s = playing(flat(1000, 0.4));
+        s.next = Some(Next { track: flat(1000, 0.2), plan: plan(blend::Kind::Beats, 0.5, 0.4) });
+        s.pos = 950.0;
+        hear(&mut s, 10);
+        assert_eq!((s.blends, s.pos), (1, 10.0));
+        hear(&mut s, 390);
+        assert_eq!(hear(&mut s, 1), [0.2], "back to full loudness though the old one ran out early");
+    }
+
+    #[test]
+    fn fading_out_ends_in_a_pause() {
+        let mut s = playing(flat(1000, 0.5));
+        s.fade.pausing = true;
+        s.fade.to(0.0, 100.0);
+        let out = hear(&mut s, 200);
+        assert!(out.windows(2).all(|w| w[1] <= w[0]), "always quieter");
+        assert!(out[50] > 0.2 && out[50] < 0.3 && out[150] == 0.0);
+        assert!(!s.playing && !s.finished);
+        assert!((s.pos - 100.0).abs() < 2.0, "it stays where it went silent");
+        s.playing = true;
+        assert_eq!(hear(&mut s, 1), [0.5], "plain play is at full loudness again");
+    }
+
+    #[test]
+    fn ducking_goes_down_and_comes_back() {
+        let mut s = playing(flat(1000, 0.5));
+        s.fade.base = 0.2;
+        s.fade.to(0.2, 100.0);
+        assert!((hear(&mut s, 200)[199] - 0.1).abs() < 1e-6);
+        s.fade.base = 1.0;
+        s.fade.to(1.0, 100.0);
+        assert_eq!(hear(&mut s, 200)[199], 0.5);
+    }
+
+    #[test]
+    fn only_what_would_clip_is_bent() {
+        assert_eq!((soften(0.5), soften(-0.9)), (0.5, -0.9));
+        assert!(soften(1.6) <= 1.0 && soften(-1.6) >= -1.0 && soften(1.2) > soften(1.0));
     }
 
     #[test]

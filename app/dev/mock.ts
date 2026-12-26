@@ -174,7 +174,7 @@ mockIPC(
       case "library_delete_own": return library;
       case "cover": return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
-      case "set_volume": case "seek": case "set_visuals": return null;
+      case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       case "lyrics_get": if (q.get("nolyrics")) return null; return {
         plain: "", instrumental: false, source: "LRCLIB",
         synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
