@@ -10,6 +10,8 @@ Already have Sono? Run `sono update` instead.
 
 **Windows:** download `Sono_…_x64-setup.exe` and run it. You get the Sono app, and its terminal version (the `sono` command; open a new terminal after installing).
 
+**Android (8 or newer):** download `Sono-android.apk` and install it. Only want your own local files with no internet permission at all? Download `Sono-Offline-android.apk` instead (you can install both).
+
 Prefer to pick a file yourself? `.deb` for Ubuntu/Debian, `.pkg.tar.zst` for Arch (`sudo pacman -U` it), `.rpm` for Fedora/openSUSE, `.AppImage` for anything else. The `sono-terminal-only-…` archives hold just the `sono` command, without the app.
 
 See the [README](https://github.com/Fan-07/sono#readme) for how to use it, and how to uninstall.
