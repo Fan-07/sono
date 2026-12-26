@@ -155,5 +155,10 @@
   .ref span { color: var(--ink-2); text-align: right; }
   .ref + h3 { margin-top: 18px; }
   .tip { margin-top: 16px; }
+  /* phones: the list of names goes under the editor, and both get the whole width */
+  @media (max-width: 700px) {
+    .editor { inset: 8px; padding: 16px; }
+    .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  }
   code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
 </style>
