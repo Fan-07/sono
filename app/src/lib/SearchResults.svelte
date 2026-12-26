@@ -10,8 +10,11 @@
   import WebRow from "./WebRow.svelte";
   import { web } from "./web.svelte";
   import * as fmt from "./format";
+  import { closeOnBack } from "./back.svelte";
 
   let { u }: { u: SearchUpdate } = $props();
+  // back closes an artist's or album's page before it leaves the search
+  closeOnBack(() => !!search.page, () => (search.page = null));
   const r = $derived(u.results);
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
@@ -52,7 +55,7 @@
     <button class="btn tonal small back" onclick={() => (search.page = null)}><Icon name="back" size={16} />Results</button>
     {#if p.kind === "artist"}
       <div class="hero">
-        <Cover id={artistArtId(p.artist)} size="132px" radius="50%" />
+        <Cover id={artistArtId(p.artist)} name={p.artist.name} size="132px" radius="50%" />
         <div>
           <p class="kicker">Artist</p>
           <h2 class="big">{p.artist.name}</h2>
@@ -124,7 +127,7 @@
           {#if r.top.kind === "artist"}
             {@const a = r.top}
             <button class="topcard" onclick={() => search.openArtist(a)}>
-              <Cover id={artistArtId(a)} size="96px" radius="50%" />
+              <Cover id={artistArtId(a)} name={a.name} size="96px" radius="50%" />
               <span class="tname">{a.name}</span>
               <span class="tmeta"><span class="badge">Artist</span>{fame(a, plays)}</span>
             </button>
@@ -170,7 +173,7 @@
       <div class="shelf">
         {#each r.artists as a (a.name)}
           <button class="card" onclick={() => search.openArtist(a)}>
-            <Cover id={artistArtId(a)} size="120px" radius="50%" />
+            <Cover id={artistArtId(a)} name={a.name} size="120px" radius="50%" />
             <span class="cname">{a.name}</span>
             <span class="cmeta">Artist</span>
           </button>
@@ -219,7 +222,7 @@
     <div class="grid">
       {#each r.artists as a (a.name)}
         <button class="card" onclick={() => search.openArtist(a)}>
-          <Cover id={artistArtId(a)} size="140px" radius="50%" />
+          <Cover id={artistArtId(a)} name={a.name} size="140px" radius="50%" />
           <span class="cname">{a.name}</span>
           <span class="cmeta">{fame(a, plays)}</span>
         </button>

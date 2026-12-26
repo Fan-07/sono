@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes";
+export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes" | "musicbrainz";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
@@ -59,7 +59,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog" };
+export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog", musicbrainz: "Catalog" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
@@ -77,6 +77,8 @@ export const webapi = {
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  /** Artists to start from: the ones you play most, then what everyone's playing. */
+  topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
   history: () => invoke<SearchEntry[]>("search_history"),
   historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),
   historyRemove: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_remove", { entry }),
