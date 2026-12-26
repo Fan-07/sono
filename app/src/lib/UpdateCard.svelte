@@ -58,4 +58,5 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
   p { margin: 0 0 12px; font-size: 13px; }
   .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) { .card { right: 16px; bottom: 170px; width: calc(100vw - 32px); } }
 </style>

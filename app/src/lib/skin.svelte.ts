@@ -27,11 +27,13 @@ export type Palette = {
 
 export type ColorKey = "primary" | "secondary" | "background" | "text";
 
-export type VisStyle = "dots" | "bars" | "line" | "mirror";
+export type VisStyle = "wave" | "dots" | "bars" | "line" | "mirror";
 
 export type VisSettings = {
   style: VisStyle;
-  /** null = the theme's text colour */
+  /** Which generation of defaults these came from: 2 is when phones got the wave. */
+  v: number;
+  /** null = the theme's text colour (the wave: the cover's colours) */
   color: string | null;
   /** null = the theme's accent colour */
   peakColor: string | null;
@@ -121,7 +123,7 @@ export function defaults(): Settings {
     font: { body: "inter", display: "doto", custom: "", file: null, zoom: 1 },
     window: { opacity: 1, blur: true },
     widgets: { clock: false, date: false, nowPlaying: false, miniVis: false },
-    vis: { style: "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
+    vis: { v: 2, style: phone ? "wave" : "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
     css: { custom: "", folder: null, on: true },
     layout: defaultLayout(),
     player: defaultPlayer(),
@@ -146,7 +148,7 @@ function load(): Settings {
       font: { ...d.font, ...s.font },
       window: { ...d.window, ...s.window },
       widgets: { ...d.widgets, ...s.widgets },
-      vis: { ...d.vis, ...s.vis },
+      vis: readVis(d.vis, s.vis),
       css: { ...d.css, ...s.css },
       layout: readLayout(s.layout),
       player: { ...d.player, ...s.player },
@@ -156,6 +158,15 @@ function load(): Settings {
   } catch {
     return d;
   }
+}
+
+/** Phones that saved their settings before the wave existed move to it once; Dots is still in
+ *  Themes, and stays when it's picked again. */
+export function readVis(d: VisSettings, saved?: Partial<VisSettings>, onPhone = phone): VisSettings {
+  const v = { ...d, ...saved };
+  if (saved && saved.v === undefined && onPhone && v.style === "dots") v.style = "wave";
+  v.v = 2;
+  return v;
 }
 
 // ---- colour helpers ----

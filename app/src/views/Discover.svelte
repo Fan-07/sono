@@ -344,14 +344,14 @@
   .recents { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 10px; margin: 0 0 22px; }
   .recent { display: flex; align-items: center; border-radius: 14px; }
   .recent:hover { background: var(--surface-3); }
-  .rmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px; text-align: left; }
+  .rmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px; text-align: left; }
   .qicon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); color: var(--ink-2); }
   .rtext { min-width: 0; display: flex; flex-direction: column; }
   .rt { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rs { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .x { width: 32px; height: 32px; margin-right: 6px; opacity: 0; }
   .recent:hover .x, .x:focus-visible { opacity: 1; }
-  .shelf { display: flex; gap: 12px; overflow-x: auto; padding: 0 6px 8px; margin-bottom: 18px; scrollbar-width: thin; }
+  .shelf { display: flex; gap: 12px; overflow-x: auto; padding: 0 0 8px; margin: 0 -4px 18px; scrollbar-width: thin; }
   .artists { gap: 4px; margin-bottom: 22px; }
   .acard { flex: none; width: 116px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 18px; }
   .acard:hover { background: var(--surface-3); }
