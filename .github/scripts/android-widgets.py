@@ -206,8 +206,6 @@ adb("wm", "dismiss-keyguard")
 time.sleep(2)
 
 # 4. Sono gone (Android tidied it up): the button still gets the music going
-adb("input", "keyevent", "KEYCODE_HOME")
-time.sleep(1)
 press()
 check("pause before Android tidies up", wait_state(2), state())
 time.sleep(2)
@@ -229,7 +227,7 @@ else:
         shot("home-gone-tapped")
     check("play on the widget starts Sono and carries on with the song", ok, state())
 shot("end")
-show("lock-0", "lock-1", "end")
+show("lock-0", "end")
 
 crash = run("adb", "logcat", "-d", "-b", "crash")
 check("no crashes with widgets", PKG not in crash, crash[-1500:])

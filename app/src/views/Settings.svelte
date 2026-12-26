@@ -198,7 +198,7 @@
           <button aria-pressed={!wave} onclick={() => setWave(false)}>Off</button>
         </div>
       </div>
-      <div class="row">
+      <div class="row widgets">
         <span>Widgets for your home screen<br /><span class="faint small">Drag the player taller for bigger buttons</span></span>
         <span class="pair">
           <button class="btn tonal small" onclick={() => addWidget(false)}>Add player</button>
@@ -296,6 +296,7 @@ sono graph song.sono.wav</code></pre>
 <style>
   .settings { height: 100%; padding: 28px 36px 36px; }
   .row > .seg, .row > .btn { flex: none; }
+  .widgets { margin-top: 12px; }
   .pair { display: flex; gap: 8px; }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }

@@ -37,8 +37,9 @@ object Widgets {
 
   private const val FRAMES = 24
   private const val CORNER = 24f // dp, like widget_card.xml
-  /** Android refuses a widget whose pictures take more than about 1.5 screens of memory. */
-  private const val WAVE_BYTES = 4_000_000
+  /** How much memory one widget's pictures may take. Android refuses more than about 1.5
+   *  screens of it, and small or old phones have small screens: then this shrinks until it fits. */
+  private var pictureBytes = 5_000_000
 
   private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "sono-widgets").also { it.isDaemon = true } }
   private val waiting = AtomicBoolean(false)
@@ -119,11 +120,19 @@ object Widgets {
     val sideways = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val w = o.getInt(if (sideways) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
     val h = o.getInt(if (sideways) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-    val views = build(ctx, s, colors, loud, cover, if (w > 0) w else if (cover) 160 else 320, if (h > 0) h else if (cover) 160 else 72)
-    try {
-      wm.updateAppWidget(id, views)
-    } catch (e: Exception) {
-      Log.w("Sono", "a widget didn't take its picture: $e")
+    for (again in 1..4) {
+      val views = build(ctx, s, colors, loud, cover, if (w > 0) w else if (cover) 160 else 320, if (h > 0) h else if (cover) 160 else 72)
+      try {
+        wm.updateAppWidget(id, views)
+        return
+      } catch (e: IllegalArgumentException) {
+        // too much for this phone: smaller pictures, from now on
+        Log.i("Sono", "smaller widget pictures: $e")
+        pictureBytes = pictureBytes * 2 / 5
+      } catch (e: Exception) {
+        Log.w("Sono", "a widget didn't take its picture: $e")
+        return
+      }
     }
   }
 
@@ -140,7 +149,7 @@ object Widgets {
 
     // the wave, a little less sharp than the screen: it's soft anyway, and it saves memory
     val frames = if (s.playing) FRAMES else 1
-    val scale = min(density, sqrt(WAVE_BYTES / (w.toFloat() * h * 4 * FRAMES)))
+    val scale = min(density, sqrt(pictureBytes * 0.75f / (w.toFloat() * h * 4 * FRAMES)))
     for (i in 0 until frames) {
       val pic = WavePaint.alone(
         (w * scale).toInt(), (h * scale).toInt(), if (tall) 0.3f else 0.2f, if (tall) 0.9f else 0.62f, CORNER * scale, max(1f, 1.6f * scale),
@@ -150,12 +159,13 @@ object Widgets {
     }
 
     if (cover) {
-      val k = min(density, 480f / max(w, h))
+      val k = min(min(density, 480f / max(w, h)), sqrt(pictureBytes * 0.2f / (w.toFloat() * h * 4)))
       v.setImageViewBitmap(R.id.widget_back, WavePaint.rounded(s.cover, colors, (w * k).toInt(), (h * k).toInt(), CORNER * k, true))
     } else {
       v.setInt(R.id.widget_back, "setColorFilter", colors.back)
-      val side = ((if (tall) 60 else 48) * density).toInt()
-      v.setImageViewBitmap(R.id.widget_cover, WavePaint.rounded(s.cover, colors, side, side, 12 * density, false))
+      val dp = if (tall) 60 else 48
+      val k = min(density, sqrt(pictureBytes * 0.2f / 4) / dp)
+      v.setImageViewBitmap(R.id.widget_cover, WavePaint.rounded(s.cover, colors, (dp * k).toInt(), (dp * k).toInt(), 12 * k, false))
       // not enough room for a name and two buttons: keep the name
       if (!tall) v.setViewVisibility(R.id.widget_next, if (w < 230) View.GONE else View.VISIBLE)
     }
