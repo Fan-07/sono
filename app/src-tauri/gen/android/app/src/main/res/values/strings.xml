@@ -1,4 +1,16 @@
 <resources>
     <string name="app_name">"Sono"</string>
     <string name="main_activity_title">"Sono"</string>
+
+    <!-- home screen widgets -->
+    <string name="widget_player_name">Player</string>
+    <string name="widget_player_about">The song that\'s on, with its wave and buttons. Make it taller for a bigger player.</string>
+    <string name="widget_cover_name">Cover</string>
+    <string name="widget_cover_about">The cover of the song that\'s on, with its wave.</string>
+    <string name="widget_nothing">Sono</string>
+    <string name="widget_nothing_hint">Tap to play something</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_next">Next</string>
+    <string name="widget_prev">Previous</string>
 </resources>
