@@ -16,7 +16,8 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -42,7 +43,101 @@ const PROBE_RANGE_BYTES: u64 = 65_536;
 /// Prefix stored in `WebTrack::stream` so expiring googlevideo URLs are never persisted.
 pub const STREAM_PREFIX: &str = "ytm:";
 
-static DIRECT_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Cached InnerTube session state (`visitorData` from music.youtube.com and `sts` from base.js),
+/// matching Convx's `InnerTube.kt` + `PlayerJsFetcher.kt` + `BotDetectionMitigator`.
+struct SessionCache {
+    visitor_data: Option<String>,
+    visitor_at: Option<Instant>,
+    sts: Option<i64>,
+    sts_at: Option<Instant>,
+}
+
+static SESSION: Mutex<SessionCache> = Mutex::new(SessionCache { visitor_data: None, visitor_at: None, sts: None, sts_at: None });
+
+const VISITOR_TTL: Duration = Duration::from_secs(30 * 60);
+const STS_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+
+fn fetch_between(haystack: &str, needle: &str, end_char: char) -> Option<String> {
+    let start = haystack.find(needle)? + needle.len();
+    let rest = &haystack[start..];
+    let end = rest.find(end_char)?;
+    let val = rest[..end].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+fn fetch_digits_after(haystack: &str, needle: &str) -> Option<i64> {
+    let start = haystack.find(needle)? + needle.len();
+    let rest = haystack[start..].trim_start();
+    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')).unwrap_or(rest).trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<i64>().ok().filter(|&v| v > 10_000)
+}
+
+fn extract_player_hash(iframe_api: &str) -> Option<String> {
+    let marker = "/player/";
+    let mut search = iframe_api;
+    while let Some(pos) = search.find(marker) {
+        let after = &search[pos + marker.len()..];
+        let after = after.strip_prefix('\\').unwrap_or(after);
+        let hash: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        if hash.len() >= 6 && hash.len() <= 16 {
+            return Some(hash);
+        }
+        search = after;
+    }
+    None
+}
+
+fn get_visitor_data(force_refresh: bool) -> Option<String> {
+    if net::blocked() {
+        return None;
+    }
+    if !force_refresh {
+        let c = SESSION.lock().unwrap();
+        if let (Some(vd), Some(at)) = (&c.visitor_data, c.visitor_at)
+            && at.elapsed() < VISITOR_TTL
+        {
+            return Some(vd.clone());
+        }
+    }
+    let bytes = net::get_within(REFERER, &[], UA_WEB, Duration::from_secs(8)).ok()?;
+    let html = String::from_utf8_lossy(&bytes);
+    let vd = fetch_between(&html, "\"VISITOR_DATA\":\"", '"')
+        .or_else(|| fetch_between(&html, "\"visitorData\":\"", '"'))?;
+    let mut c = SESSION.lock().unwrap();
+    c.visitor_data = Some(vd.clone());
+    c.visitor_at = Some(Instant::now());
+    Some(vd)
+}
+
+fn get_signature_timestamp() -> Option<i64> {
+    if net::blocked() {
+        return None;
+    }
+    {
+        let c = SESSION.lock().unwrap();
+        if let (Some(sts), Some(at)) = (c.sts, c.sts_at)
+            && at.elapsed() < STS_TTL
+        {
+            return Some(sts);
+        }
+    }
+    let iframe_bytes = net::get_within("https://www.youtube.com/iframe_api", &[], UA_WEB, Duration::from_secs(8)).ok()?;
+    let iframe_text = String::from_utf8_lossy(&iframe_bytes);
+    let hash = extract_player_hash(&iframe_text)?;
+    let js_url = format!("https://www.youtube.com/s/player/{hash}/player_ias.vflset/en_GB/base.js");
+    let js_bytes = net::get_within(&js_url, &[], UA_WEB, Duration::from_secs(12)).ok()?;
+    let js_text = String::from_utf8_lossy(&js_bytes);
+    let sts = fetch_digits_after(&js_text, "signatureTimestamp")
+        .or_else(|| fetch_digits_after(&js_text, "sts"))?;
+    let mut c = SESSION.lock().unwrap();
+    c.sts = Some(sts);
+    c.sts_at = Some(Instant::now());
+    Some(sts)
+}
+
+static DIRECT_FAILS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_CONSECUTIVE_DIRECT_FAILS: usize = 3;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 static PREFER_YTDLP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -58,6 +153,8 @@ struct YtClient {
     device_make: Option<&'static str>,
     device_model: Option<&'static str>,
     android_sdk: Option<&'static str>,
+    use_sts: bool,
+    embedded: bool,
 }
 
 const WEB_REMIX: YtClient = YtClient {
@@ -70,11 +167,28 @@ const WEB_REMIX: YtClient = YtClient {
     device_make: None,
     device_model: None,
     android_sdk: None,
+    use_sts: true,
+    embedded: false,
 };
 
 /// Unauthenticated player clients in fallback order, from Convx's `YouTubeClient.kt` and
-/// `InnertubeAudioStreamResolver.kt` / `YTPlayerUtils.kt`.
+/// `YTPlayerUtils.kt`. `VISIONOS` with `visitorData` leads because it returns direct,
+/// uncapped, unencrypted `itag=140` AAC MP4 streams without a JS solver or `yt-dlp`
+/// (works identically on Linux, macOS, Windows, Android, and iOS).
 const PLAYER_CLIENTS: &[YtClient] = &[
+    YtClient {
+        name: "VISIONOS",
+        version: "0.1",
+        id: "101",
+        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        os_name: Some("visionOS"),
+        os_version: Some("1.3.21O771"),
+        device_make: Some("Apple"),
+        device_model: Some("RealityDevice14,1"),
+        android_sdk: None,
+        use_sts: false,
+        embedded: false,
+    },
     YtClient {
         name: "ANDROID_VR",
         version: "1.43.32",
@@ -85,6 +199,8 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Oculus"),
         device_model: Some("Quest 3"),
         android_sdk: Some("32"),
+        use_sts: false,
+        embedded: false,
     },
     YtClient {
         name: "IOS",
@@ -96,17 +212,8 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: None,
         device_model: None,
         android_sdk: None,
-    },
-    YtClient {
-        name: "VISIONOS",
-        version: "0.1",
-        id: "101",
-        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-        os_name: Some("visionOS"),
-        os_version: Some("1.3.21O771"),
-        device_make: Some("Apple"),
-        device_model: Some("RealityDevice14,1"),
-        android_sdk: None,
+        use_sts: false,
+        embedded: false,
     },
     YtClient {
         name: "ANDROID_VR",
@@ -118,6 +225,8 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Oculus"),
         device_model: Some("Quest 3"),
         android_sdk: Some("32"),
+        use_sts: false,
+        embedded: false,
     },
     YtClient {
         name: "ANDROID_VR",
@@ -129,6 +238,8 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Oculus"),
         device_model: Some("Quest 3"),
         android_sdk: Some("32"),
+        use_sts: false,
+        embedded: false,
     },
     YtClient {
         name: "IOS",
@@ -140,6 +251,8 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Apple"),
         device_model: Some("iPad7,6"),
         android_sdk: None,
+        use_sts: false,
+        embedded: false,
     },
     YtClient {
         name: "ANDROID",
@@ -151,6 +264,21 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: None,
         device_model: None,
         android_sdk: None,
+        use_sts: true,
+        embedded: false,
+    },
+    YtClient {
+        name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        version: "2.0",
+        id: "85",
+        user_agent: "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
+        os_name: None,
+        os_version: None,
+        device_make: None,
+        device_model: None,
+        android_sdk: None,
+        use_sts: true,
+        embedded: true,
     },
     WEB_REMIX,
 ];
@@ -167,7 +295,7 @@ pub struct ResolvedStream {
 
 // ---------------------------------------------------------------- http
 
-fn client_context(c: YtClient) -> Value {
+fn client_context_with(c: YtClient, visitor_data: Option<&str>, embed_video_id: Option<&str>) -> Value {
     let mut obj = serde_json::Map::new();
     obj.insert("clientName".into(), json!(c.name));
     obj.insert("clientVersion".into(), json!(c.version));
@@ -188,23 +316,40 @@ fn client_context(c: YtClient) -> Value {
     if let Some(v) = c.android_sdk {
         obj.insert("androidSdkVersion".into(), json!(v));
     }
-    json!({ "client": Value::Object(obj) })
+    if let Some(vd) = visitor_data {
+        obj.insert("visitorData".into(), json!(vd));
+    }
+    let mut ctx = serde_json::Map::new();
+    ctx.insert("client".into(), Value::Object(obj));
+    if c.embedded
+        && let Some(vid) = embed_video_id
+    {
+        ctx.insert("thirdParty".into(), json!({ "embedUrl": format!("https://www.youtube.com/watch?v={vid}") }));
+    }
+    Value::Object(ctx)
+}
+
+fn client_context(c: YtClient) -> Value {
+    client_context_with(c, None, None)
 }
 
 fn post_json(endpoint: &str, client: YtClient, body: Value, timeout: Duration) -> Result<Value, String> {
+    post_json_with_visitor(endpoint, client, body, None, timeout)
+}
+
+fn post_json_with_visitor(endpoint: &str, client: YtClient, body: Value, visitor_data: Option<&str>, timeout: Duration) -> Result<Value, String> {
     let url = format!("{API_BASE}/{endpoint}?prettyPrint=false");
     let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     let client_name = format!("X-YouTube-Client-Name: {}", client.id);
     let client_ver = format!("X-YouTube-Client-Version: {}", client.version);
     let origin = format!("X-Origin: {ORIGIN}");
     let referer = format!("Referer: {REFERER}");
-    let bytes = net::post_json_with(
-        &url,
-        &payload,
-        &["X-Goog-Api-Format-Version: 1", &client_name, &client_ver, &origin, &referer],
-        client.user_agent,
-        timeout,
-    )?;
+    let visitor_hdr = visitor_data.map(|v| format!("X-Goog-Visitor-Id: {v}"));
+    let mut headers = vec!["X-Goog-Api-Format-Version: 1", client_name.as_str(), client_ver.as_str(), origin.as_str(), referer.as_str()];
+    if let Some(vh) = visitor_hdr.as_deref() {
+        headers.push(vh);
+    }
+    let bytes = net::post_json_with(&url, &payload, &headers, client.user_agent, timeout)?;
     serde_json::from_slice(&bytes).map_err(|_| "YouTube Music answered with something unexpected".into())
 }
 
@@ -357,6 +502,7 @@ fn make_track(video_id: &str, title: String, artist: String, album: String, dura
         preview: false,
         canonical: false,
         mine: None,
+        quality: None,
     }
 }
 
@@ -586,17 +732,38 @@ fn extract_audio_candidates(player: &Value) -> Vec<Candidate> {
     out
 }
 
-fn resolve_direct(video_id: &str, expected_duration_ms: Option<i64>) -> Result<ResolvedStream, String> {
+fn resolve_direct_once(video_id: &str, expected_duration_ms: Option<i64>, visitor_data: Option<&str>) -> (Result<ResolvedStream, String>, bool) {
     let mut progressive_fallback: Option<ResolvedStream> = None;
     let mut saw_short_preview = false;
+    let mut saw_session_challenge = false;
+    let mut sts: Option<i64> = None;
+    let mut sts_fetched = false;
     let mut last_reason = String::new();
 
     for &client in PLAYER_CLIENTS {
-        let body = json!({ "context": client_context(client), "videoId": video_id });
-        let Ok(player) = post_json("player", client, body, Duration::from_secs(8)) else {
+        if net::blocked() {
+            return (Err(net::BLOCKED_WHY.into()), false);
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("context".into(), client_context_with(client, visitor_data, Some(video_id)));
+        body.insert("videoId".into(), json!(video_id));
+        if client.use_sts {
+            if !sts_fetched {
+                sts = get_signature_timestamp();
+                sts_fetched = true;
+            }
+            if let Some(s) = sts {
+                body.insert("playbackContext".into(), json!({ "contentPlaybackContext": { "signatureTimestamp": s } }));
+            }
+        }
+        let Ok(player) = post_json_with_visitor("player", client, Value::Object(body), visitor_data, Duration::from_secs(8)) else {
             continue;
         };
         if player["playabilityStatus"]["status"].as_str() != Some("OK") {
+            let status = player["playabilityStatus"]["status"].as_str().unwrap_or("");
+            if status == "LOGIN_REQUIRED" {
+                saw_session_challenge = true;
+            }
             if let Some(reason) = player["playabilityStatus"]["reason"].as_str() {
                 last_reason = reason.to_string();
             }
@@ -620,7 +787,7 @@ fn resolve_direct(video_id: &str, expected_duration_ms: Option<i64>) -> Result<R
                 content_length: c.content_length,
             };
             match probe_stream(&stream.url, client.user_agent, stream.content_length) {
-                ProbeResult::RangeReadable => return Ok(stream),
+                ProbeResult::RangeReadable => return (Ok(stream), false),
                 ProbeResult::Progressive => {
                     if progressive_fallback.is_none() {
                         progressive_fallback = Some(stream);
@@ -632,16 +799,34 @@ fn resolve_direct(video_id: &str, expected_duration_ms: Option<i64>) -> Result<R
     }
 
     if let Some(stream) = progressive_fallback {
-        return Ok(stream);
+        return (Ok(stream), false);
     }
     if saw_short_preview {
-        return Err("only a short preview was returned for that song".into());
+        return (Err("only a short preview was returned for that song".into()), false);
     }
-    if last_reason.is_empty() {
-        Err("couldn't get a playable audio stream from YouTube Music".into())
+    let err = if last_reason.is_empty() {
+        "couldn't get a playable audio stream from YouTube Music".into()
     } else {
-        Err(format!("YouTube Music couldn't play that song: {last_reason}"))
+        format!("YouTube Music couldn't play that song: {last_reason}")
+    };
+    (Err(err), saw_session_challenge)
+}
+
+fn resolve_direct(video_id: &str, expected_duration_ms: Option<i64>) -> Result<ResolvedStream, String> {
+    let vd = get_visitor_data(false);
+    let (first, session_challenge) = resolve_direct_once(video_id, expected_duration_ms, vd.as_deref());
+    if first.is_ok() || !session_challenge || net::blocked() {
+        return first;
     }
+    // Rotate visitorData once and retry (matching Convx's BotDetectionMitigator).
+    let fresh_vd = get_visitor_data(true);
+    if fresh_vd.is_some() && fresh_vd != vd {
+        let (retry, _) = resolve_direct_once(video_id, expected_duration_ms, fresh_vd.as_deref());
+        if retry.is_ok() {
+            return retry;
+        }
+    }
+    first
 }
 
 /// Resolve a `ytm` videoId into a playable, duration-checked, 1.5 MB range-probed audio URL.
@@ -851,8 +1036,8 @@ pub fn fetch_to_with_meta(video_id: &str, title: Option<&str>, artist: Option<&s
     if net::blocked() {
         return Err(net::BLOCKED_WHY.into());
     }
-    // If direct InnerTube is already known to be bot-gated on this network, skip the slow probe loop.
-    if DIRECT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) {
+    // Only skip direct InnerTube after repeated consecutive failures on this network.
+    if DIRECT_FAILS.load(std::sync::atomic::Ordering::Relaxed) >= MAX_CONSECUTIVE_DIRECT_FAILS {
         if let Some(t) = title
             && fetch_via_saavn(t, artist.unwrap_or(""), duration, to).is_ok()
         {
@@ -874,13 +1059,16 @@ pub fn fetch_to_with_meta(video_id: &str, title: Option<&str>, artist: Option<&s
     }
     let direct_err = match resolve_stream(video_id, title, artist, (duration > 0.0).then_some(duration)) {
         Ok(stream) => match download_stream(&stream, to) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                DIRECT_FAILS.store(0, std::sync::atomic::Ordering::Relaxed);
+                return Ok(());
+            }
             Err(e) => e,
         },
         Err(e) => e,
     };
     if !net::blocked() {
-        DIRECT_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        DIRECT_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(t) = title
         && fetch_via_saavn(t, artist.unwrap_or(""), duration, to).is_ok()
@@ -979,5 +1167,21 @@ mod tests {
         assert!(!duration_matches(30_000, Some(200_000)));
         assert!(duration_matches(195_000, Some(200_000)));
         assert!(duration_matches(30_000, None));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_direct_visionos_downloads_and_decodes_full_track() {
+        let stream = resolve_stream("4NRXx6U8ABQ", Some("Blinding Lights"), Some("The Weeknd"), Some(200.0)).expect("resolve direct stream");
+        assert!(stream.url.starts_with("https://"), "got direct googlevideo URL");
+        let tmp = std::env::temp_dir().join(format!("sono-ytm-live-{}.m4a", std::process::id()));
+        download_stream(&stream, &tmp).expect("download full m4a via 1 MB chunks");
+        let size = std::fs::metadata(&tmp).unwrap().len();
+        assert!(size > 2_000_000, "expected full audio file, got {size} bytes");
+        let pcm = crate::audio::decode(&tmp).expect("decode full m4a with symphonia");
+        let secs = pcm.duration();
+        let _ = std::fs::remove_file(&tmp);
+        println!("DIRECT VISIONOS OK: {size} bytes, {secs:.1}s ({} Hz)", pcm.sample_rate);
+        assert!(secs > 180.0, "expected full track, decoded {secs:.1}s");
     }
 }
