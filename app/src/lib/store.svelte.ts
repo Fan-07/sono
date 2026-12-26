@@ -10,7 +10,7 @@ import { webapi, type WebTrack } from "./webapi";
 import { net } from "./net.svelte";
 import { forgetCovers, moveCover } from "./Cover.svelte";
 
-export type Screen = "listen" | "library" | "discover" | "playlists" | "cipher" | "themes" | "settings";
+export type Screen = "listen" | "library" | "discover" | "cipher" | "themes" | "settings";
 export type ThemeChoice = "system" | "light" | "dark";
 
 const emptyStatus: Status = {
@@ -57,6 +57,9 @@ class App {
    *  rest of the window is hidden under it, so a see-through theme never shows a second
    *  visualizer (or anything else) behind it. */
   fullscreenVis = $state(false);
+
+  /** What Library is showing. */
+  libraryTab = $state<"albums" | "songs" | "playlists" | "downloads">(skin.s.layout.library);
 
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
@@ -158,6 +161,7 @@ class App {
       this.status = e.payload;
     });
     await listen<string>("sono://toast", (e) => this.say(e.payload));
+    await listen("sono://library", () => api.libraryGet().then((l) => ((this.library = l), forgetCovers(l.albums.map((a) => a.id)))).catch(() => {}));
     await listen<string>("sono://menu", (e) => this.menuAction(e.payload));
     const saved = localStorage.getItem("sono.volume");
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
