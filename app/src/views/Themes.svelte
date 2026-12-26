@@ -329,7 +329,7 @@
       </div>
     {/each}
     {@render choose("Open Sono on", TABS.filter((t) => skin.bar.tabs.includes(t.id) || t.id === skin.home).map((t) => [t.id, skin.tabName(t.id, t.label)]), skin.home, (v) => setLayout("start", v as Layout["start"]), "the first thing you see")}
-    {@render choose("Library shows", [["albums", "Albums"], ["songs", "Songs"]], s.layout.library, (v) => setLayout("library", v as Layout["library"]), "when you open it")}
+    {@render choose("Library shows", [["albums", "Albums"], ["songs", "Songs"]], s.layout.library, (v) => (setLayout("library", v as Layout["library"]), (app.libraryTab = v as Layout["library"])), "when you open it")}
     {@render onoff("Words under the tabs", s.layout.labels, (v) => setLayout("labels", v), "off leaves just the icons")}
     <details class="names">
       <summary>Rename the tabs</summary>

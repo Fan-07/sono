@@ -38,7 +38,7 @@ export type OfflineProgress = { id: string; done: number; total: number; failed:
 export type Batch = { job: string; total: number; done: number; saved: number; kept: number; none: number; failed: number; running: boolean };
 export type DownloadsView = { songs: string[]; albums: string[]; playlists: string[]; music_dir: string };
 /** found: songs that play (in full or as a preview); full: in full. */
-export type ImportProgress = { done: number; total: number; found: number; full: number };
+export type ImportProgress = { id: string; running: boolean; done: number; total: number; found: number; full: number };
 /** What a taste transfer code brought in. */
 export type Received = { playlists: number; searches: number; played: number };
 
