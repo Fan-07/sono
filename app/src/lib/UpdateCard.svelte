@@ -1,10 +1,11 @@
 <script lang="ts">
-  // "A new Sono is out": a small card in the corner, never in the way of the music.
-  // Settings → Updates offers the same thing for anyone who closed it.
+  // A new Sono is out: a pop-up. Once it's installed: a small card in the corner, to restart.
+  // Settings → Updates offers the same things for anyone who closed them.
   import { app } from "./store.svelte";
   import { api } from "./api";
   import { net } from "./net.svelte";
   import Icon from "./Icon.svelte";
+  import UpdatePopup from "./UpdatePopup.svelte";
 </script>
 
 {#if !net.offlineMode && app.updated}
@@ -21,22 +22,7 @@
     </div>
   </aside>
 {:else if !net.offlineMode && app.update && app.updateCard}
-  {@const u = app.update}
-  <aside class="card" role="status" aria-label="Update available">
-    <div class="head">
-      <span class="dot"></span>
-      <strong>Sono {u.latest} is out</strong>
-      <button class="icon-btn" onclick={() => (app.updateCard = false)} aria-label="Not now"><Icon name="close" size={18} /></button>
-    </div>
-    <p class="muted">You have {u.current}. Updating keeps your library and settings.</p>
-    <div class="btns">
-      <button class="btn small" onclick={() => app.installUpdate()} disabled={app.updating}>
-        {app.updating ? "Updating…" : "Update now"}
-      </button>
-      <button class="btn tonal small" onclick={() => app.run(api.openGithub(u.page))}>What's new</button>
-      <button class="btn tonal small" onclick={() => app.skipUpdate()}>Skip this version</button>
-    </div>
-  </aside>
+  <UpdatePopup u={app.update} />
 {/if}
 
 <style>

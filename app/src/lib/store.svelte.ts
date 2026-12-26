@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { plain, readingTime } from "./plain";
 import { savedTheme, type ThemeChoice } from "./theme";
 import { api, asFail, type CipherInfo, type Edited, type Frame, type LibraryView, type Status, type UpdateInfo } from "./api";
+import { later, putOff } from "./updates";
 import { skin } from "./skin.svelte";
 import { buzz, phone, AUDIO_EXTENSIONS } from "./platform";
 import { standalone } from "./standalone";
@@ -22,6 +23,7 @@ const emptyStatus: Status = {
 
 /** How often Sono looks for a new version while it's open (and at most, between starts). */
 const UPDATE_EVERY = 3 * 60 * 60 * 1000;
+const UPDATE_LATER = "sono.updates.later";
 
 class App {
   screen = $state<Screen>(skin.home);
@@ -48,6 +50,7 @@ class App {
   update = $state<UpdateInfo | null>(null);
   /** Whether the corner card about it is showing. */
   updateCard = $state(false);
+  private updateCheckedAt = 0;
   /** Installing an update right now. */
   updating = $state(false);
   /** The version that just got installed; Sono needs a restart to run it. */
@@ -144,7 +147,7 @@ class App {
   async init() {
     net.init();
     // back online: look for an update if one's due (the check at start may have missed)
-    net.onBack(() => this.checkForUpdate(false));
+    net.onBack(() => this.checkForUpdate(false, !this.updateCheckedAt));
     const mq = matchMedia("(prefers-color-scheme: dark)");
     this.systemDark = mq.matches;
     mq.addEventListener("change", (e) => (this.systemDark = e.matches));
@@ -178,27 +181,31 @@ class App {
     }
     // look for a new version a little after start, so it never slows opening the window,
     // then every few hours while Sono stays open
-    setTimeout(() => this.checkForUpdate(false), 4000);
+    setTimeout(() => this.checkForUpdate(false, true), 2500);
+    // phones keep Sono asleep in the background for days, where the timer below doesn't run
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && this.checkForUpdate(false));
     setInterval(() => this.checkForUpdate(false), UPDATE_EVERY);
   }
 
   /**
-   * Asks GitHub whether a newer Sono is out. On its own (manual = false) it does this at most
-   * every few hours and stays quiet about versions the person chose to skip. Never throws.
+   * Asks GitHub whether a newer Sono is out. On its own (manual = false) it does this each time
+   * Sono opens and then every few hours, and stays quiet about versions the person chose to
+   * skip. Never throws.
    */
-  async checkForUpdate(manual: boolean): Promise<UpdateInfo | null> {
+  async checkForUpdate(manual: boolean, opening = false): Promise<UpdateInfo | null> {
     if (!manual) {
       if (!this.autoUpdateCheck || !net.online || net.offlineMode) return null;
-      const last = Number(localStorage.getItem("sono.updates.checkedAt") ?? 0);
-      if (Date.now() - last < UPDATE_EVERY - 60_000) return null;
+      // always at opening: this used to wait hours here too, so an update that was found and then
+      // lost by closing Sono didn't show again
+      if (!opening && Date.now() - this.updateCheckedAt < UPDATE_EVERY - 60_000) return null;
     }
     try {
       const info = await api.updateCheck();
-      localStorage.setItem("sono.updates.checkedAt", String(Date.now()));
+      this.updateCheckedAt = Date.now();
       const skipped = localStorage.getItem("sono.updates.skip") === info.latest;
       if (info.newer && (manual || !skipped)) {
-        // a check from Settings shows the answer there; only a check on its own pops the card
-        if (!manual && this.update?.latest !== info.latest) this.updateCard = true;
+        // a check from Settings shows the answer there; only a check on its own pops up
+        if (!manual && !putOff(localStorage.getItem(UPDATE_LATER), info.latest)) this.updateCard = true;
         this.update = info;
       }
       return info;
@@ -208,6 +215,12 @@ class App {
       if (manual) this.say(f.code === "offline" ? "You're offline, so Sono can't look for updates right now" : f.message);
       return null;
     }
+  }
+
+  /** "Later": the pop-up stays away for a day. Settings and its red dot still offer the update. */
+  laterUpdate() {
+    if (this.update) localStorage.setItem(UPDATE_LATER, later(this.update.latest));
+    this.updateCard = false;
   }
 
   /** Don't bring this version up again (a newer one still will be). */
@@ -235,6 +248,7 @@ class App {
         this.say("The installer is open. Follow it and Sono updates itself.");
       }
       this.update = null;
+      this.updateCard = false;
     } catch (e) {
       this.oops(asFail(e).message);
     } finally {
@@ -341,7 +355,8 @@ class App {
     if (!this.status.track) return;
     this.skipped = dir;
     setTimeout(() => (this.skipped = 1), 4000);
-    if (dir === 1) this.status = { ...this.status, loading: true };
+    // the first song only starts over
+    if (dir === 1 || this.status.index > 0) this.status = { ...this.status, loading: true };
     return this.apply(dir === 1 ? api.next() : api.prev()).finally(() => {
       if (this.status.loading) this.run(api.status()).then((s) => s && (this.status = s));
     });
