@@ -35,7 +35,7 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 - Swiping Sono away from your recent apps stops the music.
 - No terminal version.
 
-**How much space:** the download is about 15 MB. Songs you add or download count on top, and Sono keeps up to 300 MB of recently streamed songs so they start instantly next time (it tidies that up by itself).
+**How much space:** the download is about 17 MB. Songs you add or download count on top, and Sono keeps up to 300 MB of recently streamed songs so they start instantly next time (it tidies that up by itself).
 
 ## Not yet
 
