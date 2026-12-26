@@ -126,6 +126,8 @@ pub fn run() {
             opened::desktop_take_opened,
             phone_media::phone_bars,
             phone_media::phone_immersive,
+            phone_media::phone_wave,
+            phone_media::phone_add_widget,
             web::web_search,
             web::web_search_live,
             web::web_artist,
