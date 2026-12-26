@@ -8,7 +8,7 @@ import { webapi, searchDelay, type ArtistHit, type AlbumHit, type Played, type S
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
 /** A page opened from the results: an artist's songs or an album's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -146,8 +146,17 @@ class Search {
     if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
   }
 
-  openAlbum(al: AlbumHit) {
-    this.page = { kind: "album", album: al };
+  /** The search found some of the album's songs: get them all. When that fails or takes
+   *  too long, the ones it found are shown, and the page says so. */
+  async openAlbum(al: AlbumHit) {
+    const page: Page = { kind: "album", album: al, tracks: null };
+    this.page = page;
+    const opened = this.page;
+    const slow = new Promise<null>((r) => setTimeout(() => r(null), 12_000));
+    const tracks = await Promise.race([webapi.album(al).catch(() => null), slow]);
+    // closed, or something else opened, while waiting
+    if (this.page !== opened) return;
+    this.page = { ...page, tracks: tracks?.length ? tracks : al.tracks, failed: !tracks?.length };
   }
 }
 

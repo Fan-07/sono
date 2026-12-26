@@ -263,6 +263,7 @@ mockIPC(
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
       case "web_artist": return webTracks.filter((t) => t.artist === a.name);
+      case "web_album": if (q.get("noalbum")) throw "offline"; return [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks];
       case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
         mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]
           : cmd === "search_history_remove" ? mockHistory.filter((e) => e.text !== a.entry.text) : mockHistory;
