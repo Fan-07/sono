@@ -13,7 +13,9 @@
   import { search } from "../lib/search.svelte";
   import SearchResults from "../lib/SearchResults.svelte";
   import Cover from "../lib/Cover.svelte";
-  import { artistArtId, type SearchEntry } from "../lib/webapi";
+  import { artistArtId, type ArtistHit, type SearchEntry } from "../lib/webapi";
+  import { closeOnBack } from "../lib/back.svelte";
+  import { MOODS, type Mood } from "../lib/moods";
 
   let editingTaste = $state(false);
   let tasteDraft = $state(web.taste);
@@ -28,6 +30,24 @@
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const ideas = ["lofi", "jazz", "ambient", "hip hop", "electronic", "classical", "rock", "acoustic"];
 
+  let artists = $state<ArtistHit[]>([]);
+  const loadArtists = () => webapi.topArtists().then((a) => (artists = a), () => {});
+  loadArtists();
+
+  /** The mood that's open, and its songs once they're in. */
+  let mood = $state<{ is: Mood; found: Found | null; failed?: boolean } | null>(null);
+  closeOnBack(() => !!mood, () => (mood = null));
+  async function openMood(m: Mood) {
+    mood = { is: m, found: null };
+    const found = await webapi.suggest(m.words).catch(() => null);
+    if (mood?.is === m) mood = { is: m, found: found ?? { tracks: [], failed: [] }, failed: !found?.tracks.length };
+  }
+  function openArtist(a: ArtistHit) {
+    search.query = a.name;
+    search.run(false, sources);
+    search.openArtist(a);
+  }
+
   $effect(() => {
     web.init().then(() => web.loadForYou());
     search.init();
@@ -36,6 +56,8 @@
   $effect(() =>
     net.onBack(() => {
       if (web.forYou && !web.forYou.tracks.length) web.loadForYou(true);
+      loadArtists();
+      if (mood?.failed) openMood(mood.is);
       if (query.trim() && (!search.update || search.update.offline)) search.run(false, sources);
     }),
   );
@@ -47,9 +69,7 @@
   function again(e: SearchEntry) {
     if (e.kind === "song" && e.track) return search.playSong([e.track], 0);
     if (e.kind === "artist" && e.artist) {
-      search.query = e.artist.name;
-      search.run(false, sources);
-      return search.openArtist(e.artist);
+      return openArtist(e.artist);
     }
     if (e.kind === "local" && e.local && lib.has(e.local)) return search.playLocal([e.local], 0);
     search.again(e, sources);
@@ -135,7 +155,36 @@
       {:else}
         <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
       {/if}
+    {:else if mood}
+      <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />Search</button>
+      <div class="head">
+        <h2 class="mname">{mood.is.name}</h2>
+        {#if mood.found?.tracks.length}<button class="btn small" onclick={() => web.play(mood!.found!.tracks, 0)}><Icon name="play" size={16} />Play all</button>{/if}
+      </div>
+      {#if !mood.found}
+        <div class="loading"><span class="spin"></span>Picking songs…</div>
+      {:else if mood.failed}
+        <p class="warn">Couldn't get songs just now. <button class="retry" onclick={() => openMood(mood!.is)}>Try again</button></p>
+      {:else}
+        <div class="list">
+          {#each mood.found.tracks as t, i (t.id)}
+            <WebRow {t} onplay={() => web.play(mood!.found!.tracks, i)} />
+          {/each}
+        </div>
+      {/if}
     {:else}
+      {#if artists.length}
+        <div class="head"><h2>Top artists</h2></div>
+        <div class="shelf artists">
+          {#each artists as a (a.name)}
+            <button class="acard" onclick={() => openArtist(a)}>
+              <Cover id={artistArtId(a)} name={a.name} size="96px" radius="50%" />
+              <span class="an">{a.name}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
       {#if search.history.length}
         <div class="head">
           <h2>Recent searches</h2>
@@ -149,7 +198,7 @@
                   <Cover id={"web:" + e.track.id} size="44px" radius="10px" />
                   <span class="rtext"><span class="rt">{e.track.title}</span><span class="rs">Song · {e.track.artist}</span></span>
                 {:else if e.kind === "artist" && e.artist}
-                  <Cover id={artistArtId(e.artist)} size="44px" radius="50%" />
+                  <Cover id={artistArtId(e.artist)} name={e.artist.name} size="44px" radius="50%" />
                   <span class="rtext"><span class="rt">{e.artist.name}</span><span class="rs">Artist</span></span>
                 {:else if e.kind === "local" && e.local && lib.get(e.local)}
                   <Cover id={lib.get(e.local)!.album_id} size="44px" radius="10px" />
@@ -164,6 +213,13 @@
           {/each}
         </div>
       {/if}
+
+      <div class="head"><h2>Moods</h2></div>
+      <div class="moods">
+        {#each MOODS as m (m.name)}
+          <button class="mood" style="--h:{m.hue}" onclick={() => openMood(m)}>{m.name}</button>
+        {/each}
+      </div>
 
       {#if search.recent.length}
         <div class="head">
@@ -296,6 +352,21 @@
   .x { width: 32px; height: 32px; margin-right: 6px; opacity: 0; }
   .recent:hover .x, .x:focus-visible { opacity: 1; }
   .shelf { display: flex; gap: 12px; overflow-x: auto; padding: 0 6px 8px; margin-bottom: 18px; scrollbar-width: thin; }
+  .artists { gap: 4px; margin-bottom: 22px; }
+  .acard { flex: none; width: 116px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 18px; }
+  .acard:hover { background: var(--surface-3); }
+  .an { font-size: 13px; font-weight: 500; line-height: 1.25; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 6px 26px; }
+  .mood {
+    min-height: 64px; padding: 0 16px; border-radius: 18px; text-align: left; font-weight: 600; color: var(--ink);
+    background: linear-gradient(100deg, color-mix(in srgb, hsl(var(--h) 60% 45%) 42%, var(--surface-2)), var(--surface-2) 90%);
+    border: 1px solid color-mix(in srgb, hsl(var(--h) 60% 50%) 32%, var(--line)); transition: transform 140ms var(--ease);
+  }
+  .mood:active { transform: scale(0.98); }
+  @media (hover: hover) { .mood:hover { border-color: hsl(var(--h) 60% 50%); } }
+  .mback { margin: 0 6px 12px; }
+  .mname { font-size: 26px; font-weight: 700; }
+  .retry { text-decoration: underline; color: var(--ink); }
   .pcard { position: relative; flex: none; width: 152px; }
   .pmain { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 18px; text-align: left; }
   .pmain:hover { background: var(--surface-3); }
