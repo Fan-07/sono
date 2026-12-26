@@ -1118,6 +1118,44 @@ pub(crate) fn strip_video_words(text: &str) -> String {
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A title without what video uploads put around it: "yung kai - blue" by yung kai is "blue",
+/// "Win You Over | Official Lyric Video" is "Win You Over".
+pub fn tidy_title(title: &str, artist: &str) -> String {
+    let clean = strip_video_words(title);
+    let who = crate::search::squash(&crate::catalog::primary_artist(artist));
+    let extra = |part: &str| {
+        let p = crate::search::squash(part);
+        let words = part.to_lowercase();
+        let mut words = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).peekable();
+        const VIDEO: [&str; 17] = ["official", "music", "lyric", "lyrics", "video", "audio", "visualizer", "visualiser", "hd", "hq", "4k", "with", "mv", "album", "single", "version", "full"];
+        (!who.is_empty() && p == who) || (words.peek().is_some() && words.all(|w| VIDEO.contains(&w)))
+    };
+    let mut rest = clean.as_str();
+    loop {
+        let before = rest;
+        for sep in [" - ", " – ", " — ", " | "] {
+            if let Some((a, b)) = rest.split_once(sep)
+                && !b.trim().is_empty()
+                && !who.is_empty()
+                && crate::search::squash(a) == who
+            {
+                rest = b;
+            }
+            if let Some((a, b)) = rest.rsplit_once(sep)
+                && !a.trim().is_empty()
+                && extra(b)
+            {
+                rest = a;
+            }
+        }
+        if rest == before {
+            break;
+        }
+    }
+    let t = rest.trim();
+    if t.is_empty() { title.trim().to_string() } else { t.to_string() }
+}
+
 /// The id in a Spotify link: (kind, id), like ("playlist", "37i9dQZF1DX…").
 pub fn spotify_id(link: &str) -> Option<(String, String)> {
     let link = link.trim();
@@ -1442,6 +1480,25 @@ mod tests {
 
     fn wt(title: &str, artist: &str, dl: bool) -> WebTrack {
         WebTrack { id: format!("x:{title}{artist}"), title: title.into(), artist: artist.into(), downloadable: dl, ..Default::default() }
+    }
+
+    #[test]
+    fn titles_lose_what_videos_put_around_them() {
+        for (title, artist, want) in [
+            ("yung kai - blue", "yung kai", "blue"),
+            ("What I've Done - Linkin Park", "Linkin Park", "What I've Done"),
+            ("WIN YOU OVER | Official Lyric Video", "Olie Beckett", "WIN YOU OVER"),
+            ("Boulevard of Broken Dreams - Single Album Version", "Green Day", "Boulevard of Broken Dreams"),
+            ("Creed - One Last Breath (Official Video) - Lyrics", "Creed", "One Last Breath"),
+            ("Behind Blue Eyes - Lyrics", "Limp Bizkit", "Behind Blue Eyes"),
+            // nothing to lose
+            ("Nights - Live at Coachella", "Frank Ocean", "Nights - Live at Coachella"),
+            ("Weezer", "Weezer", "Weezer"),
+            ("Video", "India Arie", "Video"),
+            ("Redbone - Remix", "Childish Gambino", "Redbone - Remix"),
+        ] {
+            assert_eq!(tidy_title(title, artist), want);
+        }
     }
 
     #[test]
