@@ -703,6 +703,7 @@ pub fn spawn_ticker(app: AppHandle) {
             // the position hasn't moved for a while and the device reported an error
             let mut still_since: Option<(f64, Instant)> = None;
             let mut reopened_at = Instant::now() - Duration::from_secs(60);
+            let mut blender = crate::blend::Blender::default();
             loop {
                 std::thread::sleep(nap);
                 nap = Duration::from_millis(100);
@@ -726,6 +727,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 }
 
                 crate::sleep::tick(&app, &engine);
+                blender.tick(&app, &engine);
                 if engine.is_finished()
                     && !st.loading.load(Ordering::Relaxed)
                     && !st.advancing.load(Ordering::SeqCst)
