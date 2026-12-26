@@ -458,6 +458,19 @@ pub struct AlbumSongs {
     pub from: Vec<(String, Option<String>)>,
 }
 
+/// The same from Deezer alone, for showing something in well under a second while the
+/// other places are still being asked.
+pub fn album_quick(title: &str, artist: &str, id: Option<&str>, known: &[WebTrack]) -> Result<AlbumSongs, String> {
+    let list = match id.and_then(|i| i.strip_prefix("deezer:")) {
+        Some(id) => deezer_album(id)?,
+        None => album_on_deezer(title, artist, known)?.unwrap_or_default(),
+    };
+    if list.is_empty() {
+        return Err("Deezer doesn't list this album".into());
+    }
+    Ok(AlbumSongs { tracks: with_known(list, known), from: Vec::new() })
+}
+
 /// Every song of an album, from as many places as know it. Sono's database compares their
 /// lists; without it, Deezer or else Apple is asked (see `album_songs`).
 pub fn album_page(title: &str, artist: &str, id: Option<&str>, known: &[WebTrack]) -> Result<AlbumSongs, String> {

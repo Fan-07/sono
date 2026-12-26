@@ -263,7 +263,7 @@ mockIPC(
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
       case "web_artist": return webTracks.filter((t) => t.artist === a.name);
-      case "web_album": if (q.get("noalbum")) throw "offline"; return { tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] };
+      case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];
       case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
         mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]

@@ -1105,11 +1105,12 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
 }
 
 /// An album's page: all of its songs, in the album's order. `tracks` are the ones the
-/// search found.
+/// search found. `quick`: only what Deezer has, right away.
 #[tauri::command]
-pub async fn web_album(app: AppHandle, title: String, artist: String, id: Option<String>, tracks: Vec<WebTrack>) -> Res<sono_core::catalog::AlbumSongs> {
+pub async fn web_album(app: AppHandle, title: String, artist: String, id: Option<String>, tracks: Vec<WebTrack>, quick: Option<bool>) -> Res<sono_core::catalog::AlbumSongs> {
     blocking(move || {
-        let mut all = sono_core::catalog::album_page(&title, &artist, id.as_deref(), &tracks).map_err(|e| crate::connection::explain(&app, e))?;
+        let ask = if quick == Some(true) { sono_core::catalog::album_quick } else { sono_core::catalog::album_page };
+        let mut all = ask(&title, &artist, id.as_deref(), &tracks).map_err(|e| crate::connection::explain(&app, e))?;
         remember_art_of(&app, &all.tracks);
         all.tracks = upgraded(&app, all.tracks);
         Ok(all)

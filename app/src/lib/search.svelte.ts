@@ -4,7 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
-import { webapi, searchDelay, mergeAlbums, type ArtistHit, type AlbumHit, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
 /** A page opened from the results: an artist's songs or an album's. */
@@ -156,18 +156,29 @@ class Search {
     if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
   }
 
-  /** The search found some of the album's songs: get them all. When that fails or takes
-   *  too long, the ones it found are shown, and the page says so. */
+  /** The search found some of the album's songs: get them all. One place's list shows at
+   *  once, then the one all the places agree on. When both fail or take too long, the songs
+   *  the search found are shown, and the page says so. */
   async openAlbum(al: AlbumHit) {
-    const page: Page = { kind: "album", album: al, tracks: null };
-    this.page = page;
+    this.page = { kind: "album", album: al, tracks: null };
     const opened = this.page;
+    // closed, or something else opened, while waiting
+    const here = () => this.page === opened;
+    const show = (got: AlbumSongs) => {
+      const now = opened as Extract<Page, { kind: "album" }>;
+      // the same songs again: leave the list alone, someone may be about to tap it
+      if (now.tracks?.map((t) => t.id).join() !== got.tracks.map((t) => t.id).join()) now.tracks = got.tracks;
+      now.from = got.from;
+      now.failed = false;
+    };
+    let whole = false;
+    webapi.album(al, true).then((got) => { if (here() && !whole && got.tracks.length) show(got); }).catch(() => {});
     const slow = new Promise<null>((r) => setTimeout(() => r(null), 15_000));
     const got = await Promise.race([webapi.album(al).catch(() => null), slow]);
-    const tracks = got?.tracks;
-    // closed, or something else opened, while waiting
-    if (this.page !== opened) return;
-    this.page = { ...page, tracks: tracks?.length ? tracks : al.tracks, from: got?.from, failed: !tracks?.length };
+    if (!here()) return;
+    whole = true;
+    if (got?.tracks.length) show(got);
+    else if (!(opened as Extract<Page, { kind: "album" }>).tracks) Object.assign(opened, { tracks: al.tracks, failed: true });
   }
 }
 

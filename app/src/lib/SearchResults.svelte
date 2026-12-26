@@ -95,7 +95,7 @@
       {#if !p.tracks}
         <div class="loading"><span class="spin"></span>Getting the whole album…</div>
       {:else}
-        {#if p.failed}<p class="muted pad">Couldn't get the whole album just now. These are the songs your search found.</p>{/if}
+        {#if p.failed}<p class="muted pad">{p.tracks.length ? "Couldn't get the whole album just now. These are the songs your search found." : "Couldn't get this album just now."}</p>{/if}
         <div class="list">
           {#each p.tracks as t, i (t.id)}
             <WebRow {t} onplay={() => search.playSong(p.tracks!, i)} />

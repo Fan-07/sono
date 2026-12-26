@@ -114,15 +114,16 @@ const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 
 // ------------------------------------------------------------------ routes
 
-// a song or artist from the index, in Deezer's shape. Listens become Deezer's 0-1,000,000
-// popularity, on a log scale (the most played songs have a million or two)
+// a song or artist from the index, in Deezer's shape. Listens become Deezer's popularity, on
+// a log scale (the most played songs have a million or two). They top out at 650,000, what
+// such songs usually have there: any higher and album tracks beat Deezer's real hits
 function fromRow(r: any) {
   return {
     id: r.mbid,
     mbid: r.mbid,
     title: r.title,
     duration: r.duration,
-    rank: Math.round(Math.min(1, Math.log1p(r.listens) / 14.5) ** 2 * 1_000_000),
+    rank: Math.round(Math.min(1, Math.log1p(r.listens) / 14.5) ** 2 * 650_000),
     link: "https://musicbrainz.org/recording/" + r.mbid,
     preview: "",
     readable: true,
@@ -175,7 +176,7 @@ function meant(q: string, artists: any[]): string | null {
 }
 
 async function search(q: string, strict: boolean, more = false) {
-  const key = (strict ? "strict2:" : more ? "all:" : "find2:") + q.toLowerCase().trim();
+  const key = (strict ? "strict2:" : more ? "all2:" : "find3:") + q.toLowerCase().trim();
   if (strict) {
     return await cached(key, async () => {
       const t = await deezerSearch(`/search/track?q=${encodeURIComponent(q)}&limit=10`);

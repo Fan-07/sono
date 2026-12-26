@@ -91,8 +91,9 @@ export const webapi = {
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
-  /** All of an album's songs, in its order (a search only finds some of them). */
-  album: (al: AlbumHit) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks }),
+  /** All of an album's songs, in its order (a search only finds some of them). Quick: what
+   *  one place has, at once, instead of what they all make of it. */
+  album: (al: AlbumHit, quick = false) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks, quick }),
   /** Albums for a search, best match first, with how many songs each has. */
   albums: (query: string) => invoke<AlbumHit[]>("web_albums", { query }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
