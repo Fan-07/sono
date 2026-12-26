@@ -98,6 +98,7 @@ html, body {
 
 #app { height: 100%; }
 
+input { text-overflow: ellipsis; }
 button, input, textarea, select {
   font: inherit;
   color: inherit;

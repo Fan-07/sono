@@ -43,6 +43,7 @@
       });
   });
 
+  // (what was picked has to be used before this: closing the menu empties its list of songs)
   function close() {
     app.menu = null;
   }
@@ -80,7 +81,7 @@
   <div class="menu" out:leave={{ sheet: narrow.on }} role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
-    {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => { close(); web.init(); web.picker = { localIds: ids, tracks: [] }; }}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
+    {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => { web.init(); web.picker = { localIds: ids, tracks: [] }; close(); }}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if skin.has("menu-edit") && album}
       <button role="menuitem" onclick={() => { dialogs.rename = { kind: "album", album: album.id }; close(); }}><Icon name="edit" size={20} />Rename album</button>
       <button role="menuitem" onclick={() => { dialogs.rename = { kind: "artist", album: album.id }; close(); }}><Icon name="person" size={20} />Rename artist</button>
@@ -92,10 +93,10 @@
       {#if merged}<button role="menuitem" onclick={() => { app.unmerge(merged.id); close(); }}><Icon name="reset" size={20} />Undo the merge</button>{/if}
     {/if}
     {#if skin.has("menu-edit") && ids.length}
-      <button role="menuitem" onclick={() => { close(); selection.editing = ids; }}><Icon name="sliders" size={20} />Edit info</button>
+      <button role="menuitem" onclick={() => { selection.editing = ids; close(); }}><Icon name="sliders" size={20} />Edit info</button>
     {/if}
     {#if app.screen === "library" && !selection.on && skin.has("lib-select")}
-      <button role="menuitem" onclick={() => { close(); selection.start(ids); }}><Icon name="select" size={20} />Select</button>
+      <button role="menuitem" onclick={() => { selection.start(ids); close(); }}><Icon name="select" size={20} />Select</button>
     {/if}
     {#if oneFile}
       {#if skin.has("menu-cipher") && !net.offlineMode}
