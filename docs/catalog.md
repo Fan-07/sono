@@ -141,6 +141,10 @@ Then tell the timer where the function is, which starts the filling:
 update crawl_settings set url = 'https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog/crawl';
 ```
 
+Filling needs the secret `LISTENBRAINZ_TOKEN`: the token of a free ListenBrainz account
+(listenbrainz.org/settings). Without it nothing is fetched. It asks at most once a second,
+as ListenBrainz wants, so 50,000 artists take about a day and a half.
+
 Spotify playlist reading uses the Edge Function secrets `SPOTIFY_CLIENT_ID` and
 `SPOTIFY_CLIENT_SECRET` (client credentials). If Spotify refuses (it now wants the app
 owner to have Premium), imports simply stay at the first 100 songs plus the CSV route.

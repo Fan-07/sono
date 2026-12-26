@@ -205,13 +205,20 @@ async function byIsrc(code: string) {
 const LB = "https://api.listenbrainz.org/1";
 const SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json?algorithm=session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30&artist_mbids=";
 const UA = { "User-Agent": "Sono index (+https://github.com/Fan-07/sono)", Accept: "application/json" };
-const BATCH = 60;
+/** Their song lists need a (free) account's token: listenbrainz.org/settings. */
+const TOKEN = Deno.env.get("LISTENBRAINZ_TOKEN") ?? "";
+/** They ask for one call a second at most; a run a minute, two calls an artist. */
+const BATCH = 24;
 /** Artists fewer people than this listen to aren't worth the room. */
 const MIN_LISTENS = 1000;
 
+let nextLb = 0;
 async function lb(url: string, init: RequestInit = {}): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20_000) });
+    const at = Math.max(Date.now(), nextLb);
+    nextLb = at + 1000;
+    await new Promise((r) => setTimeout(r, at - Date.now()));
+    const res = await fetch(url, { ...init, headers: { ...UA, Authorization: `Token ${TOKEN}`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20_000) });
     if (res.status === 429) {
       await new Promise((r) => setTimeout(r, (Number(res.headers.get("x-ratelimit-reset-in")) || 5) * 1000 + 200));
       continue;
@@ -285,12 +292,13 @@ async function crawlOne(a: any, found: Map<string, string>) {
 }
 
 async function crawl() {
+  if (!TOKEN) return console.log("no LISTENBRAINZ_TOKEN yet, nothing fetched");
   const { count } = await db.from("catalog_artists").select("mbid", { count: "exact", head: true });
   if (!count) await seed();
   const { data: batch } = await db.rpc("sono_claim", { n: BATCH });
   const todo = [...(batch ?? [])].sort((x: any, y: any) => y.listens - x.listens);
   const found = new Map<string, string>();
-  const stop = Date.now() + 100_000;
+  const stop = Date.now() + 48_000;
   let ok = 0, failed = 0;
   await Promise.all([0, 1, 2].map(async () => {
     for (let a = todo.shift(); a && Date.now() < stop; a = todo.shift()) {
@@ -300,6 +308,8 @@ async function crawl() {
       } catch (e) {
         failed++;
         console.log("crawl", a.name, String((e as Error).message ?? e));
+        // turned away: stop asking until the next run
+        if (/ 40[13]$/.test(String((e as Error).message))) todo.length = 0;
       }
     }
   }));
