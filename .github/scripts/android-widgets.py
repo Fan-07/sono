@@ -240,7 +240,7 @@ check("and the widget says so", find("Play", 10) is not None)
 press()
 check("and plays again", wait_state(3), state())
 
-# tilting on the beat. The emulator runs with animations turned off, and then Sono leaves it out
+# swaying while music plays. The emulator runs with animations turned off, and then Sono leaves it out
 y = min(names)
 name = f"260:36:130:{y - 18}"
 still = max(moved(f"home-{i}", f"home-{i + 1}", name) for i in range(5))
@@ -252,7 +252,28 @@ for i in range(6):
 show("tilt-0", "tilt-1", "tilt-2", "tilt-3")
 leans = [moved(f"tilt-{i}", f"tilt-{i + 1}", name) for i in range(5)]
 print("the song's name moved by", [round(x, 2) for x in leans], "and without tilting", round(still, 2))
-check("the widgets tilt with the beat", max(leans) > still * 1.5 + 1, leans)
+check("the widgets sway", max(leans) > still * 1.5 + 1, leans)
+# a film of it, in the log too, for people to see whether it's calm; and how much changes from
+# one moment to the next: a sway is a bit all the time, a jolt is a lot at once
+home = re.search(r"mCurrentFocus=.* ([\w.]+)/", adb("dumpsys", "window"))
+home = home[1] if home else "com.google.android.apps.nexuslauncher"
+adb("dumpsys", "gfxinfo", home, "reset")
+time.sleep(10)
+frames = adb("dumpsys", "gfxinfo", home)
+print(f"{home} for ten seconds with three widgets:", [l.strip() for l in frames.splitlines() if re.match(r"\s*(Total frames|Janky frames:|\d+th percentile|Number Slow)", l)])
+adb("screenrecord", "--time-limit", "12", "--bit-rate", "6000000", "/sdcard/sway.mp4")
+run("adb", "pull", "/sdcard/sway.mp4", f"{OUT}/sway.mp4")
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{OUT}/sway.mp4", "-vf", "crop=560:860:20:40,fps=30", "-c:v", "libx264", "-crf", "27", "-preset", "slow", "-pix_fmt", "yuv420p", "-an", f"{OUT}/sway-small.mp4"])
+if os.path.exists(f"{OUT}/sway-small.mp4"):
+    data = base64.b64encode(open(f"{OUT}/sway-small.mp4", "rb").read()).decode()
+    print("PICTURE sway.mp4")
+    for i in range(0, len(data), 3000):
+        print("P64:" + data[i:i + 3000])
+    print("PICTURE END", flush=True)
+    px = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/sway.mp4", "-vf", f"fps=5,crop={name},format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    size = 260 * 36
+    frames = [px[i:i + size] for i in range(0, len(px) - size + 1, size)]
+    print("every fifth of a second:", [round(sum(abs(p - q) for p, q in zip(a, b)) / size, 1) for a, b in zip(frames, frames[1:])])
 adb("settings", "put", "global", "animator_duration_scale", "0")
 
 # the slider and Previous, on both players (they're the ones with a Previous button; the cover has none)
@@ -286,7 +307,9 @@ bars = sliders(prevs)
 for n in prevs:
     x1, y1, x2, y2 = bars[n[3]]
     adb("input", "tap", str(x1 + (x2 - x1) * 3 // 4), str((y1 + y2) // 2))
+    began = time.time()
     check("they have a slider, and a tap on it jumps there", wait_position(420, 495), position())
+    print("which took", round(time.time() - began, 1), "seconds, asking included")
     check("and it stays paused", state() == 2, state())
     time.sleep(1.5)
     shot(f"slider-{prevs.index(n)}")
