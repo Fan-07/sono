@@ -164,6 +164,14 @@
     </div>
   {/if}
 
+  {#if search.suggestions.length && !search.page}
+    <div class="suggest" role="group" aria-label="Suggested searches">
+      {#each search.suggestions as s (s)}
+        <button class="sug" onclick={() => search.pick(s, sources)}><Icon name="search" size={14} />{s}</button>
+      {/each}
+    </div>
+  {/if}
+
   <div class="scroll body">
     {#if query.trim()}
       {#if search.update}
@@ -308,7 +316,7 @@
         </div>
       {/if}
     {/if}
-    <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it. Song and album details come from Deezer, Apple, MusicBrainz, ListenBrainz and Discogs. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. Discogs is a trademark of Zink Media, LLC.</p>
+    <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it. Song and album details come from Deezer, Apple, MusicBrainz, ListenBrainz and Discogs. Suggestions, playlists and long mixes come from YouTube Music. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. Discogs is a trademark of Zink Media, LLC.</p>
   </div>
 </section>
 
@@ -325,6 +333,11 @@
   .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); }
   .clear { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
   .clear:hover { background: var(--surface-3); }
+  /* one line that scrolls sideways: the results below don't jump as suggestions come and go */
+  .suggest { display: flex; gap: 8px; padding: 0 36px 12px; overflow-x: auto; scrollbar-width: none; flex: none; }
+  .suggest::-webkit-scrollbar { display: none; }
+  .sug { flex: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 10px; border-radius: var(--pill); background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+  .sug:hover { color: var(--ink); background: var(--surface-3); }
   .body { flex: 1; min-height: 0; padding: 0 30px 28px; }
 
   .card { background: var(--surface-2); border: 1px solid var(--line); }
@@ -397,6 +410,7 @@
     .disc { padding-top: 18px; }
     .bar { flex-wrap: wrap; gap: 10px; padding: 0 16px 14px; }
     .search { order: 3; flex: 1 1 100%; width: auto; box-sizing: border-box; min-width: 0; }
+    .suggest { padding: 0 16px 10px; }
     .body { padding: 0 10px 18px; }
   }
 </style>
