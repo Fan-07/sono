@@ -110,7 +110,7 @@ pub fn artist(v: &Value) -> Option<ArtistHit> {
     Some(ArtistHit { name, art, followers: Some(n(&v["nb_fan"]) as u64), id: Some(format!("deezer:{id}")), verified: true, ..Default::default() })
 }
 
-fn tracks_of(v: &Value) -> Vec<WebTrack> {
+pub(crate) fn tracks_of(v: &Value) -> Vec<WebTrack> {
     v["data"].as_array().map(|a| a.iter().filter_map(track).collect()).unwrap_or_default()
 }
 
@@ -165,7 +165,7 @@ fn shared_within(path_and_query: &str, patience: Duration) -> Option<Value> {
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 const GAP: Duration = Duration::from_millis(110);
 
-fn deezer(path_and_query: &str) -> Result<Value, String> {
+pub(crate) fn deezer(path_and_query: &str) -> Result<Value, String> {
     for attempt in 0..3 {
         {
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -838,7 +838,7 @@ pub fn primary_artist(artists: &str) -> String {
 }
 
 /// Every artist named, folded and squashed.
-fn artist_set(artists: &str) -> Vec<String> {
+pub(crate) fn artist_set(artists: &str) -> Vec<String> {
     let mut out = vec![squash(&primary_artist(artists))];
     let lower = artists.to_lowercase().replace(" featuring ", ",").replace(" feat. ", ",").replace(" feat ", ",").replace(" ft. ", ",").replace(" x ", ",");
     for part in lower.split([',', '&', ';', '/']) {
