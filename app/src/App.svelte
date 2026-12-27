@@ -34,6 +34,8 @@
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
   import { needsBack, TABS } from "./lib/layout";
+  import Welcome from "./lib/Welcome.svelte";
+  import { welcome } from "./lib/welcome.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -68,6 +70,7 @@
     const play = () =>
       api.phoneTakeOpened().then((uri) => {
         if (!uri) return;
+        welcome.aside();
         app.apply(api.playFiles([uri]));
         app.screen = "listen";
       }).catch(() => {});
@@ -83,6 +86,7 @@
     const play = () =>
       api.desktopTakeOpened().then((paths) => {
         if (!paths.length) return;
+        welcome.aside();
         app.apply(api.playFiles(paths));
         app.screen = "listen";
       }).catch(() => {});
@@ -141,6 +145,7 @@
 
   $effect(() => {
     app.init();
+    welcome.start();
     let un: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent((e) => {
@@ -150,6 +155,7 @@
         else if (p.type === "drop") {
           dropping = false;
           if (!p.paths.length) return;
+          welcome.aside();
           if (app.screen === "cipher") {
             app.cipherRequest = { path: p.paths[0], mode: "auto", id: Date.now() };
           } else {
@@ -166,7 +172,7 @@
   // Swipe left-to-right on the right half of the screen to go back a step.
   let backSwipe: { x: number; y: number; t: number; id: number } | null = null;
   function onBackSwipeDown(e: PointerEvent) {
-    if (e.pointerType !== "touch" && e.button !== 0) return;
+    if (welcome.open || (e.pointerType !== "touch" && e.button !== 0)) return;
     if (e.clientX < window.innerWidth * 0.5) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest("input, textarea, select, [role=slider], .shelf, .range")) return;
@@ -202,6 +208,7 @@
       app.say("Custom CSS is off and the window is solid again. Turn CSS back on in Themes.");
       return;
     }
+    if (welcome.open) return;
     // Ctrl+K (⌘K on a Mac), or "/" when not typing: jump to search
     const typing = !!t.closest("input, textarea, [contenteditable]");
     if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
@@ -229,7 +236,7 @@
 <!-- under the fullscreen visualizer the app is hidden, not just covered: with a see-through
      theme it would otherwise show through, visualizer and all.
      On a Mac the window has no title bar, so its empty edges and the sidebar move it instead -->
-<div class="shell" class:playing={app.screen !== "listen" && !!app.status.track} class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis} data-tauri-drag-region={mac || undefined}>
+<div class="shell" class:playing={app.screen !== "listen" && !!app.status.track} class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis || welcome.open} data-tauri-drag-region={mac || undefined}>
   {#if bar.shown}
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
     <div class="brand" title="Sono"><span class="mark"></span></div>
@@ -315,7 +322,7 @@
 <TagEditor />
 <RenameDialog />
 <MergeDialog />
-<UpdateCard />
+{#if welcome.open}<Welcome />{:else}<UpdateCard />{/if}
 
 {#if app.toast}
   {#key app.toast.id}

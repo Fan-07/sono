@@ -10,6 +10,7 @@
   import { narrow } from "../lib/narrow.svelte";
   import { net } from "../lib/net.svelte";
   import { isPhonesOwn, standalone } from "../lib/standalone";
+  import { welcome } from "../lib/welcome.svelte";
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
@@ -107,6 +108,12 @@
       <span>Themes<br /><span class="faint small">Colours, buttons, tabs, animations{standalone ? "" : " and ready-made versions"}</span></span>
       <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Open Themes</button>
     </div>
+    {#if !standalone}
+      <div class="row">
+        <span>Welcome screen<br /><span class="faint small">Pick your genres again</span></span>
+        <button class="btn tonal small" onclick={() => welcome.show()}>Show it</button>
+      </div>
+    {/if}
     {#if !skin.has("themes") && !narrow.on}
       <div class="row">
         <span>The Themes tab is hidden</span>
