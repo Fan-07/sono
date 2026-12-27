@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sono's widgets and its wave on Android's own player, on the emulator: play a song with a
-cover, add both widgets from Settings, use their buttons (with Sono running and not), and look
+cover, add all three widgets from Settings, use their buttons (with Sono running and not), and look
 at the wave in the notification shade and on the lock screen.
 
 usage: android-widgets.py output-folder   (after android-smoke.sh has installed the app)"""
@@ -61,6 +61,22 @@ def screen():
     return out
 
 
+def sliders(buttons):
+    """The slider under each of these buttons: {the button's height: its edges}."""
+    out = {}
+    root = ET.fromstring(run("adb", "exec-out", "cat", "/sdcard/ui.xml"))  # (as screen() left it)
+    for n in root.iter("node"):
+        if n.get("class") == "android.widget.ProgressBar":
+            box = tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
+            above = [b for b in buttons if 0 < box[1] - b[3] < 120]
+            if above:
+                out[above[-1][3]] = box
+    print("sliders:", out)
+    for b in buttons:  # (not in the list? it's 88 pixels under the buttons on this screen: the tap will tell)
+        out.setdefault(b[3], (70, b[3] + 80, 515, b[3] + 96))
+    return out
+
+
 def find(pattern, secs=20):
     end = time.time() + secs
     seen = []
@@ -110,10 +126,16 @@ def moved(a, b, crop):
     return sum(abs(x - y) for x, y in zip(*px)) / max(1, len(px[0]))
 
 
+def tint(name, y):
+    """The most colour in a strip of a widget, from its cover to its name (0: only grays)."""
+    px = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/{name}.png", "-vf", f"crop=200:40:60:{y - 20},scale=40:8:flags=area,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+    return max(max(px[i:i + 3]) - min(px[i:i + 3]) for i in range(0, len(px), 3))
+
+
 def shape(name):
-    """The wave at the bottom of the player widget: how bright each column is, left to right."""
+    """The wave in the player widget, between its buttons and its slider: how bright each column is, left to right."""
     w = 100
-    px = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/{name}.png", "-vf", f"crop=400:48:145:194,scale={w}:12,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    px = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/{name}.png", "-vf", f"crop=400:40:145:172,scale={w}:12,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
     return [sum(px[c::w]) for c in range(w)]
 
 
@@ -124,9 +146,9 @@ def alike(a, b):
     return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / both if both else 1.0
 
 
-# a song with a colourful cover, and sound at every height that gets louder and quieter
+# a song with a colourful cover, and sound at every height that gets louder and quieter, with a beat
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=600x600:c0=0x1b2a6b:c1=0xe0457b:c2=0xffb347:n=3:seed=4:d=1:r=1", "-frames:v", "1", f"{OUT}/cover.png"], check=True)
-subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.35*sin(2*PI*70*t)*(0.6+0.4*sin(2*PI*0.3*t))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*70*t)*(0.2+0.8*exp(-9*mod(t\\,0.5)))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
                 "-i", f"{OUT}/cover.png", "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "-b:a", "128k",
                 "-metadata", "title=Wave Test", "-metadata", "artist=The Emulators", "-metadata", "album=Widgets", f"{OUT}/wave-test.mp3"], check=True)
 run("adb", "push", f"{OUT}/wave-test.mp3", "/sdcard/Music/wave-test.mp3")
@@ -161,7 +183,7 @@ if any(re.fullmatch("Later", n[1], re.I) for n in screen()):
 
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
-for button, name in (("Add player", "player"), ("Add cover", "cover")):
+for button, name in (("Add player", "player"), ("Add cover", "cover"), ("Add black and white", "mono")):
     for _ in range(12):  # (it's further down the page)
         if any(n[1] == button and n[3] < H * 0.7 for n in screen()):
             break
@@ -174,9 +196,10 @@ for button, name in (("Add player", "player"), ("Add cover", "cover")):
     tap("Add to home screen|Add automatically|Add", f"the home screen asks to add the {name}")
 adb("input", "keyevent", "KEYCODE_HOME")
 time.sleep(3)
-show("settings", "ask-player", "ask-cover")
+show("settings", "ask-player", "ask-cover", "ask-mono")
 check("the widget shows the last song", find("Wave Test", 15) is not None)
 shot("home-paused")
+names = [n[3] for n in screen() if n[1].startswith("Wave Test")]
 button = find("Play", 10)
 if not button:
     shot("stuck")
@@ -198,6 +221,10 @@ for i in range(6):
     shot(f"home-{i}")
     time.sleep(0.8)
 show("home-paused", "home-0", "home-2", "home-5")
+# how far from gray each player widget is: only the black and white one may have no colour at all
+tints = {y: tint("home-0", y) for y in names}
+print("colour in the widgets with the song's name, by height:", tints)
+check("one widget is black and white, and the others aren't", len(tints) == 3 and sum(t < 4 for t in tints.values()) == 1, tints)
 steps = [moved(f"home-{i}", f"home-{i + 1}", "iw:ih*0.85:0:ih*0.08") for i in range(5)]
 print("the wave moved by", [round(s, 2) for s in steps])
 check("the wave in the widgets moves", sum(steps) > 0.4, steps)
@@ -212,6 +239,63 @@ check("pause on the widget pauses", wait_state(2), state())
 check("and the widget says so", find("Play", 10) is not None)
 press()
 check("and plays again", wait_state(3), state())
+
+# tilting on the beat. The emulator runs with animations turned off, and then Sono leaves it out
+y = min(names)
+name = f"260:36:130:{y - 18}"
+still = max(moved(f"home-{i}", f"home-{i + 1}", name) for i in range(5))
+adb("settings", "put", "global", "animator_duration_scale", "1")
+time.sleep(4)
+for i in range(6):
+    shot(f"tilt-{i}")
+    time.sleep(0.5)
+show("tilt-0", "tilt-1", "tilt-2", "tilt-3")
+leans = [moved(f"tilt-{i}", f"tilt-{i + 1}", name) for i in range(5)]
+print("the song's name moved by", [round(x, 2) for x in leans], "and without tilting", round(still, 2))
+check("the widgets tilt with the beat", max(leans) > still * 1.5 + 1, leans)
+adb("settings", "put", "global", "animator_duration_scale", "0")
+
+# the slider and Previous, on both players (they're the ones with a Previous button; the cover has none)
+def position():
+    """Where the song is, in seconds, by Android's own count."""
+    mine = False
+    for l in adb("dumpsys", "media_session").splitlines():
+        mine = mine or f"package={PKG}" in l and f"package={PKG}." not in l
+        m = mine and re.search(r"\{state=.*?position=(\d+)", l)
+        if m:
+            return int(m[1]) / 1000
+    return -1
+
+
+def wait_position(low, high, secs=10):
+    end = time.time() + secs
+    while time.time() < end:
+        if low <= position() <= high:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+press()
+check("pause to look at the players", wait_state(2), state())
+time.sleep(2)
+seen = screen()
+prevs = [n for n in seen if n[1] == "Previous"]
+check("both players have Previous", len(prevs) == 2, [n[1] for n in seen if n[1]])
+bars = sliders(prevs)
+for n in prevs:
+    x1, y1, x2, y2 = bars[n[3]]
+    adb("input", "tap", str(x1 + (x2 - x1) * 3 // 4), str((y1 + y2) // 2))
+    check("they have a slider, and a tap on it jumps there", wait_position(420, 495), position())
+    check("and it stays paused", state() == 2, state())
+    time.sleep(1.5)
+    shot(f"slider-{prevs.index(n)}")
+    adb("input", "tap", str(n[2]), str(n[3]))
+    check("Previous goes back", wait_position(0, 30), position())
+    time.sleep(1.5)
+show("slider-0", "slider-1")
+press()
+check("and it plays on", wait_state(3), state())
 
 # 3. Android's own player: notification shade and lock screen
 adb("cmd", "statusbar", "expand-notifications")

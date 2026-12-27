@@ -24,7 +24,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 ## Offline mode
 
-Tap the crossed-out wifi button at the top of **Listen**, **Library** or **Discover** (or **Settings → Offline mode → On**) and Sono immediately cuts off the internet: every in-flight request and download stops, **Discover**, **Cipher**, updates, transfers, and other online-only controls disappear completely, and every connection in the app is refused until you turn it off. Your own songs, downloaded albums, downloaded playlists, and **Library → Downloads** keep playing like always. **Go online** at the top turns it off again. (`sono update` in a terminal is separate: that only goes online when you run it.)
+Tap the crossed-out wifi button at the top of **Listen**, **Library** or **Discover** (or **Settings → Offline mode → On**) and Sono pauses, opens your **Library** and immediately cuts off the internet: every in-flight request and download stops, **Discover**, **Cipher**, updates, transfers, and other online-only controls disappear completely, and every connection in the app is refused until you turn it off. Your own songs, downloaded albums, downloaded playlists, and **Library → Downloads** keep playing like always. **Go online** at the top turns it off again. A song you were streaming that isn't downloaded stops, and Sono says so. (`sono update` in a terminal is separate: that only goes online when you run it.)
 
 ## Fix song info, one or a hundred at once
 
@@ -42,7 +42,7 @@ All of this is in **Themes**, and it happens the moment you tap it.
 - **Buttons and tabs**: every button has a label. Tap a label and the button is gone, tap again and it's back. Took away Themes itself? **Settings → Bring it back**. (There's always one way left into Settings, so you can't lock yourself out.)
 - **Open Sono on** picks the first screen, **Rename the tabs** calls them whatever you like, and there are sliders for cover size and rounded corners. **Page edges → Smooth** makes the page and the bars one colour.
 - **Player**: Sono's buttons, Spotify-like ones or wide ones, a wiggly or straight progress bar, and the visualizer or the album cover as the big picture.
-- **Animations**: max (names and the player float, buttons breathe), lively, calm or off. If your computer or phone is set to reduce motion, Sono keeps still whatever you pick here.
+- **Animations**: max (names and the player float, and everything bounces with the music, harder in intense songs), lively, calm or off. If your computer or phone is set to reduce motion, Sono keeps still whatever you pick here.
 
 ## Online music, lyrics and imported playlists
 

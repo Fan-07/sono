@@ -252,10 +252,10 @@ h1 {
 @keyframes rise-in { from { opacity: 0; transform: translateY(var(--from-y, 24px)); } }
 @keyframes sheet-in { from { transform: translateY(100%); } }
 
-/* covers in a grid land one after another */
-.stagger > * { animation: tile-in var(--spring-time) var(--spring) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
+/* covers in a grid land one after another (the first ones: the rest are below the screen) */
+.stagger > :nth-child(-n + 40) { animation: tile-in var(--spring-time) var(--spring) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(22px) scale(0.94); } }
-:root[data-motion="calm"] .stagger > * { animation-delay: 0s; }
+:root[data-motion="calm"] .stagger > :nth-child(-n + 40) { animation-delay: 0s; }
 
 /* Themes → Animations → Max: a bouncier spring, and things never quite sit still: names and the
    player float, buttons breathe. Uses `translate` and `scale` rather than `transform`, which
@@ -271,20 +271,30 @@ h1 {
 @keyframes breathe { from { scale: 1; } to { scale: 1.035; } }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-motion="max"] {
-    & h1 { animation: float 3.4s ease-in-out infinite alternate; }
-    & .listen .by { animation: float 3.4s ease-in-out -1.1s infinite alternate; }
-    & .listen :is(.song .cover, .bigcover > div) { animation: float 4.2s ease-in-out -2s infinite alternate; }
-    & .mini { animation: float 3.8s ease-in-out infinite alternate; }
-    & .btn:not(.small, :disabled) { animation: breathe 2.6s ease-in-out infinite alternate; }
-    & :is(.controls, .mini) .play { animation: breathe 1.9s ease-in-out infinite alternate; }
-    & :is(.skip:not(.busy), .mode, .listen .top .icon-btn, .dest[aria-current="page"] .pill) svg { animation: float-side 2.8s ease-in-out infinite alternate; }
-    & :is(.skip, .mode, .icon-btn):nth-child(even) svg { animation-delay: -1.7s; }
-    & .brand .mark { animation: breathe 1.4s ease-in-out infinite alternate; }
-    & .moods .mood { animation: float-side 3.6s ease-in-out infinite alternate; }
-    & .moods .mood:nth-child(3n) { animation-duration: 4.4s; animation-delay: -1.3s; }
-    & .moods .mood:nth-child(3n + 1) { animation-duration: 3.1s; animation-delay: -2.2s; }
+    /* Tiny steps instead of a new position for every picture the screen shows: one endless smooth
+       animation makes the web view redraw the whole window 60 times a second or more, for good. A
+       step is a quarter of a pixel or less, too small to see, and every step takes 150 ms, so
+       things that start together also move together. New ones: duration = steps x 150 ms. */
+    & h1 { animation: float 3.6s steps(24) infinite alternate; }
+    & .listen .by { animation: float 3.6s steps(24) -1.2s infinite alternate; }
+    & .listen :is(.song .cover, .bigcover > div) { animation: float 4.2s steps(28) -2.1s infinite alternate; }
+    & .mini { animation: float 3.9s steps(26) infinite alternate; }
+    & .btn:not(.small, :disabled) { animation: breathe 2.7s steps(18) infinite alternate; }
+    & :is(.controls, .mini) .play { animation: breathe 1.8s steps(12) infinite alternate; }
+    /* (the buttons, not the drawings in them: moving an svg makes the page work out its styles
+       again every time) */
+    & :is(.skip:not(.busy), .mode, .listen .top .icon-btn, .dest[aria-current="page"] .pill) { animation: float-side 3s steps(20) infinite alternate; }
+    & :is(.skip, .mode, .icon-btn):not(.busy):nth-child(even) { animation-delay: -1.8s; }
+    & .brand .mark { animation: breathe 1.5s steps(10) infinite alternate; }
+    & .moods .mood { animation: float-side 3.6s steps(24) infinite alternate; }
+    & .moods .mood:nth-child(3n) { animation-duration: 4.5s; animation-timing-function: steps(30); animation-delay: -1.35s; }
+    & .moods .mood:nth-child(3n + 1) { animation-duration: 3s; animation-timing-function: steps(20); animation-delay: -2.25s; }
   }
 }
+
+/* while a song plays, the beat moves these instead (lib/beat.ts) */
+:root[data-motion="max"][data-beat] :is(.brand .mark, .controls .play, .mini .play) { animation: none; }
+.listen .title { transform-origin: 0 60%; }
 
 /* no movement: asked for in the system's settings, or in Themes → Animations → Off */
 @media (prefers-reduced-motion: reduce) {

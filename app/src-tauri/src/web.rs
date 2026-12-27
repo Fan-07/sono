@@ -2125,6 +2125,11 @@ pub fn web_have(web: State<'_, WebState>, track: WebTrack) -> bool {
     have_copy(&web, &track)
 }
 
+/// The same for a song in the queue. (Your own files have no address to fetch from.)
+pub(crate) fn here_for_good(web: &WebState, item: &QItem) -> bool {
+    item.url.is_none() || item.song.as_ref().is_some_and(|t| have_copy(web, t))
+}
+
 /// The songs saved for offline one at a time, by id.
 #[tauri::command]
 pub fn web_kept(web: State<'_, WebState>) -> Vec<String> {

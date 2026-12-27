@@ -47,10 +47,20 @@ export function setZooming(on: boolean) {
 }
 export const isZooming = () => zooming > 0;
 
+// While a screen is on its way in, the visualizer holds still: both at once is what made opening
+// the player stutter on slower phones.
+let restUntil = 0;
+/** Hold everything that draws by itself for this long. */
+export function rest(ms: number, now = performance.now()) {
+  restUntil = Math.max(restUntil, now + ms);
+}
+export const resting = (now = performance.now()) => now < restUntil;
+
 /** A screen (or the song bar) coming in, unless it's already growing out of something. */
 export function enter(_node: Element, { x = 0, y = 0 }: { x?: number; y?: number } = {}) {
   const m = isZooming() ? 0 : moving();
   if (!m) return { duration: 0 };
+  rest(m === 1 ? 380 : 220);
   return {
     duration: m === 1 ? 380 : 220,
     easing: m === 1 ? springEase : cubicOut,

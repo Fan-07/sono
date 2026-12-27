@@ -380,7 +380,7 @@
   <!-- animations -->
   <div class="group" id="t-motion">
     {@render head("Animations", "motion")}
-    {@render choose("Movement", [["max", "Max"], ["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]], s.motion.style, (v) => skin.set((x) => (x.motion.style = v as typeof s.motion.style)), "max: names and the player float, buttons breathe. Off saves a little battery")}
+    {@render choose("Movement", [["max", "Max"], ["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]], s.motion.style, (v) => skin.set((x) => (x.motion.style = v as typeof s.motion.style)), "max moves with the music, more in intense parts")}
   </div>
 
   <!-- background -->
@@ -567,6 +567,8 @@
   .lbl { display: flex; flex-direction: column; min-width: 0; }
   .lbl > span:first-child:not(.hint) { display: inline-flex; align-items: center; gap: 6px; }
   .hint { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
+  /* phones have no room beside the buttons: the explanation goes over more lines instead of getting cut */
+  @media (max-width: 700px) { .hint { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; } .row { padding-block: 4px; } }
   .btns { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
   .row .btns { margin-top: 0; }
   .seg.wrap { flex-wrap: wrap; justify-content: flex-end; border-radius: 22px; }

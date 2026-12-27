@@ -163,11 +163,12 @@
   .page { position: absolute; inset: 0; transition: transform var(--glide-time) var(--glide), opacity var(--glide-time) var(--ease); }
   .held .page, .held .aurora { transition: none; }
   .words { inset: 84px 5vw calc(4vh + 84px); max-width: 1100px; margin-inline: auto; }
-  /* the cover's colours drifting behind the words */
+  /* the cover's colours drifting behind the words, 10 steps a second: they're far too soft for
+     anyone to see the steps, and every one redraws the whole screen */
   .aurora { position: absolute; inset: 0; pointer-events: none; overflow: hidden; transition: opacity var(--glide-time) var(--ease); }
   .aurora i { position: absolute; width: 130vmax; height: 130vmax; border-radius: 50%; opacity: 0.42; will-change: transform; }
-  .aurora i:nth-child(1) { left: -60vmax; top: -70vmax; background: radial-gradient(closest-side, var(--c0), transparent); animation: roam 26s ease-in-out infinite alternate; }
-  .aurora i:nth-child(2) { right: -70vmax; bottom: -75vmax; background: radial-gradient(closest-side, var(--c1), transparent); animation: roam 34s ease-in-out infinite alternate-reverse; }
+  .aurora i:nth-child(1) { left: -60vmax; top: -70vmax; background: radial-gradient(closest-side, var(--c0), transparent); animation: roam 26s steps(260) infinite alternate; }
+  .aurora i:nth-child(2) { right: -70vmax; bottom: -75vmax; background: radial-gradient(closest-side, var(--c1), transparent); animation: roam 34s steps(340) infinite alternate-reverse; }
   @keyframes roam { to { transform: translate(22vmax, 26vmax) scale(1.15); } }
   .head { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; align-items: center; padding: 6px 0 10px; transition: opacity 500ms var(--ease); }
   .grab { width: 120px; height: 22px; display: grid; place-items: center; }

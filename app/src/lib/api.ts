@@ -93,6 +93,8 @@ export const api = {
   toggle: () => invoke<Status>("toggle"),
   next: () => invoke<Status>("next"),
   prev: () => invoke<Status>("prev"),
+  /** Whether to send "sono://beat" for each beat (Max animations). */
+  setBeats: (on: boolean) => invoke<void>("set_beats", { on }),
   /** 2 = the visualizer is on screen, 1 = only a progress bar, 0 = window hidden. */
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
@@ -149,5 +151,5 @@ export const api = {
   /** Phones: whether Android's own player shows Sono's wave; pass true or false to change it. */
   phoneWave: (on: boolean | null = null) => invoke<boolean>("phone_wave", { on }),
   /** Phones: ask the home screen to add a Sono widget. False: it has to be added by hand. */
-  phoneAddWidget: (cover: boolean) => invoke<boolean>("phone_add_widget", { cover }),
+  phoneAddWidget: (which: "player" | "cover" | "mono") => invoke<boolean>("phone_add_widget", { which }),
 };

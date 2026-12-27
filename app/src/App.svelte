@@ -34,6 +34,7 @@
   import { fade, fly } from "svelte/transition";
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
+  import { followBeat } from "./lib/beat";
   import { needsBack, TABS } from "./lib/layout";
   import WelcomeScreen from "./lib/WelcomeScreen.svelte";
   import { welcome } from "./lib/welcome.svelte";
@@ -46,6 +47,12 @@
     const full = app.fullscreenVis || app.screen === "listen" || app.screen === "themes" || skin.s.widgets.miniVis;
     const mode = pageHidden ? 0 : full ? 2 : 1;
     api.setVisuals(mode).catch(() => {});
+  });
+
+  // Max animations: things on screen jump with the beat, for as long as somebody can see it
+  $effect(() => {
+    if (pageHidden || skin.s.motion.style !== "max" || !app.status.playing) return;
+    return followBeat();
   });
 
   let dropping = $state(false);

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android has no slider for widgets that can be dragged. So it's a bar, with 20 places on top
+     of it that each jump to their part of the song (Widgets.kt). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_slider"
+    android:layout_width="match_parent"
+    android:layout_height="20dp">
+    <ProgressBar android:id="@+id/widget_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="10dp" android:layout_gravity="center_vertical" android:progressDrawable="@drawable/widget_slider" android:max="1000" android:progress="0" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:baselineAligned="false">
+        <FrameLayout android:id="@+id/widget_t0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t8" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t9" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t10" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t11" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t12" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t13" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t14" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t15" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t16" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t17" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t18" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/widget_t19" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:importantForAccessibility="no" />
+    </LinearLayout>
+</FrameLayout>

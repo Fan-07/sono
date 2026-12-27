@@ -583,6 +583,12 @@ pub async fn prev(app: AppHandle) -> Res<Status> {
     .await
 }
 
+/// Say when the music has a beat ("sono://beat", with how hard it hits), or stop looking for them.
+#[tauri::command]
+pub fn set_beats(st: State<'_, AppState>, on: bool) {
+    st.beats.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What the interface is showing: 2 = the visualizer, 1 = just a progress bar, 0 = hidden.
 #[tauri::command]
 pub fn set_visuals(st: State<'_, AppState>, mode: u8) {

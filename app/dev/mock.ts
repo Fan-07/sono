@@ -65,6 +65,7 @@ const status: Status = {
 const webSong = { id: "audius:9", source: "audius", title: tracks[0].title, artist: tracks[0].artist, album: "", duration: tracks[0].duration, art: null, stream: "https://x/9", downloadable: q.get("web") !== "keep", license: null, page: null, genre: null } as const;
 const haveIt = new Set<string>();
 if (q.get("web") && status.track) status.track = { ...status.track, id: webSong.id, url: webSong.stream, song: { ...webSong } };
+let beat: ReturnType<typeof setInterval> | undefined;
 const locked = q.get("locked") === "1";
 const offline = q.get("offline") === "1";
 // ?mode=... is Cipher's; ?offmode=1 starts in offline mode, ?skin={json} with theme settings
@@ -185,6 +186,8 @@ mockIPC(
       case "set_similar": status.similar_from = a.on ? 1 : null; return status;
       case "play_different": return new Promise((ok) => setTimeout(() => ok(Object.assign(status, { track: { ...library.tracks[6] } })), Number(q.get("find") ?? 900)));
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
+      // &beat=0.8: a beat twice a second, that hard
+      case "set_beats": clearInterval(beat); if (a.on) beat = setInterval(() => emit("sono://beat", Number(q.get("beat") ?? 0.6)), 500); return null;
       case "lyrics_get": if (q.get("nolyrics")) return null; return {
         plain: "", instrumental: false, source: "LRCLIB",
         synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
@@ -220,7 +223,19 @@ mockIPC(
       // ?offline=1: no internet. The online bits fail the way the real backend does.
       case "net_check": case "net_online": return !offline && !offlineMode;
       case "offline_mode_get": return offlineMode;
-      case "offline_mode_set": offlineMode = a.on; return a.on;
+      // &gone=1: the playing song isn't downloaded, so going offline stops it
+      case "offline_mode_set":
+        offlineMode = a.on;
+        if (a.on) {
+          const was = status.track;
+          status.playing = false;
+          if (q.get("gone") && was) {
+            Object.assign(status, { track: null, up_next: [], count: 0 });
+            emit("sono://toast", `You're offline, and “${was.title}” isn't in your downloads, so it stopped.`);
+          }
+          emit("sono://status", { ...status });
+        }
+        return a.on;
       case "library_edit_tags":
         for (const t of library.tracks.filter((t) => a.ids.includes(t.id)))
           for (const k of ["title", "artist", "album", "album_artist", "year"] as const) if (a.edit[k] != null) (t as any)[k] = a.edit[k];

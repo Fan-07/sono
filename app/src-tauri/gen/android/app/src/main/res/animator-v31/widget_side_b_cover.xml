@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- half a tilt to one side, and half a tilt to the other (Widgets.kt says how they
+     add up). The turn towards you is small on purpose: Android shows it from very close by. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true">
+        <set>
+            <objectAnimator android:propertyName="rotation" android:valueTo="0.9" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+            <objectAnimator android:propertyName="rotationY" android:valueTo="2" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+        </set>
+    </item>
+    <item>
+        <set>
+            <objectAnimator android:propertyName="rotation" android:valueTo="-0.9" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+            <objectAnimator android:propertyName="rotationY" android:valueTo="-2" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+        </set>
+    </item>
+</selector>

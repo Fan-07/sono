@@ -1,17 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@android:id/background"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_card"
-    android:clipToOutline="true">
-    <ImageView android:id="@+id/widget_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/widget_card" android:importantForAccessibility="no" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:weightSum="100">
-        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="20" />
-        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="80">
-            <!-- widget_strips_moving or _still goes in here (Widgets.kt) -->
-            <FrameLayout android:id="@+id/widget_wave" android:layout_width="match_parent" android:layout_height="match_parent" />
+<!-- The frames around the card tilt it on the beat (Widgets.kt, res/animator-v31). The
+     outermost one stays put: anything is cut off where the frame around it ends. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false">
+    <FrameLayout android:id="@+id/widget_room" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:stateListAnimator="@animator/widget_room">
+        <FrameLayout android:id="@+id/widget_side_a" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:stateListAnimator="@animator/widget_side_a_row">
+            <FrameLayout android:id="@+id/widget_side_b" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:stateListAnimator="@animator/widget_side_b_row">
+                <FrameLayout android:id="@+id/widget_nod_a" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:stateListAnimator="@animator/widget_nod_a_row">
+                    <FrameLayout android:id="@+id/widget_nod_b" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:stateListAnimator="@animator/widget_nod_b_row">
+                        <FrameLayout
+                            android:id="@android:id/background"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/widget_card"
+                            android:clipToOutline="true">
+                            <ImageView android:id="@+id/widget_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/widget_card" android:importantForAccessibility="no" />
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:weightSum="100">
+                                <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="20" />
+                                <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="80">
+                                    <!-- widget_strips_moving or _still goes in here (Widgets.kt) -->
+                                    <FrameLayout android:id="@+id/widget_wave" android:layout_width="match_parent" android:layout_height="match_parent" />
+                                </FrameLayout>
+                            </LinearLayout>
+                            <include layout="@layout/widget_row_content" />
+                        </FrameLayout>
+                    </FrameLayout>
+                </FrameLayout>
+            </FrameLayout>
         </FrameLayout>
-    </LinearLayout>
-    <include layout="@layout/widget_row_content" />
+    </FrameLayout>
 </FrameLayout>

@@ -126,33 +126,26 @@ class App {
     localStorage.setItem("sono.offlineNote", "closed");
   }
 
-  /** The Go offline button: offline mode, on the player. */
-  goOffline() {
-    this.screen = "listen";
-    return this.setOfflineMode(true);
-  }
-
-  /** Offline mode, from Settings or the button at the top. */
+  /** Offline mode, from Settings or the button at the top. Turning it on opens Library; the
+   *  backend pauses the music, or stops it (and says so) when the song isn't downloaded. */
   async setOfflineMode(on: boolean) {
     if (on === net.offlineMode) return;
     if (on) {
       this.offlineNote = true;
       localStorage.removeItem("sono.offlineNote");
-      // Strip online UIs immediately before the backend round-trip finishes.
-      net.offlineMode = true;
-      net.online = false;
+      // (net takes the online parts of the screen away at once. Don't set net.offlineMode here:
+      // then it would think it's done, and never tell the backend)
       this.updateCard = false;
       this.update = null;
       this.cipherFetching = null;
       this.cipherFetchError = null;
-      if (this.screen === "discover" || this.screen === "cipher") {
-        this.screen = skin.home;
-      }
+      this.fullscreenVis = false;
+      this.screen = "library";
     }
     const ok = await this.run(net.setOfflineMode(on).then(() => true));
     if (!ok) return;
     if (!on) this.say(net.online ? "Online again" : "Offline mode is off, but there's no internet right now");
-    else if (!skin.offlineButton) this.say("Offline mode is on"); // (otherwise the note says it)
+    else if (!skin.offlineButton && !this.toast) this.say("Offline mode is on"); // (otherwise the note says it, or that a song stopped)
   }
 
   /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */
