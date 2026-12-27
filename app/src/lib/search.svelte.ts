@@ -4,11 +4,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
+import { net } from "./net.svelte";
+import { skin } from "./skin.svelte";
+import { leavePlayer } from "./zoom";
+import { firstOf } from "./artists";
 import { webapi, searchDelay, mergeAlbums, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
 /** A page opened from the results: an artist's songs or an album's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -155,12 +159,43 @@ class Search {
     app.apply(api.playTracks(...this.alone(ids, i)));
   }
 
-  async openArtist(a: ArtistHit) {
+  /** An artist's name was tapped in the player: their page, or their songs in Library when
+   *  there's no internet (or no Discover). */
+  artistOf(name: string) {
+    if (!net.online || net.offlineMode || !skin.bar.tabs.includes("discover")) return this.inLibrary(name);
+    this.query = name;
+    sessionStorage.setItem("sono.discover.q", name);
+    if (this.started) this.run(false); // (otherwise Discover starts it when it opens)
+    this.openArtist({ name, art: null, songs: 0, plays: 0, followers: null, id: null }, true);
+    leavePlayer(() => (app.screen = "discover"));
+  }
+
+  /** Library, with only this artist's songs. */
+  inLibrary(name: string) {
+    app.librarySearch = name;
+    app.libraryTab = "songs";
+    leavePlayer(() => (app.screen = "library"));
+  }
+
+  /** Close an artist's or album's page: back to the results, or to the player it came from. */
+  closePage() {
+    const toPlayer = this.page?.kind === "artist" && this.page.fromPlayer;
+    this.page = null;
+    if (toPlayer) app.screen = "listen";
+  }
+
+  async openArtist(a: ArtistHit, fromPlayer = false) {
     this.remember({ kind: "artist", text: a.name, artist: a });
-    const page: Page = { kind: "artist", artist: a, tracks: null };
+    const page: Page = { kind: "artist", artist: a, tracks: null, fromPlayer };
     this.page = page;
-    const tracks = await webapi.artist(a.name, a.id).catch(() => null);
-    if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, tracks: tracks ?? [], failed: !tracks };
+    let who = a;
+    let tracks = await webapi.artist(a.name, a.id).catch(() => null);
+    // two artists written as one, and nobody goes by that name: the first of them
+    if (fromPlayer && tracks && !tracks.length && firstOf(a.name) !== a.name) {
+      who = { ...a, name: firstOf(a.name) };
+      tracks = await webapi.artist(who.name, null).catch(() => null);
+    }
+    if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks };
   }
 
   /** The search found some of the album's songs: get them all. One place's list shows at

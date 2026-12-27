@@ -66,6 +66,9 @@ class App {
   /** What Library is showing. */
   libraryTab = $state<"albums" | "songs" | "playlists" | "downloads">(skin.s.layout.library);
 
+  /** What Library should search for when it opens next (an artist tapped in the player). */
+  librarySearch = "";
+
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
 

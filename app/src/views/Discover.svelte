@@ -396,7 +396,7 @@
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .disc { padding-top: 18px; }
     .bar { flex-wrap: wrap; gap: 10px; padding: 0 16px 14px; }
-    .search { order: 3; flex: 1 1 100%; width: auto; }
+    .search { order: 3; flex: 1 1 100%; width: auto; box-sizing: border-box; min-width: 0; }
     .body { padding: 0 10px 18px; }
   }
 </style>
