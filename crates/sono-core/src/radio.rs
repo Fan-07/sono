@@ -63,7 +63,7 @@ pub fn station(v: &Value) -> Option<WebTrack> {
     let tags: Vec<String> = text("tags").split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && t.chars().count() <= 24).collect();
     let mut about: Vec<String> = tags.iter().take(2).cloned().collect();
     let country = text("country");
-    about.extend(Some(country.trim_start_matches("The ").replace("United States Of America", "United States")).filter(|c| !c.is_empty()));
+    about.extend(Some(country.trim_start_matches("The ").replace("United States Of America", "United States").replace("Republic Of Korea", "South Korea")).filter(|c| !c.is_empty()));
     Some(WebTrack {
         id: format!("radio:{id}"),
         source: "radio".into(),

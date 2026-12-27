@@ -60,7 +60,13 @@ nothing up: `web_complete` (what's being typed), `web_extras` (playlists, and lo
 the search asks for something long, see `ytm::wants_mix`) and `web_playlist` (a playlist's
 song names). Turning YouTube Music off in Discover's sources turns them off too. A long mix is
 a `WebTrack` with source `youtube` and no `stream`: it never goes in the queue, and
-`web.watch` decides what a tap does.
+`web.watch` plays it in YouTube's own embedded player (`YouTubePlayer.svelte`, `youtube.rs`).
+That player stays visible while it plays and its ads are left alone; that's YouTube's
+condition for using it.
+
+`web_lasting` finds free long mixes and radio stations (`radio.rs`). A station's stream is
+`radio:<address>`: it can be played, but `sources::resolve_url` refuses it, so nothing tries to
+download something that never ends. Long things play through `long.rs`.
 
 ## Search ranking
 

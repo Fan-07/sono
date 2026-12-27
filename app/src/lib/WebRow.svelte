@@ -33,7 +33,7 @@
     {:else if t.preview}
       <span class="src" title="Catalog metadata only — Sono looks for a full copy when played (30-second previews are disabled)"><span class="pv">Full lookup</span></span>
     {:else}
-      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{#if t.quality} · {t.quality}{/if}</span>
+      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{t.quality ? ` · ${t.quality}` : ""}</span>
     {/if}
     <span class="len">{isRadio(t) ? "Live" : t.duration ? fmt.time(t.duration) : ""}</span>
   </button>
