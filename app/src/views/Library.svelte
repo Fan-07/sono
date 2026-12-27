@@ -17,7 +17,7 @@
   import { dialogs, selection } from "../lib/selection.svelte";
   import { snug } from "../lib/fit";
   import { fly } from "svelte/transition";
-  import { spring } from "../lib/motion";
+  import { resting, spring } from "../lib/motion";
   import { zoomTo } from "../lib/zoom";
   import { pull } from "../lib/pull.svelte";
   import { closeOnBack } from "../lib/back.svelte";
@@ -69,10 +69,11 @@
   }
 
   // The first screenful of albums shows right away; the rest join in right after it.
-  let ready = $state(60);
+  // (as many as fit the window, so sliding in here isn't held up by covers nobody sees yet)
+  let ready = $state(Math.min(60, Math.ceil(innerWidth / 150) * Math.ceil(innerHeight / 200 + 1)));
   $effect(() => {
     if (ready >= albums.length) return;
-    const t = setTimeout(() => (ready += 120), 30);
+    const t = setTimeout(() => (ready += 60), resting() ? 450 : 50);
     return () => clearTimeout(t);
   });
 
