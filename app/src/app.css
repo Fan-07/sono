@@ -286,6 +286,10 @@ h1 {
   }
 }
 
+/* while a song plays, the beat moves these instead (lib/beat.ts) */
+:root[data-motion="max"][data-beat] :is(.brand .mark, .controls .play, .mini .play) { animation: none; }
+.listen .title { transform-origin: 0 60%; }
+
 /* no movement: asked for in the system's settings, or in Themes → Animations → Off */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
