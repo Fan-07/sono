@@ -153,6 +153,7 @@ fn took_over(app: &AppHandle, p: &Pair) {
         crate::history::record_play(&app, &item);
         state::spawn_scan(&app, item.path);
         crate::web::prefetch_next(&app);
+        crate::similar::top_up(&app);
     });
 }
 

@@ -177,6 +177,13 @@ pub fn read_track(path: &Path) -> Track {
     }
 }
 
+/// The genre written in a file.
+pub fn genre(path: &Path) -> Option<String> {
+    let tagged = lofty::read_from_path(path).ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    tag.genre().map(|g| g.trim().to_string()).filter(|g| !g.is_empty())
+}
+
 /// What to change in a song's tags. `None` leaves that one as it is.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

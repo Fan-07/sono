@@ -497,6 +497,23 @@ fn play_item(st: &AppState, web: &WebState, t: &WebTrack) -> QItem {
     }
 }
 
+/// A song Sono picked by itself, as something that can play: your own file of it, or its full
+/// copy (looked for now if need be). `None`: there isn't one.
+pub(crate) fn ready_to_play(app: &AppHandle, t: &WebTrack) -> Option<QItem> {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let item = play_item(&st, &web, t);
+    if item.url.is_none() || item.id != t.id {
+        return Some(item);
+    }
+    let keys = web.keys.lock().unwrap().clone();
+    full_version(&web, t, &keys).map(|full| web_qitem(&web, &full))
+}
+
+/// The same for one of your own songs.
+pub(crate) fn own_song(t: library::Track) -> QItem {
+    local_qitem(t)
+}
+
 /// Whether there's a copy of this song here. A song that began as a preview is saved as the
 /// full copy found for it, under that copy's name.
 fn plays_offline(web: &WebState, t: &WebTrack) -> bool {

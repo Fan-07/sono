@@ -58,7 +58,7 @@ const status: Status = {
   // &long=1: a song with a very long name and artist, to check nothing gets cut off
   track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
-  index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
+  index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4), similar_from: 1,
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
 // &web=1: the song playing is an online one (&web=keep: its artist only allows streaming)
@@ -182,6 +182,8 @@ mockIPC(
       case "library_delete_own": return library;
       case "cover": if (q.get("nocovers") || a.albumId === "web:artist:nameless") return null; return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
+      case "set_similar": status.similar_from = a.on ? 1 : null; return status;
+      case "play_different": return new Promise((ok) => setTimeout(() => ok(Object.assign(status, { track: { ...library.tracks[6] } })), Number(q.get("find") ?? 900)));
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       case "lyrics_get": if (q.get("nolyrics")) return null; return {
         plain: "", instrumental: false, source: "LRCLIB",

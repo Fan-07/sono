@@ -131,6 +131,13 @@
         <button aria-pressed={!app.blend} onclick={() => app.setBlend(false)}>Off</button>
       </div>
     </div>
+    <div class="row">
+      <span>Keep playing similar songs<br /><span class="faint small">When what you picked ends, songs {standalone ? "from your library " : ""}that go with the last one follow. Playlists and albums keep their own order.</span></span>
+      <div class="seg" role="group" aria-label="Keep playing similar songs">
+        <button aria-pressed={app.similar} onclick={() => app.setSimilar(true)}>On</button>
+        <button aria-pressed={!app.similar} onclick={() => app.setSimilar(false)}>Off</button>
+      </div>
+    </div>
   </div>
 
   {#if !standalone}

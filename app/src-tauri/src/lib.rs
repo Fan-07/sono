@@ -15,6 +15,7 @@ mod opened;
 mod phone;
 mod phone_media;
 mod phone_music;
+mod similar;
 mod sleep;
 mod state;
 mod transfer;
@@ -105,6 +106,8 @@ pub fn run() {
             commands::set_visuals,
             commands::set_volume,
             blend::set_blend,
+            similar::set_similar,
+            similar::play_different,
             sleep::sleep_set,
             sleep::sleep_get,
             commands::set_speed,
