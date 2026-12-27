@@ -312,7 +312,8 @@ mod tests {
     use super::*;
 
     fn item(id: &str) -> QItem {
-        QItem { id: id.into(), path: format!("{id}.mp3").into(), title: id.into(), artist: String::new(), album: String::new(), album_id: String::new(), duration: 1.0, url: None, art: None }
+        let v = serde_json::json!({ "id": id, "path": format!("{id}.mp3"), "title": id, "artist": "", "album": "", "album_id": "", "duration": 1.0 });
+        serde_json::from_value(v).unwrap()
     }
 
     fn queue(n: usize) -> Queue {

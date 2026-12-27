@@ -305,13 +305,13 @@
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
+    .top { gap: 0; } /* room for every button on a narrow phone */
     .title { font-size: 28px; }
     /* long names get smaller letters instead of pushing the buttons off the screen */
     .title.long { font-size: 22px; }
     .title.longer { font-size: 18px; }
     .stage { min-height: 90px; padding: 0; }
     .stage.bleed { margin: 0 -16px; }
-    .top { gap: 0; } /* room for every button on a narrow phone */
     .now { gap: 14px; }
     /* over the whole player: the buttons at the top would peek out above it */
     .queue { width: auto; left: 8px; right: 8px; top: 8px; bottom: 8px; }
