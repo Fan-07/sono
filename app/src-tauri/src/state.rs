@@ -1,6 +1,6 @@
 //! Shared state and the background "ticker" that feeds the visualizer and advances the queue.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -148,6 +148,21 @@ impl Queue {
         self.order = (0..keep.len()).collect();
         self.items = keep;
         self.at = self.at.min(self.items.len().saturating_sub(1));
+    }
+
+    /// Leave the current song for the next one after it that's in `here` (by id). With none
+    /// left that can play, the queue empties.
+    pub fn skip_to_one_of(&mut self, here: &HashSet<String>) {
+        let next = (self.at + 1..self.order.len()).find(|&i| self.order.get(i).and_then(|&i| self.items.get(i)).is_some_and(|i| here.contains(&i.id)));
+        match next {
+            Some(i) => self.at = i,
+            None => {
+                self.items.clear();
+                self.order.clear();
+                self.similar.clear();
+                self.at = 0;
+            }
+        }
     }
 
     /// What plays when the current track runs out on its own.
@@ -439,6 +454,46 @@ pub fn unhush(app: &AppHandle, ticket: u64) {
     if st.starts.if_current(ticket, || settled(&st)).is_some() {
         let _ = app.emit("sono://status", status(&st));
     }
+}
+
+/// Offline mode was just turned on: the music pauses, and Play carries on from there. A song
+/// that isn't on this device for good is stopped instead (even if some of it is still in the
+/// cache), and the next one in the queue that is waits in its place. Returns the title of the
+/// song that had to stop.
+pub fn leave_online(app: &AppHandle) -> Option<String> {
+    let st = app.state::<AppState>();
+    // (also calls off a song that's on its way)
+    let ticket = st.starts.begin();
+    let web = app.state::<crate::web::WebState>();
+    let picked = st.coming.lock().unwrap().as_ref().and_then(|c| c.first().cloned()).filter(|i| !crate::web::here_for_good(&web, i));
+    let queued: Vec<QItem> = {
+        let q = st.queue.lock().unwrap();
+        q.order.iter().skip(q.at).filter_map(|&i| q.items.get(i).cloned()).collect()
+    };
+    let here: HashSet<String> = queued.into_iter().filter(|i| crate::web::here_for_good(&web, i)).map(|i| i.id).collect();
+    let stopped = st.starts.if_current(ticket, || {
+        // the queue is already on a song that's still opening: the player holds the one before it
+        let opening = st.loading.load(Ordering::Relaxed) && st.coming.lock().unwrap().is_none();
+        settled(&st);
+        let engine = st.engine_if_open();
+        let mut q = st.queue.lock().unwrap();
+        let gone = q.current().filter(|i| !here.contains(&i.id)).map(|i| i.title.clone());
+        if let Some(e) = engine {
+            if gone.is_some() || opening {
+                e.silence();
+                e.unload();
+            } else {
+                e.pause();
+            }
+        }
+        if gone.is_some() {
+            q.skip_to_one_of(&here);
+        }
+        gone
+    })?;
+    save_session(&st); // (or the next start would bring the stopped song back)
+    let _ = app.emit("sono://status", status(&st));
+    picked.map(|i| i.title).or(stopped)
 }
 
 /// Nothing is on its way any more: the queue's own song shows again.
@@ -1164,6 +1219,22 @@ mod tests {
         empty.add(extra(&["x", "y"]), true);
         assert_eq!(ids(&empty), ["x", "y"]);
         assert_eq!(empty.at, 0);
+    }
+
+    #[test]
+    fn a_song_that_cant_play_offline_makes_way_for_one_that_can() {
+        let here = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let mut q = queue(5);
+        q.at = 1;
+        q.skip_to_one_of(&here(&["0", "3", "4"]));
+        assert_eq!(q.current().unwrap().id, "3");
+        assert_eq!(ids(&q), ["0", "1", "2", "3", "4"], "nothing leaves the queue");
+
+        q.skip_to_one_of(&here(&["0"]));
+        assert!(q.current().is_none(), "only songs further on count");
+        assert!(q.items.is_empty() && q.at == 0);
+        q.skip_to_one_of(&here(&[]));
+        assert!(q.current().is_none());
     }
 
     #[test]

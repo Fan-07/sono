@@ -11,7 +11,7 @@
   {#if net.offlineMode}
     <button class="btn tonal small online" onclick={() => app.setOfflineMode(false)} title="Offline mode is on. Tap to use the internet again."><Icon name="globe" size={16} />Go online</button>
   {:else}
-    <button class="icon-btn" onclick={() => app.goOffline()} aria-label="Go offline" title="Go offline"><Icon name="offline" /></button>
+    <button class="icon-btn" onclick={() => app.setOfflineMode(true)} aria-label="Go offline" title="Go offline"><Icon name="offline" /></button>
   {/if}
 {/if}
 

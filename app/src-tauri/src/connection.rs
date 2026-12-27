@@ -58,6 +58,7 @@ pub fn offline_mode_get() -> bool {
 /// Turn offline mode on or off, and remember it.
 #[tauri::command]
 pub async fn offline_mode_set(app: AppHandle, on: bool) -> Result<bool, Fail> {
+    let newly = on && !offline_mode();
     if on {
         // Strictly cut off the internet right away, before even waiting for the blocking pool or disk.
         sono_core::net::set_blocked(true);
@@ -67,6 +68,9 @@ pub async fn offline_mode_set(app: AppHandle, on: bool) -> Result<bool, Fail> {
             web.abort_online_work();
         }
         let _ = app.emit("sono://online", false);
+    }
+    if newly && let Some(title) = crate::state::leave_online(&app) {
+        let _ = app.emit("sono://toast", format!("You're offline, and “{title}” isn't in your downloads, so it stopped."));
     }
     blocking(move || {
         let data = app.path().app_data_dir().map_err(|e| crate::commands::fail(e.to_string()))?;
