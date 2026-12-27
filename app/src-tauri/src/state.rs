@@ -12,6 +12,7 @@ use sono_core::audio::Audio;
 use sono_core::dsp::{BandMapper, Smoother};
 use sono_core::engine::{Engine, Prepared};
 use sono_core::library::Library;
+use sono_core::long;
 use sono_core::stego::Found;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -332,6 +333,10 @@ fn modified_secs(path: &std::path::Path) -> u64 {
     modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
+/// Songs longer than this (seconds) aren't looked through for hidden messages by themselves:
+/// that takes unpacking all of it.
+const SCAN_UP_TO: f64 = 40.0 * 60.0;
+
 /// Check, in the background, whether the song now playing carries a hidden message; the
 /// Listen screen shows a hint if it does. Waits a moment first so skipping through songs
 /// doesn't start a scan for each.
@@ -460,6 +465,25 @@ pub fn unhush(app: &AppHandle, ticket: u64) {
     }
 }
 
+/// Pause, and call off a song that's still on its way.
+pub fn hold(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let ticket = st.starts.begin();
+    st.starts.if_current(ticket, || {
+        // the queue is already on a song that's still opening: the player holds the one before
+        // it. Without that one, Play starts the right song
+        let opening = st.loading.load(Ordering::Relaxed) && st.coming.lock().unwrap().is_none();
+        settled(&st);
+        if let Some(e) = st.engine_if_open() {
+            e.silence();
+            if opening {
+                e.unload();
+            }
+        }
+    });
+    let _ = app.emit("sono://status", status(&st));
+}
+
 /// Offline mode was just turned on: the music pauses, and Play carries on from there. A song
 /// that isn't on this device for good is stopped instead (even if some of it is still in the
 /// cache), and the next one in the queue that is waits in its place. Returns the title of the
@@ -514,6 +538,47 @@ fn open_file(app: &AppHandle, engine: &Engine, path: &std::path::Path, expected:
     open_quick(engine, path, expected, move || {
         // the time bar can show the exact length now
         let _ = app.emit("sono://status", status(&app.state::<AppState>()));
+    })
+}
+
+/// A radio station.
+pub fn is_live(i: &QItem) -> bool {
+    i.url.as_deref().is_some_and(long::is_live)
+}
+
+/// Too long to keep in memory whole: it's played a stretch at a time instead.
+pub fn is_long(i: &QItem) -> bool {
+    is_live(i) || i.duration >= long::LONG
+}
+
+/// Open something long, from its file if it's here, else straight from where it is online
+/// (none of it is kept). None: it's not long, or only plays once it has been downloaded.
+fn open_long(engine: &Engine, i: &QItem) -> Option<Result<Prepared, String>> {
+    let here = i.path.is_file();
+    let url = i.url.clone().filter(|u| !u.starts_with(sono_core::ytm::STREAM_PREFIX));
+    if !is_long(i) || !(here || url.is_some()) {
+        return None;
+    }
+    let live = is_live(i);
+    let (prepared, feed) = engine.stream_long(i.duration, live);
+    let (tell, ready) = std::sync::mpsc::channel();
+    let path = i.path.clone();
+    let spawned = std::thread::Builder::new().name("sono-long".into()).spawn(move || {
+        let open = || match &url {
+            Some(u) if !here => sono_core::online::open_long(u),
+            _ => long::file(&path),
+        };
+        long::feed(feed, live, open, |r| drop(tell.send(r)));
+    });
+    if let Err(e) = spawned {
+        return Some(Err(e.to_string()));
+    }
+    Some(match ready.recv_timeout(Duration::from_secs(45)) {
+        Ok(r) => r.map(|()| prepared),
+        Err(_) => {
+            prepared.abandon();
+            Err("that took too long to start".into())
+        }
     })
 }
 
@@ -598,7 +663,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         if !current() {
             return Ok(()); // something newer was picked while the last try failed
         }
-        let (path, url, title, artist, expected) = {
+        let item = {
             let mut q = st.queue.lock().unwrap();
             if at >= q.order.len() {
                 drop(q);
@@ -606,13 +671,14 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             }
             q.at = at;
             match q.current() {
-                Some(i) => (i.path.clone(), i.url.clone(), i.title.clone(), i.artist.clone(), i.duration),
+                Some(i) => i.clone(),
                 None => {
                     drop(q);
                     return give_up(last_err, offline_skips);
                 }
             }
         };
+        let QItem { path, url, title, artist, duration: expected, .. } = item.clone();
         // an online song that isn't saved yet, while offline: don't even try
         let needs_web = url.is_some() && !path.exists();
         if needs_web && !crate::connection::is_online() {
@@ -635,8 +701,9 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         let _ = app.emit("sono://status", status(&st));
         // online songs not in the cache yet start playing as they download (and land in
         // the cache as they go); YouTube Music tracks download cleanly via ytm + JioSaavn fallback
-        let prepared = match url.as_deref() {
-            Some(u) if !path.exists() && !u.starts_with(sono_core::ytm::STREAM_PREFIX) => crate::web::stream(app, &engine, &path, u, expected),
+        let prepared = match (open_long(&engine, &item), url.as_deref()) {
+            (Some(p), _) => p,
+            (None, Some(u)) if !path.exists() && !u.starts_with(sono_core::ytm::STREAM_PREFIX) => crate::web::stream(app, &engine, &path, u, expected),
             _ => crate::web::fetch_with_meta(&path, url.as_deref(), Some(&title), Some(&artist), expected)
                 .and_then(|_| open_file(app, &engine, &path, expected)),
         };
@@ -675,7 +742,11 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 if let Some(item) = st.queue.lock().unwrap().current().cloned() {
                     crate::history::record_play(app, &item);
                 }
-                spawn_scan(app, path);
+                if is_live(&item) {
+                    std::thread::spawn(move || sono_core::radio::played(&item.id));
+                } else if expected < SCAN_UP_TO {
+                    spawn_scan(app, path);
+                }
                 crate::web::prefetch_next(app);
                 crate::similar::top_up(app);
                 if offline_skips > 0 {
@@ -689,7 +760,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                     offline_skips += 1;
                 } else {
                     last_err = e;
-                    let _ = app.emit("sono://toast", format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                    let _ = app.emit("sono://toast", if is_live(&item) { format!("{title} isn't on the air right now") } else { format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()) });
                 }
                 at += 1;
             }
@@ -734,9 +805,9 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
     };
     engine.set_volume(volume);
     engine.set_speed(speed);
-    let path = st.queue.lock().unwrap().current().map(|i| i.path.clone());
-    if let Some(path) = path
-        && let Ok(p) = engine.prepare(&path)
+    let item = st.queue.lock().unwrap().current().cloned();
+    if let Some(item) = item
+        && let Ok(p) = open_long(&engine, &item).unwrap_or_else(|| engine.prepare(&item.path).map_err(|e| e.to_string()))
     {
         st.starts.if_current(ticket, || {
             engine.load(p, true);
@@ -875,7 +946,7 @@ pub fn restore_session(app: &AppHandle) {
     };
     let mut queue = session.queue;
     queue.sanitize();
-    let Some(path) = queue.current().map(|i| i.path.clone()) else { return };
+    let Some(item) = queue.current().cloned() else { return };
     *st.queue.lock().unwrap() = queue;
     let _ = app.emit("sono://status", status(&st));
 
@@ -885,7 +956,9 @@ pub fn restore_session(app: &AppHandle) {
         // read first: a song picked while the sound device opens must win
         let ticket = st.starts.latest();
         let Ok(engine) = st.engine() else { return };
-        let Ok(prepared) = engine.prepare(&path) else { return };
+        // (nothing goes online by itself: Play does)
+        let here = QItem { url: None, ..item };
+        let Ok(prepared) = open_long(&engine, &here).unwrap_or_else(|| engine.prepare(&here.path).map_err(|e| e.to_string())) else { return };
         // if a song was picked while this one decoded, that one wins
         let loaded = st.starts.if_current(ticket, || {
             engine.load(prepared, false);
@@ -895,7 +968,9 @@ pub fn restore_session(app: &AppHandle) {
             return;
         }
         let _ = app.emit("sono://status", status(&st));
-        spawn_scan(&app, path);
+        if here.duration < SCAN_UP_TO {
+            spawn_scan(&app, here.path);
+        }
     });
 }
 

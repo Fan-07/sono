@@ -54,7 +54,8 @@ fn pair(q: &Queue, ticket: u64) -> Option<(Pair, QItem, bool)> {
     }
     let now = q.current()?;
     let next_at = q.after_end()?;
-    let next = q.order.get(next_at).and_then(|&i| q.items.get(i))?;
+    // (something long is never here whole, and blending takes two whole songs)
+    let next = q.order.get(next_at).and_then(|&i| q.items.get(i)).filter(|i| !state::is_long(i))?;
     let album = !q.shuffle && next_at == q.at + 1 && !now.album.is_empty() && now.album_id == next.album_id;
     Some((Pair { ticket, at: q.at, now: now.id.clone(), next_at, next: next.id.clone() }, next.clone(), album))
 }

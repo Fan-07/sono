@@ -538,6 +538,8 @@ fn source_name(s: &str) -> &str {
         "jamendo" => "Jamendo",
         "openverse" => "Openverse",
         "ccmixter" => "ccMixter",
+        "radio" => "Live radio",
+        "youtube" => "YouTube",
         "deezer" | "itunes" | "musicbrainz" | "discogs" => "Catalog",
         other => other,
     }
@@ -692,7 +694,8 @@ pub fn prefetch_next(app: &AppHandle) {
         q.next_index().and_then(|i| q.order.get(i)).and_then(|&i| q.items.get(i)).cloned()
     };
     // (no point trying while offline; it's fetched when it's played, if the internet's back)
-    if let Some(item) = next.filter(|i| i.url.is_some() && !i.path.exists() && crate::connection::is_online()) {
+    // (something long isn't downloaded ahead: it plays as it comes, see `state::open_long`)
+    if let Some(item) = next.filter(|i| i.url.is_some() && !crate::state::is_long(i) && !i.path.exists() && crate::connection::is_online()) {
         std::thread::spawn(move || {
             let _ = fetch_with_meta(&item.path, item.url.as_deref(), Some(&item.title), Some(&item.artist), item.duration);
         });
@@ -746,6 +749,8 @@ pub fn cover(app: &AppHandle, album_id: &str) -> Option<Option<String>> {
     }
     let (title, artist, album) = match id.strip_prefix("artist:") {
         Some(name) => (String::new(), web.seen_names.lock().unwrap().get(id).map_or_else(|| name.to_string(), |n| n.1.clone()), String::new()),
+        // (a radio station isn't a song some catalog would know)
+        None if id.starts_with("radio:") => Default::default(),
         None => song_names(app, &web, id).unwrap_or_default(),
     };
     if (!title.is_empty() || !artist.is_empty())
@@ -1204,6 +1209,38 @@ pub async fn web_extras(app: AppHandle, query: String) -> Res<Extras> {
         }
         drop(seen);
         Ok(Extras { playlists, mixes })
+    })
+    .await
+}
+
+/// Things to leave on: free mixes that play in Sono itself, and radio stations.
+#[derive(Serialize, Default)]
+pub struct Lasting {
+    pub mixes: Vec<WebTrack>,
+    pub stations: Vec<WebTrack>,
+}
+
+/// Free long mixes and radio stations for a search (mixes only when it asks for something
+/// long, or with `always`: a mood's page wants them either way). With no words: the stations
+/// people listen to most.
+#[tauri::command]
+pub async fn web_lasting(app: AppHandle, query: String, always: bool) -> Res<Lasting> {
+    blocking(move || {
+        use sono_core::radio;
+        if query.trim().is_empty() {
+            let stations = radio::popular(24).map_err(fail)?;
+            remember_art_of(&app, &stations);
+            return Ok(Lasting { mixes: Vec::new(), stations });
+        }
+        // one of them failing leaves the other
+        let l = std::thread::scope(|s| {
+            let stations = s.spawn(|| radio::stations(&query, 12).unwrap_or_default());
+            let mixes = if always || sono_core::ytm::wants_mix(&query) { radio::mixes(&query, 12).unwrap_or_default() } else { Vec::new() };
+            Lasting { mixes, stations: stations.join().unwrap_or_default() }
+        });
+        remember_art_of(&app, &l.mixes);
+        remember_art_of(&app, &l.stations);
+        Ok(l)
     })
     .await
 }
@@ -1883,7 +1920,7 @@ pub struct OfflineProgress {
 /// The online songs of a playlist (each once), previews included.
 fn web_songs(p: &Playlist) -> Vec<WebTrack> {
     let mut seen = HashSet::new();
-    p.items.iter().filter(|i| i.local.is_none()).filter_map(|i| i.web.clone()).filter(|t| seen.insert(t.id.clone())).collect()
+    p.items.iter().filter(|i| i.local.is_none()).filter_map(|i| i.web.clone()).filter(|t| t.source != "radio" && seen.insert(t.id.clone())).collect()
 }
 
 /// The song that actually gets downloaded for `t`: the full copy found for a preview.

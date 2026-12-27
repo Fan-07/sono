@@ -55,7 +55,7 @@ impl Queue {
     /// Whether this queue has (almost) run out of what was picked for it.
     fn wants_more(&self, fewer_than: usize) -> bool {
         let left = self.order.len().saturating_sub(self.at + 1);
-        self.repeat == Repeat::Off && self.current().is_some() && left < fewer_than && self.upcoming_ids().all(|id| self.similar.contains(id))
+        self.repeat == Repeat::Off && self.current().is_some_and(|i| !state::is_live(i)) && left < fewer_than && self.upcoming_ids().all(|id| self.similar.contains(id))
     }
 
     fn add_similar(&mut self, item: QItem) {

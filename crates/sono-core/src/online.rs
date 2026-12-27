@@ -79,7 +79,7 @@ pub struct Keys {
     pub tidal_url: Option<String>,
 }
 
-const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
+pub(crate) const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
 /// Audius answers at a main address and at its "discovery" nodes; the first that works is
 /// used for the rest of the session.
 const AUDIUS_HOSTS: &[&str] = &["https://api.audius.co/v1", "https://discoveryprovider.audius.co/v1", "https://discoveryprovider2.audius.co/v1"];
@@ -156,6 +156,11 @@ pub fn download_with_meta(url: &str, title: Option<&str>, artist: Option<&str>, 
         return Err("couldn't download that song".into());
     }
     std::fs::rename(&tmp, to).map_err(|e| format!("couldn't save the song ({e})"))
+}
+
+/// Something long that's online, to be read a part at a time (see `long`).
+pub fn open_long(url: &str) -> Result<crate::long::Source, String> {
+    crate::long::web(url, UA)
 }
 
 /// Start fetching a song and read it as it arrives (see `net::open`).
@@ -487,6 +492,13 @@ pub fn archive_search(query: &str, items: usize, per_item: usize) -> Result<Vec<
     }
     let q = words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" AND ");
     Ok(archive_open(&archive_items(&q, items)?, query, per_item))
+}
+
+/// Long recordings on the Internet Archive about these words: netlabel mixes, whole sets.
+pub fn archive_long(words: &[String], items: usize) -> Result<Vec<WebTrack>, String> {
+    let q = words.iter().map(|w| format!("\"{}\"", w.replace('"', ""))).collect::<Vec<_>>().join(" AND ");
+    let found = archive_items(&format!("({q}) AND NOT collection:(librivoxaudio OR audio_bookspoetry OR podcasts OR audio_religion)"), items)?;
+    Ok(archive_open(&found, "", usize::MAX).into_iter().filter(|t| t.duration >= crate::long::LONG).collect())
 }
 
 /// One artist's albums and concerts on the Internet Archive, most downloaded first, with

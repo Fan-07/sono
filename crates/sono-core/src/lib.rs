@@ -8,6 +8,7 @@ pub mod dsp;
 pub mod font;
 pub mod stego;
 pub mod update;
+pub mod radio;
 pub mod reach;
 
 #[derive(thiserror::Error, Debug)]

@@ -426,7 +426,7 @@ object NowPlaying {
       .putString(MediaMetadata.METADATA_KEY_TITLE, current.title)
       .putString(MediaMetadata.METADATA_KEY_ARTIST, current.artist ?: "")
       .putString(MediaMetadata.METADATA_KEY_ALBUM, current.album ?: "")
-      .putLong(MediaMetadata.METADATA_KEY_DURATION, (current.duration * 1000).toLong())
+      .putLong(MediaMetadata.METADATA_KEY_DURATION, if (current.duration > 0) (current.duration * 1000).toLong() else -1L) // (-1: radio, no length)
     shownArt?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
     return meta.build()
   }

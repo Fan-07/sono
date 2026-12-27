@@ -499,6 +499,13 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
     Ok(s)
 }
 
+/// Quiet, whatever is playing or on its way: something else is about to be heard (a video).
+#[tauri::command]
+pub fn pause(app: AppHandle) -> Status {
+    state::hold(&app);
+    state::status(&app.state::<AppState>())
+}
+
 /// Skip to the next track (wrapping round unless repeat is off). Shared with the media keys.
 pub fn go_next(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
