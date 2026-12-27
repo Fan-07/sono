@@ -290,6 +290,9 @@ mockIPC(
       case "web_artist": return webTracks.filter((t) => t.artist === a.name);
       case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];
+      case "web_complete": { const s = String(a.input).toLowerCase().trim(); return new Promise((r) => setTimeout(() => r([s, s + " live", s + " acoustic", s + " slowed", s + " lyrics", s + " remix"]), 80)); }
+      case "web_extras": return { playlists: ["Rainy window", "Late trams", "Slow mornings with coffee and rain"].map((title, i) => ({ id: "PL" + i, title, by: ["Mira", "Ostrava", "Kalua"][i], art: "x" })), mixes: /mix|sleep|hour|lofi/.test(a.query) ? [{ ...webTracks[0], id: "youtube:abc", source: "youtube", title: "3 hours of chill lofi for deep sleep", artist: "Rooftop Radio", duration: 10955, stream: "", downloadable: false, page: "https://www.youtube.com/watch?v=abc" }] : [] };
+      case "web_playlist": return webTracks.map((t) => ({ title: t.title, artist: t.artist, duration: t.duration }));
       case "search_history": case "search_history_add": case "search_history_remove": case "search_history_clear": {
         mockHistory = cmd === "search_history_clear" ? [] : cmd === "search_history_add" ? [a.entry, ...mockHistory.filter((e) => e.text !== a.entry.text)]
           : cmd === "search_history_remove" ? mockHistory.filter((e) => e.text !== a.entry.text) : mockHistory;

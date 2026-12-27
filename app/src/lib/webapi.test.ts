@@ -112,3 +112,11 @@ describe("a playlist's old pictures", () => {
     expect(otherPictures("mine", ["mine", "spotify", null, "spotify"])).toEqual(["spotify"]);
   });
 });
+
+import { worthSuggesting } from "./webapi";
+describe("suggestions", () => {
+  it("leaves out what's typed already and repeats", () => {
+    expect(worthSuggesting("Blinding Lights", ["blinding lights", "blinding lights live", "Blinding Lights Live!", "blinding light"])).toEqual(["blinding lights live", "blinding light"]);
+    expect(worthSuggesting("a", ["ab", "ac", "ad"], 2)).toEqual(["ab", "ac"]);
+  });
+});

@@ -65,6 +65,10 @@ pub struct WebTrack {
     /// True once a full-copy lookup actually ran and found nothing (so UI can dim it honestly).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// How many places put this song first for the search that's running. What a place puts
+    /// first can be right without sharing a word with the search: a line of the lyrics.
+    #[serde(skip)]
+    pub firsts: u8,
 }
 
 /// Keys and optional server addresses for sources that support them.
@@ -788,7 +792,13 @@ pub fn search_live(query: &str, sources: &Sources, keys: &Keys, mut on_update: i
             partial.pending.remove(p);
         }
         match r {
-            Ok((tracks, artists)) => {
+            Ok((mut tracks, artists)) => {
+                // (Sono's own database passes on Deezer's order, so it isn't a second opinion)
+                if (i == 0 || name == "YouTube Music")
+                    && let Some(t) = tracks.first_mut()
+                {
+                    t.firsts = 1;
+                }
                 lists[i] = Some(tracks);
                 partial.artists.extend(artists);
             }
