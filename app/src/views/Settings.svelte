@@ -131,7 +131,7 @@
     <h2>Internet</h2>
     <div class="row">
       <span>Offline mode<br /><span class="faint small">Sono never goes online: no searching, streaming, lyrics or update checks. Your own and downloaded songs play as always.</span></span>
-      <div class="seg" role="group" aria-label="Offline mode">
+      <div class="seg onoff" role="group" aria-label="Offline mode">
         <button aria-pressed={net.offlineMode} onclick={() => app.setOfflineMode(true)}>On</button>
         <button aria-pressed={!net.offlineMode} onclick={() => app.setOfflineMode(false)}>Off</button>
       </div>
@@ -305,6 +305,10 @@ sono graph song.sono.wav</code></pre>
 </section>
 
 <style>
+  /* offline mode: green when it's on, red when it's off (the same in every theme) */
+  .onoff button[aria-pressed="true"] { color: #fff; }
+  .onoff button::before { background: #1a7f37; }
+  .onoff button:last-child::before { background: #cf222e; }
   .settings { height: 100%; padding: 28px 36px 36px; }
   .row > .seg, .row > .btn { flex: none; }
   .widgets { margin-top: 12px; }
