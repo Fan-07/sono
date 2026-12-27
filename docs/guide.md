@@ -18,6 +18,8 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 **Player controls:** drag along the progress bar (or the visualizer) to jump around, change the speed anywhere from 0.1× to 10× (like a record player, so the pitch moves with it), and the volume pops out of the mini player on every screen. Swipe left-to-right on the right half of the screen to go back a step. The visualizer auto-adjusts to any screen size. Press **F**, or the button at the top right of Listen, for a fullscreen visualizer. The moon next to the speed sets a **sleep timer**: the music fades out and pauses after 5 minutes to 1.5 hours, or when the song ends.
 
+**What plays next:** a playlist or an album plays in its own order. When it ends, or after a single song you picked from search, Sono carries on with songs that go with the last one: the same kind of music, by that artist and artists like them. They're under *Similar songs* in Up next, and you can turn this off in Settings → Playback. Offline, they come from your own library (by artist, and by the genre in the files). Bored of it all? The **dice** at the top of Listen jumps to another kind of music altogether; Previous takes you back.
+
 **Between songs:** when a song ends, the next one comes in the way that suits the two: under a fade-out, on the beat when the tempos match, right after a clean ending, or untouched when an album's music runs on. A song you pick yourself starts at once. **Settings → Playback** turns it off.
 
 ## Offline mode

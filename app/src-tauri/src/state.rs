@@ -346,11 +346,11 @@ pub fn status(st: &AppState) -> Status {
         speed: e.as_ref().map_or(1.0, |e| e.speed()),
         shuffle: q.shuffle,
         repeat: q.repeat,
+        similar_from: q.similar_from(),
         index: q.at,
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
         up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
-        similar_from: q.similar_from(),
         hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
     }
 }

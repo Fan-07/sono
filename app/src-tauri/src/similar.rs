@@ -162,7 +162,7 @@ impl Pick {
     /// As something the player can play, if it can be.
     fn ready(self, app: &AppHandle) -> Option<QItem> {
         match self {
-            Pick::Yours(t) => Some(crate::web::local_qitem(t)),
+            Pick::Yours(t) => Some(crate::web::own_song(t)),
             Pick::Online(t) => crate::web::ready_to_play(app, &t),
         }
     }

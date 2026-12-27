@@ -85,11 +85,6 @@
     {#if away}
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
-    {#if t && skin.has("different")}
-      <button class="icon-btn" class:finding={app.finding} disabled={app.finding} onclick={() => app.playDifferent()} aria-label="Play something different" title="Something different: another genre, another artist">
-        <Icon name="dice" />
-      </button>
-    {/if}
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
     {#if t && canLyrics}
       <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
@@ -100,6 +95,11 @@
     <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
       <Icon name="expand" />
     </button>
+    {/if}
+    {#if t && skin.has("different")}
+      <button class="icon-btn" class:finding={app.finding} disabled={app.finding} onclick={() => app.playDifferent()} aria-label="Play something different" title="Something different: another genre, another artist">
+        <Icon name="dice" />
+      </button>
     {/if}
     {#if t && skin.has("queue")}
       <!-- speed lives in the queue; when it isn't normal the button says so -->
@@ -311,6 +311,7 @@
     .title.longer { font-size: 18px; }
     .stage { min-height: 90px; padding: 0; }
     .stage.bleed { margin: 0 -16px; }
+    .top { gap: 0; } /* room for every button on a narrow phone */
     .now { gap: 14px; }
     /* over the whole player: the buttons at the top would peek out above it */
     .queue { width: auto; left: 8px; right: 8px; top: 8px; bottom: 8px; }

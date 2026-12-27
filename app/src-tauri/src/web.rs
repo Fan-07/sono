@@ -468,7 +468,7 @@ fn mark_mine(st: &AppState, tracks: &mut [WebTrack]) {
     }
 }
 
-pub(crate) fn local_qitem(t: library::Track) -> QItem {
+fn local_qitem(t: library::Track) -> QItem {
     QItem { id: t.id, path: t.path, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration: t.duration, url: None, art: None }
 }
 
@@ -497,6 +497,11 @@ pub(crate) fn ready_to_play(app: &AppHandle, t: &WebTrack) -> Option<QItem> {
     }
     let keys = web.keys.lock().unwrap().clone();
     full_version(&web, t, &keys).map(|full| web_qitem(&web, &full))
+}
+
+/// The same for one of your own songs.
+pub(crate) fn own_song(t: library::Track) -> QItem {
+    local_qitem(t)
 }
 
 /// Whether there's a copy of this song here. A song that began as a preview is saved as the
