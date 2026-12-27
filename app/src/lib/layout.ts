@@ -67,6 +67,7 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
       { id: "next", label: "Next", icon: "next" },
       { id: "repeat", label: "Repeat", icon: "repeat" },
       { id: "volume", label: "Volume", icon: "volume" },
+      { id: "different", label: "Something different", icon: "dice" },
       { id: "sleep", label: "Sleep timer", icon: "moon" },
       { id: "lyrics", label: "Lyrics", icon: "lyrics" },
       { id: "fullscreen", label: "Fullscreen", icon: "expand" },

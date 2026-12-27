@@ -85,6 +85,11 @@
     {#if away}
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
+    {#if t && skin.has("different")}
+      <button class="icon-btn" class:finding={app.finding} disabled={app.finding} onclick={() => app.playDifferent()} aria-label="Play something different" title="Something different: another genre, another artist">
+        <Icon name="dice" />
+      </button>
+    {/if}
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
     {#if t && canLyrics}
       <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
@@ -162,6 +167,7 @@
       </div>
       <div class="scroll qlist">
         {#each s.up_next as item, i (item.id + i)}
+          {#if i === s.similar_from}<p class="muted qsim">Similar songs, picked by Sono</p>{/if}
           <div class="qitem">
             <button class="qrow" onclick={() => app.apply(api.playIndex(s.index + 1 + i))}>
               <Cover id={item.album_id} size="40px" radius="10px" />
@@ -174,7 +180,7 @@
             <button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>
           </div>
         {:else}
-          <p class="muted qempty">This is the last song in the queue.</p>
+          <p class="muted qempty">{app.similar && s.repeat === "off" ? "This is the last song you picked. Similar ones follow." : "This is the last song in the queue."}</p>
         {/each}
       </div>
       <div class="qfoot">
@@ -291,6 +297,11 @@
   .qa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qd { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
   .qempty { padding: 8px 14px; }
+  .qsim { margin: 0; padding: 14px 14px 6px; font-size: 13px; }
+  /* rolling while a song is looked for */
+  .finding :global(svg) { animation: roll 0.9s var(--ease) infinite; }
+  @keyframes roll { to { rotate: 180deg; } }
+  @media (prefers-reduced-motion: reduce) { .finding :global(svg) { animation: none; opacity: 0.5; } }
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }

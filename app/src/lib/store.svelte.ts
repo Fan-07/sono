@@ -169,6 +169,7 @@ class App {
     await listen("sono://library", () => api.libraryGet().then((l) => ((this.library = l), forgetCovers(l.albums.map((a) => a.id)))).catch(() => {}));
     await listen<string>("sono://menu", (e) => this.menuAction(e.payload));
     if (!this.blend) await this.run(api.setBlend(false));
+    if (!this.similar) await this.run(api.setSimilar(false));
     const saved = localStorage.getItem("sono.volume");
     if (saved !== null && Number.isFinite(Number(saved))) await this.run(api.setVolume(Number(saved)));
     this.status = await api.status();
@@ -295,6 +296,23 @@ class App {
     this.blend = on;
     localStorage.setItem("sono.blend", on ? "on" : "off");
     this.run(api.setBlend(on));
+  }
+
+  /** Whether songs that go with the last one play when the queue ends. */
+  similar = $state(localStorage.getItem("sono.similar") !== "off");
+  setSimilar(on: boolean) {
+    this.similar = on;
+    localStorage.setItem("sono.similar", on ? "on" : "off");
+    this.apply(api.setSimilar(on));
+  }
+
+  /** The "Something different" button: looking for a song of another kind. */
+  finding = $state(false);
+  async playDifferent() {
+    if (this.finding || !this.status.track) return;
+    this.finding = true;
+    await this.apply(api.playDifferent());
+    this.finding = false;
   }
 
   /** Change the volume and remember it for next time. Any change by hand (slider, arrow
