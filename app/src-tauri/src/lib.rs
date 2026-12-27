@@ -174,6 +174,7 @@ pub fn run() {
             web::web_keep,
             web::web_unkeep,
             web::web_kept,
+            web::web_have,
             web::web_downloads,
             web::web_download_all,
             lyrics::lyrics_get,

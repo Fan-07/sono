@@ -416,6 +416,7 @@ pub fn web_qitem(st: &WebState, t: &WebTrack) -> QItem {
         duration: if t.preview { t.duration.min(30.0) } else { t.duration },
         url,
         art: t.art.clone(),
+        song: Some(Box::new(t.clone())),
     }
 }
 
@@ -469,7 +470,7 @@ fn mark_mine(st: &AppState, tracks: &mut [WebTrack]) {
 }
 
 fn local_qitem(t: library::Track) -> QItem {
-    QItem { id: t.id, path: t.path, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration: t.duration, url: None, art: None }
+    QItem { id: t.id, path: t.path, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration: t.duration, url: None, art: None, song: None }
 }
 
 /// What an online song plays as: your own file when Sono would otherwise only have its
@@ -2063,6 +2064,13 @@ pub fn web_downloads(st: State<'_, AppState>, web: State<'_, WebState>) -> Downl
         .map(|p| p.id.clone())
         .collect();
     DownloadsView { songs, albums, playlists, music_dir: dir.to_string_lossy().into_owned() }
+}
+
+/// Whether an online song is on this device for good: downloaded, kept for offline, or yours
+/// already. (One that's only in the cache from playing it doesn't count.)
+#[tauri::command]
+pub fn web_have(web: State<'_, WebState>, track: WebTrack) -> bool {
+    have_copy(&web, &track)
 }
 
 /// The songs saved for offline one at a time, by id.
