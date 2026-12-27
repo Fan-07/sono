@@ -537,6 +537,11 @@ fn same_recording(a: &WebTrack, b: &WebTrack) -> bool {
 /// Put two copies of one song together. A catalog preview and a free full copy become
 /// the free copy wearing the catalog's name, cover and popularity.
 pub fn combine(a: WebTrack, b: WebTrack) -> WebTrack {
+    let firsts = a.firsts + b.firsts;
+    WebTrack { firsts, ..combined(a, b) }
+}
+
+fn combined(a: WebTrack, b: WebTrack) -> WebTrack {
     if a.preview && !b.preview && !b.stream.is_empty() {
         return crate::catalog::adopt(&a, b);
     }
@@ -999,6 +1004,25 @@ pub fn pick_top(q: &Query, ranked: &[(WebTrack, Scored)], artists: &[ArtistHit],
     }
 }
 
+/// The song a longer search means although its title says something else, usually because the
+/// search is a line of its lyrics ("hello from the other side" is Adele's Hello): two places
+/// put it first, or YouTube Music does and no title fits the search. For a whole line its
+/// word is always taken: a title that long is an upload named after the line.
+fn by_its_words(q: &Query, tracks: &[WebTrack]) -> Option<WebTrack> {
+    if q.words.len() < 4 || tracks.iter().all(|t| t.firsts == 0) {
+        return None;
+    }
+    let tracks = one_copy_each(tracks.to_vec());
+    if let Some(t) = tracks.iter().find(|t| t.firsts >= 2) {
+        return Some(t.clone());
+    }
+    let covers = |t: &WebTrack| relevance(q, &Fields::new(&t.title, &t.artist, &t.album, "")).coverage;
+    if q.words.len() < 5 || (q.words.len() < 8 && tracks.iter().any(|t| covers(t) >= 0.9)) {
+        return None;
+    }
+    tracks.into_iter().find(|t| t.firsts > 0 && t.source == "ytm")
+}
+
 /// Rank and group everything a search found. `local` are your own songs that matched,
 /// already scored (see `score`), best first.
 pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: Vec<(String, f64)>, taste: &Taste) -> Results {
@@ -1006,15 +1030,23 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
     // ranked as if it was spelled right
     let fixed = also_ask(q, profiles, &tracks).map(|name| Query { typing: q.typing, ..Query::new(&name) });
     let q = fixed.as_ref().unwrap_or(q);
+    let lyric = by_its_words(q, &tracks);
     let mut ranked = rank_tracks(q, tracks, taste);
     let artists = group_artists(q, &ranked, profiles);
     let albums = group_albums(q, &ranked);
-    let top = pick_top(q, &ranked, &artists, local.first().map(|(id, s)| (id.as_str(), *s)));
+    let mut top = pick_top(q, &ranked, &artists, local.first().map(|(id, s)| (id.as_str(), *s)));
     if let Some(Top::Artist(a)) = &top
         && a.verified
     {
         // their own songs, then everyone else's that share the name
         ranked.sort_by_key(|(t, _)| !(is_by(t, &a.name) && !modified(q, &t.title)));
+    }
+    if let Some(t) = lyric
+        && matches!(top, None | Some(Top::Song(_)))
+    {
+        ranked.retain(|(x, _)| x.id != t.id);
+        ranked.insert(0, (t.clone(), Scored::default()));
+        top = Some(Top::Song(t));
     }
     let mut tracks: Vec<WebTrack> = ranked.into_iter().map(|(t, _)| t).collect();
     tracks.truncate(80);
@@ -1224,6 +1256,34 @@ mod tests {
         let q = submitted("blinding lights sped up");
         let r = rank_tracks(&q, tracks, &Taste::default());
         assert_eq!(r[0].0.id, "1", "asked for it, got it");
+    }
+
+    #[test]
+    fn a_line_of_the_lyrics_finds_the_song() {
+        let first = |t: WebTrack, source: &str| WebTrack { firsts: 1, source: source.into(), ..t };
+        let of = |q: &Query, t: Vec<WebTrack>| match results(q, t, &[], Vec::new(), &Taste::default()) {
+            Results { top: Some(Top::Song(t)), tracks, .. } => (t.id, tracks.len()),
+            r => panic!("{:?}", r.top),
+        };
+        // two places say so: it beats songs that happen to be called that
+        let q = submitted("hello from the other side");
+        let other = wt("3", "Hello From The Other Side", "Nobody", Some(10), 200.0);
+        let (a, b) = (first(wt("1", "Hello", "Adele", None, 295.0), "deezer"), first(wt("2", "Hello", "Adele", None, 295.0), "ytm"));
+        assert_ne!(of(&q, vec![a.clone(), b.clone(), other.clone()]).0, "3");
+        // only one does: a title that fits wins
+        assert_eq!(of(&q, vec![b, other]).0, "3");
+        // nothing fits: YouTube Music's word is taken
+        let q = submitted("is this the real life is this just fantasy");
+        let queen = first(wt("4", "Bohemian Rhapsody", "Queen", None, 354.0), "ytm");
+        assert_eq!(of(&q, vec![wt("5", "This Is the Life", "Amy Macdonald", None, 180.0), queen]).0, "4");
+        // a whole line: uploads named after it don't win
+        let q = submitted("just a small town girl living in a lonely world");
+        let journey = first(wt("8", "Don't Stop Believin'", "Journey", None, 250.0), "ytm");
+        assert_eq!(of(&q, vec![wt("9", "Just A Small Town Girl, Living In A Lonely World", "Metal Matt", None, 180.0), journey]).0, "8");
+        // a short search is a name, not a lyric
+        let q = submitted("rap god slowed");
+        let odd = first(wt("6", "Homecoming King", "Montana Of 300", None, 200.0), "ytm");
+        assert_eq!(of(&q, vec![odd, wt("7", "Rap God", "Eminem", None, 363.0)]).0, "7");
     }
 
     #[test]
