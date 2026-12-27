@@ -242,7 +242,7 @@ pub async fn play_different(app: AppHandle) -> Res<Status> {
         return Err(fail("play something first, then Sono can find something different"));
     };
     let was_playing = app.state::<AppState>().engine_if_open().is_some_and(|e| e.is_playing());
-    let ticket = state::hush(&app);
+    let ticket = state::hush(&app, |_| Vec::new());
     blocking(move || {
         let st = app.state::<AppState>();
         let Some((kind, item)) = different(&app, &now, ticket) else {

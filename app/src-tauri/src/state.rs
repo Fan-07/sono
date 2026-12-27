@@ -366,6 +366,7 @@ pub fn status(st: &AppState) -> Status {
         Some(c) => c.iter().skip(1).map(short).collect(),
         None => q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i)).map(short).collect(),
     };
+    let similar_from = if coming.is_none() { q.similar_from() } else { None };
     let track = coming.and_then(|c| c.into_iter().next()).or_else(|| q.current().cloned());
     Status {
         hidden: track.as_ref().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
@@ -377,7 +378,7 @@ pub fn status(st: &AppState) -> Status {
         speed: e.as_ref().map_or(1.0, |e| e.speed()),
         shuffle: q.shuffle,
         repeat: q.repeat,
-        similar_from: q.similar_from(),
+        similar_from,
         index: q.at,
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),

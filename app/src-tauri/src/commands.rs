@@ -516,7 +516,7 @@ pub fn go_next(app: &AppHandle) -> Result<(), String> {
         None if n == 0 => Ok(()),
         // the last song: on to one that goes with it, if that can be found
         None if crate::similar::carries_on(&st.queue.lock().unwrap()) => {
-            let ticket = state::hush(app);
+            let ticket = state::hush(app, |_| Vec::new());
             if crate::similar::wait_for_one(app, ticket) && st.starts.is_current(ticket) {
                 let at = st.queue.lock().unwrap().at + 1;
                 return state::start(app, at);
