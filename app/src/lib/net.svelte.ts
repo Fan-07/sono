@@ -36,6 +36,11 @@ class Net {
   /** Go completely offline, or allow the internet again. Throws when it couldn't be saved. */
   async setOfflineMode(on: boolean) {
     if (on === this.offlineMode) return;
+    if (on) {
+      // the screen changes at once, before the backend has answered
+      this.offlineMode = true;
+      this.online = false;
+    }
     try {
       await invoke("offline_mode_set", { on });
     } catch (e) {
