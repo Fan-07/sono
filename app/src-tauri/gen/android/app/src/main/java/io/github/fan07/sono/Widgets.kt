@@ -1,11 +1,13 @@
 package io.github.fan07.sono
 
-// Sono on the home screen. Two widgets:
-//  - Player: cover, song and buttons; one row, or a bigger player when it's made taller
+// Sono on the home screen. Three widgets:
+//  - Player: cover, song, buttons and a slider; one row, or a bigger player when it's made taller
 //  - Cover: the cover itself, with a play button
-// Both have Sono's wave. A widget can't draw by itself, so Sono hands the launcher the wave's
+//  - Black and white: the player again, all of it in soft grays
+// All have Sono's wave. A widget can't draw by itself, so Sono hands the launcher the wave's
 // three hills as long strips, and the launcher slides them along (res/anim/widget_wave_*.xml).
-// While music plays Sono only tells it, every second or so, how tall the hills should be.
+// While music plays Sono only tells it, every second or so, how tall the hills should be
+// and where the song is.
 // Before Android 12 a widget couldn't round off moving things or change their height: there it's
 // one loop of the wave as a few pictures that the launcher flips through.
 
@@ -21,18 +23,27 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /** What the widgets show. Kept on disk too, so they still show the last song after a restart. */
 class WidgetSong(val title: String?, val artist: String, val cover: Bitmap?, val playing: Boolean)
+
+/** The widgets there are; `id` is what Settings calls them. */
+enum class Kind(val id: String, val of: Class<out SonoWidget>) {
+  PLAYER("player", PlayerWidget::class.java),
+  COVER("cover", CoverWidget::class.java),
+  MONO("mono", MonoWidget::class.java),
+}
 
 object Widgets {
   /** Opens Sono and carries on with the last song. */
@@ -56,6 +67,55 @@ object Widgets {
   private val slides = Build.VERSION.SDK_INT >= 31
   private var colorsFor: Bitmap? = null
   private var colors = CoverColors.PLAIN
+
+  /** Where the song was at a moment (`since`, elapsedRealtime), all in milliseconds. */
+  private class Where(val position: Double, val duration: Double, val speed: Double, val since: Long)
+  @Volatile private var where = Where(0.0, 0.0, 0.0, 0L)
+
+  /** Where the song is now, 0 to 1. */
+  private fun played(): Float {
+    val w = where
+    if (w.duration <= 0) return 0f
+    return ((w.position + (SystemClock.elapsedRealtime() - w.since) * w.speed) / w.duration).toFloat().coerceIn(0f, 1f)
+  }
+
+  /** Sono says where the song is, in seconds. Between two of these the slider counts along by
+   *  itself, so the widgets only need to hear about it when it's somewhere unexpected. */
+  fun at(ctx: Context, position: Double, duration: Double, speed: Double, playing: Boolean) {
+    val before = played()
+    val old = where
+    where = Where(position * 1000, duration * 1000, if (playing) speed else 0.0, SystemClock.elapsedRealtime())
+    if (old.duration != where.duration || abs(played() - before) * where.duration > 1500) slide(ctx)
+  }
+
+  private fun slider(v: RemoteViews) = v.setProgressBar(R.id.widget_progress, 1000, (played() * 1000).toInt(), false)
+
+  /** Moves only the slider. */
+  fun slide(ctx: Context) = worker.execute { nudge(ctx) { slider(it) } }
+
+  /** Changes something small on every widget, and leaves the rest as it is. */
+  private fun nudge(ctx: Context, change: (RemoteViews) -> Unit) {
+    val wm = AppWidgetManager.getInstance(ctx) ?: return
+    try {
+      // (Android adds this to what the widget already had and hands the launcher all of it
+      // again, so the wave has to be a "stable" view: see build)
+      for ((id, layout) in shown) {
+        val v = RemoteViews(ctx.packageName, layout)
+        change(v)
+        wm.partiallyUpdateAppWidget(id, v)
+      }
+    } catch (e: Exception) {
+      Log.w("Sono", "the widgets can't follow: $e")
+    }
+  }
+
+  /** The places to tap along the slider. */
+  private val spots = intArrayOf(
+    R.id.widget_t0, R.id.widget_t1, R.id.widget_t2, R.id.widget_t3, R.id.widget_t4,
+    R.id.widget_t5, R.id.widget_t6, R.id.widget_t7, R.id.widget_t8, R.id.widget_t9,
+    R.id.widget_t10, R.id.widget_t11, R.id.widget_t12, R.id.widget_t13, R.id.widget_t14,
+    R.id.widget_t15, R.id.widget_t16, R.id.widget_t17, R.id.widget_t18, R.id.widget_t19,
+  )
 
   private val frameIds = intArrayOf(
     R.id.widget_f0, R.id.widget_f1, R.id.widget_f2, R.id.widget_f3, R.id.widget_f4, R.id.widget_f5,
@@ -85,17 +145,9 @@ object Widgets {
     worker.execute {
       if (song?.playing != true) return@execute
       ease(now)
-      val wm = AppWidgetManager.getInstance(ctx) ?: return@execute
-      try {
-        // (only the heights. Android adds them to what the widget already had and hands the
-        // launcher all of it again, so the wave has to be a "stable" view: see build)
-        for ((id, layout) in shown) {
-          val v = RemoteViews(ctx.packageName, layout)
-          heights(v, tall)
-          wm.partiallyUpdateAppWidget(id, v)
-        }
-      } catch (e: Exception) {
-        Log.w("Sono", "the widgets' wave can't follow: $e")
+      nudge(ctx) {
+        heights(it, tall)
+        slider(it)
       }
     }
   }
@@ -117,16 +169,16 @@ object Widgets {
     for (i in hills.indices) v.setFloat(hills[i], "setScaleY", of[i])
   }
 
-  fun any(ctx: Context): Boolean = ids(ctx, PlayerWidget::class.java).isNotEmpty() || ids(ctx, CoverWidget::class.java).isNotEmpty()
+  fun any(ctx: Context): Boolean = Kind.values().any { ids(ctx, it.of).isNotEmpty() }
 
   private fun ids(ctx: Context, of: Class<*>): IntArray =
     try { AppWidgetManager.getInstance(ctx)?.getAppWidgetIds(ComponentName(ctx, of)) ?: IntArray(0) } catch (_: Exception) { IntArray(0) }
 
   /** Asks the home screen to add one. False: this home screen can't be asked. */
-  fun ask(ctx: Context, cover: Boolean): Boolean = try {
+  fun ask(ctx: Context, kind: Kind): Boolean = try {
     val wm = AppWidgetManager.getInstance(ctx)
     wm != null && wm.isRequestPinAppWidgetSupported &&
-      wm.requestPinAppWidget(ComponentName(ctx, if (cover) CoverWidget::class.java else PlayerWidget::class.java), null, null)
+      wm.requestPinAppWidget(ComponentName(ctx, kind.of), null, null)
   } catch (_: Exception) {
     false
   }
@@ -149,8 +201,7 @@ object Widgets {
         val wm = AppWidgetManager.getInstance(ctx)
         if (wm != null) {
           shown.clear()
-          for (id in ids(ctx, PlayerWidget::class.java)) put(ctx, wm, id, s, false)
-          for (id in ids(ctx, CoverWidget::class.java)) put(ctx, wm, id, s, true)
+          for (kind in Kind.values()) for (id in ids(ctx, kind.of)) put(ctx, wm, id, s, kind)
         }
       } catch (e: Exception) {
         Log.w("Sono", "couldn't draw the widgets: $e")
@@ -160,13 +211,14 @@ object Widgets {
     }
   }
 
-  private fun put(ctx: Context, wm: AppWidgetManager, id: Int, s: WidgetSong, cover: Boolean) {
+  private fun put(ctx: Context, wm: AppWidgetManager, id: Int, s: WidgetSong, kind: Kind) {
+    val cover = kind == Kind.COVER
     val o = wm.getAppWidgetOptions(id)
     val sideways = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val w = o.getInt(if (sideways) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
     val h = o.getInt(if (sideways) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
     for (again in 1..4) {
-      val views = build(ctx, s, colors, loud, cover, if (w > 0) w else if (cover) 160 else 320, if (h > 0) h else if (cover) 160 else 72)
+      val views = build(ctx, s, colors, loud, kind, if (w > 0) w else if (cover) 160 else 320, if (h > 0) h else if (cover) 160 else 72)
       try {
         wm.updateAppWidget(id, views)
         shown[id] = views.layoutId
@@ -183,7 +235,10 @@ object Widgets {
   }
 
   /** One widget, `w` x `h` dp. */
-  fun build(ctx: Context, s: WidgetSong, colors: CoverColors, loud: Loudness, cover: Boolean, w: Int, h: Int): RemoteViews {
+  fun build(ctx: Context, s: WidgetSong, coverColors: CoverColors, loud: Loudness, kind: Kind, w: Int, h: Int): RemoteViews {
+    val cover = kind == Kind.COVER
+    val mono = kind == Kind.MONO
+    val colors = if (mono) CoverColors.SOFT else coverColors
     val tall = !cover && h >= 136
     val layout = when {
       cover -> if (s.playing && !slides) R.layout.widget_cover_moving else R.layout.widget_cover_still
@@ -215,12 +270,17 @@ object Widgets {
       val k = min(min(density, 900f / max(w, h)), sqrt(pictureBytes * 0.2f / (w.toFloat() * h * 4)))
       v.setImageViewBitmap(R.id.widget_back, WavePaint.rounded(s.cover, colors, (w * k).toInt(), (h * k).toInt(), CORNER * k, true))
     } else {
-      v.setInt(R.id.widget_back, "setColorFilter", colors.back)
-      val dp = if (tall) 60 else 48
+      if (mono) v.setImageViewResource(R.id.widget_back, R.drawable.widget_card_mono) else v.setInt(R.id.widget_back, "setColorFilter", colors.back)
+      val dp = if (tall) 60 else 40
       val k = min(density, sqrt(pictureBytes * 0.2f / 4) / dp)
-      v.setImageViewBitmap(R.id.widget_cover, WavePaint.rounded(s.cover, colors, (dp * k).toInt(), (dp * k).toInt(), 12 * k, false))
-      // not enough room for a name and two buttons: keep the name
-      if (!tall) v.setViewVisibility(R.id.widget_next, if (w < 230) View.GONE else View.VISIBLE)
+      val small = WavePaint.rounded(s.cover, colors, (dp * k).toInt(), (dp * k).toInt(), (if (tall) 12 else 10) * k, false)
+      v.setImageViewBitmap(R.id.widget_cover, if (mono) WavePaint.faded(small) else small)
+      // not enough room for a name and three buttons: keep the name
+      if (!tall) for (b in intArrayOf(R.id.widget_prev, R.id.widget_next)) v.setViewVisibility(b, if (w < 250) View.GONE else View.VISIBLE)
+      // (a slider needs some height too, and a song that has a length)
+      v.setViewVisibility(R.id.widget_slider, if (h < (if (tall) 160 else 64)) View.GONE else View.VISIBLE)
+      slider(v)
+      for ((i, spot) in spots.withIndex()) v.setOnClickPendingIntent(spot, seek(ctx, i))
     }
     v.setInt(R.id.widget_circle, "setColorFilter", colors.accent)
 
@@ -233,7 +293,7 @@ object Widgets {
     v.setOnClickPendingIntent(if (slides) android.R.id.background else R.id.widget_root, open(ctx, null))
     v.setOnClickPendingIntent(R.id.widget_toggle, button(ctx, NowPlaying.ACTION_TOGGLE, 1))
     if (!cover) v.setOnClickPendingIntent(R.id.widget_next, button(ctx, NowPlaying.ACTION_NEXT, 2))
-    if (tall) v.setOnClickPendingIntent(R.id.widget_prev, button(ctx, NowPlaying.ACTION_PREV, 3))
+    if (!cover) v.setOnClickPendingIntent(R.id.widget_prev, button(ctx, NowPlaying.ACTION_PREV, 3))
     return v
   }
 
@@ -265,6 +325,14 @@ object Widgets {
     if (NowPlaying.channel == null) return open(ctx, ACTION_PLAY)
     val i = Intent(ctx, WidgetButtons::class.java).setAction(action)
     return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  }
+
+  private fun seek(ctx: Context, spot: Int): PendingIntent {
+    if (NowPlaying.channel == null) return open(ctx, ACTION_PLAY)
+    // (the first one is the very start, the others the middle of where they are)
+    val to = if (spot == 0) 0f else (spot + 0.5f) / spots.size
+    val i = Intent(ctx, WidgetButtons::class.java).setAction(NowPlaying.ACTION_SEEK).putExtra("to", to)
+    return PendingIntent.getBroadcast(ctx, 100 + spot, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
   // ------------------------------------------------------------------ the last song, on disk
@@ -310,6 +378,7 @@ open class SonoWidget : AppWidgetProvider() {
 
 class PlayerWidget : SonoWidget()
 class CoverWidget : SonoWidget()
+class MonoWidget : SonoWidget()
 
 /** The widgets' buttons, while Sono runs. */
 class WidgetButtons : BroadcastReceiver() {
@@ -330,6 +399,7 @@ class WidgetButtons : BroadcastReceiver() {
       NowPlaying.ACTION_TOGGLE -> NowPlaying.pressedPlay(app)
       NowPlaying.ACTION_NEXT -> NowPlaying.send("next")
       NowPlaying.ACTION_PREV -> NowPlaying.send("prev")
+      NowPlaying.ACTION_SEEK -> NowPlaying.pressedSlider(app, intent.getFloatExtra("to", 0f))
     }
   }
 }

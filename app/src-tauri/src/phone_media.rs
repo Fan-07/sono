@@ -181,14 +181,14 @@ pub fn install_times(app: &AppHandle) -> Option<(i64, i64)> {
 /// added by hand.
 #[tauri::command]
 #[allow(unused_variables)]
-pub fn phone_add_widget(app: AppHandle, cover: bool) -> bool {
+pub fn phone_add_widget(app: AppHandle, which: String) -> bool {
     #[cfg(target_os = "android")]
     if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
         #[derive(Serialize)]
         struct Which {
-            cover: bool,
+            which: String,
         }
-        return phone.0.run_mobile_plugin::<Answer>("addWidget", Which { cover }).is_ok_and(|a| a.on);
+        return phone.0.run_mobile_plugin::<Answer>("addWidget", Which { which }).is_ok_and(|a| a.on);
     }
     false
 }

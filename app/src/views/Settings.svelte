@@ -49,8 +49,8 @@
   });
   const setWave = async (on: boolean) => (wave = (await app.run(api.phoneWave(on))) ?? wave);
 
-  async function addWidget(cover: boolean) {
-    const asked = await app.run(api.phoneAddWidget(cover));
+  async function addWidget(which: "player" | "cover" | "mono") {
+    const asked = await app.run(api.phoneAddWidget(which));
     if (asked === false) app.say("Hold an empty spot on your home screen, tap Widgets and look for Sono.");
   }
 
@@ -226,8 +226,9 @@
       <div class="row widgets">
         <span>Widgets for your home screen<br /><span class="faint small">Drag the player taller for bigger buttons</span></span>
         <span class="pair">
-          <button class="btn tonal small" onclick={() => addWidget(false)}>Add player</button>
-          <button class="btn tonal small" onclick={() => addWidget(true)}>Add cover</button>
+          <button class="btn tonal small" onclick={() => addWidget("player")}>Add player</button>
+          <button class="btn tonal small" onclick={() => addWidget("cover")}>Add cover</button>
+          <button class="btn tonal small" onclick={() => addWidget("mono")}>Add black and white</button>
         </span>
       </div>
     </div>
@@ -326,7 +327,7 @@ sono graph song.sono.wav</code></pre>
   .settings { height: 100%; padding: 28px 36px 36px; }
   .row > .seg, .row > .btn { flex: none; }
   .widgets { margin-top: 12px; }
-  .pair { display: flex; gap: 8px; }
+  .pair { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   h1 { margin-bottom: 26px; }
   .group { max-width: 640px; margin-bottom: 30px; }
   h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }

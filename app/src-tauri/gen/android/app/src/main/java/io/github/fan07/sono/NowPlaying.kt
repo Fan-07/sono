@@ -85,7 +85,7 @@ class WaveSettingArgs {
 
 @InvokeArg
 class AddWidgetArgs {
-  var cover: Boolean = false
+  var which: String = "player"
 }
 
 @InvokeArg
@@ -225,7 +225,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   fun addWidget(invoke: Invoke) {
     val args = invoke.parseArgs(AddWidgetArgs::class.java)
     val out = JSObject()
-    out.put("on", Widgets.ask(activity, args.cover))
+    out.put("on", Widgets.ask(activity, Kind.values().first { it.id == args.which }))
     invoke.resolve(out)
   }
 
@@ -248,6 +248,7 @@ object NowPlaying {
   const val ACTION_TOGGLE = "io.github.fan07.sono.TOGGLE"
   const val ACTION_NEXT = "io.github.fan07.sono.NEXT"
   const val ACTION_PREV = "io.github.fan07.sono.PREV"
+  const val ACTION_SEEK = "io.github.fan07.sono.SEEK"
 
   @Volatile var channel: Channel? = null
   @Volatile var service: PlaybackService? = null
@@ -312,6 +313,14 @@ object NowPlaying {
     send("toggle")
   }
 
+  /** A tap on a widget's slider, 0 to 1 along the song. */
+  fun pressedSlider(ctx: Context, to: Float) {
+    if (!hasTrack || current.duration <= 0) return
+    val position = to * current.duration
+    send("seek", position)
+    Widgets.at(ctx, position, current.duration, current.speed, current.playing) // (don't wait to hear it back)
+  }
+
   /** Tell Sono's Rust side about a button press. */
   fun send(cmd: String, position: Double = 0.0) {
     Log.i("Sono", "button: $cmd" + (if (channel == null) " (Sono isn't listening yet)" else ""))
@@ -357,6 +366,7 @@ object NowPlaying {
       widgetsAt = SystemClock.elapsedRealtime()
       Widgets.show(ctx, WidgetSong(args.title, args.artist ?: "", artBitmap, args.playing))
     }
+    Widgets.at(ctx, args.position, args.duration, args.speed, args.playing)
     s.setMetadata(metadata())
 
     val state = if (args.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
@@ -445,8 +455,15 @@ object NowPlaying {
     if (!hasTrack || !current.playing) return
     loud = now
     val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-    if (!power.isInteractive || power.isPowerSaveMode) return
-    if (sonoInFront) return
+    if (!power.isInteractive || sonoInFront) return
+    if (power.isPowerSaveMode) {
+      // no wave then, but the widgets' slider still says where the song is
+      if (SystemClock.elapsedRealtime() - widgetsAt > 10_000 && Widgets.any(ctx)) {
+        widgetsAt = SystemClock.elapsedRealtime()
+        Widgets.slide(ctx)
+      }
+      return
+    }
     waveAt = (waveAt + 0.045f) % 1f // small steps: Android's fade between them then looks like flowing
     if (service != null && waveOn(ctx)) {
       paintArt(ctx)
