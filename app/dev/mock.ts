@@ -60,6 +60,10 @@ const status: Status = {
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
+// &web=1: the song playing is an online one (&web=keep: its artist only allows streaming)
+const webSong = { id: "audius:9", source: "audius", title: tracks[0].title, artist: tracks[0].artist, album: "", duration: tracks[0].duration, art: null, stream: "https://x/9", downloadable: q.get("web") !== "keep", license: null, page: null, genre: null } as const;
+const haveIt = new Set<string>();
+if (q.get("web") && status.track) status.track = { ...status.track, id: webSong.id, url: webSong.stream, song: { ...webSong } };
 const locked = q.get("locked") === "1";
 const offline = q.get("offline") === "1";
 // ?mode=... is Cipher's; ?offmode=1 starts in offline mode, ?skin={json} with theme settings
@@ -319,6 +323,8 @@ mockIPC(
         return "j1";
       }
       case "web_kept": return [];
+      case "web_have": return haveIt.has(a.track.id);
+      case "web_download": case "web_keep": return new Promise((ok) => setTimeout(() => (haveIt.add(a.track.id), ok({ path: "/music/Sono/x.mp3", existed: false })), 1200));
       case "web_downloads": return { songs: ["t1", "t2"], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music" };
       case "playlist_download": {
         if (offline) throw { code: "offline", message: "You're offline." };

@@ -104,6 +104,7 @@ mod tests {
             duration: 159.0,
             url: url.map(Into::into),
             art: None,
+            song: None,
         }
     }
 

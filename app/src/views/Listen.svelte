@@ -7,6 +7,7 @@
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
   import Lyrics from "../lib/Lyrics.svelte";
+  import SaveButton from "../lib/SaveButton.svelte";
   import PlayerButtons from "../lib/PlayerButtons.svelte";
   import { needsBack } from "../lib/layout";
   import SpeedControl from "../lib/SpeedControl.svelte";
@@ -135,6 +136,7 @@
           {s.hidden.locked ? "Locked message inside" : "Hidden message inside"}
         </button>
       {/if}
+      {#if skin.has("download")}<SaveButton {t} />{/if}
     </div>
 
     <Squiggle {position} duration={s.duration} playing={s.playing} look={skin.s.player.progress} onseek={(x) => api.seek(x)} />
@@ -300,7 +302,10 @@
     .title.longer { font-size: 18px; }
     .stage { min-height: 90px; padding: 0; }
     .stage.bleed { margin: 0 -16px; }
-    .now { gap: 14px; }
+    .now { gap: 14px; flex-wrap: wrap; }
+    .song { flex: 1 1 0; }
+    /* under the song: beside it there's no room left for the name */
+    .secret { order: 3; flex: 1 0 100%; justify-content: center; }
     /* over the whole player: the buttons at the top would peek out above it */
     .queue { width: auto; left: 8px; right: 8px; top: 8px; bottom: 8px; }
     .actions { flex-wrap: wrap; }

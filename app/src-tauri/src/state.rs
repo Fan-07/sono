@@ -29,6 +29,9 @@ pub struct QItem {
     /// Online songs: their cover art.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<String>,
+    /// Online songs: the song as its library lists it, which is what downloading it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<Box<sono_core::online::WebTrack>>,
 }
 
 #[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq, Debug, Default)]
@@ -350,9 +353,10 @@ pub fn status(st: &AppState) -> Status {
     let (position, duration) = progress(st, e.as_deref());
     let coming = st.coming.lock().unwrap().clone();
     let q = st.queue.lock().unwrap();
+    let short = |i: &QItem| QItem { song: None, ..i.clone() }; // (this is sent often)
     let up_next = match &coming {
-        Some(c) => c.iter().skip(1).cloned().collect(),
-        None => q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        Some(c) => c.iter().skip(1).map(short).collect(),
+        None => q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i)).map(short).collect(),
     };
     let track = coming.and_then(|c| c.into_iter().next()).or_else(|| q.current().cloned());
     Status {
@@ -952,6 +956,7 @@ mod tests {
                 duration: 60.0,
                 url: None,
                 art: None,
+                song: None,
             })
             .collect();
         let mut q = Queue { items, ..Queue::default() };
@@ -1108,6 +1113,7 @@ mod tests {
                 duration: 1.0,
                 url: None,
                 art: None,
+                song: None,
             })
             .collect()
     }

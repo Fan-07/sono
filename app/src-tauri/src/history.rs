@@ -336,6 +336,7 @@ mod tests {
             duration: 100.0,
             url: Some("https://x/s.mp3".into()),
             art: None,
+            song: None,
         }
     }
 

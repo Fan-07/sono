@@ -1,6 +1,7 @@
 // Typed wrappers around the backend commands (app/src-tauri/src/commands.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { plain } from "./plain";
+import type { WebTrack } from "./webapi";
 
 export type Track = {
   id: string; path: string; title: string; artist: string; album: string; album_id: string;
@@ -19,7 +20,9 @@ export type LibraryView = {
 /** After changing songs' files: how many worked, and which didn't (title, why). */
 export type Edited = { library: LibraryView; done: number; failed: [string, string][]; merged?: string | null };
 export type Storage = { songs: number; song_count: number; cache: number };
-export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string; art?: string };
+export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string; art?: string;
+  /** Online songs, on the one that's playing: what downloading it takes. */
+  song?: WebTrack };
 /** A song's words: plain, and timed lines (seconds) when known. */
 export type Lyrics = { plain: string; synced: { at: number; text: string }[]; instrumental: boolean; source: string };
 export type Repeat = "off" | "all" | "one";

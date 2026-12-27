@@ -118,7 +118,9 @@
     background: var(--surface-2);
     border: 1px solid var(--line);
   }
-  .who { display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; }
+  .who { position: relative; flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; }
+  /* opens Listen from anywhere left of the buttons, the edges of the box included */
+  .who::before { content: ""; position: absolute; inset: -10px -10px -14px -12px; }
   .text { display: flex; flex-direction: column; min-width: 0; }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .artist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

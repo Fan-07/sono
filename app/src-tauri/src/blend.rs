@@ -174,6 +174,7 @@ mod tests {
                 duration: 60.0,
                 url: None,
                 art: None,
+                song: None,
             })
             .collect();
         let mut q = Queue { items, ..Queue::default() };

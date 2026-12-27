@@ -222,6 +222,15 @@ class Web {
     if (!wasEmpty) app.say(next ? "Playing next" : "Added to queue");
   }
 
+  /** A song that was downloaded and has been deleted since: it can be downloaded again. */
+  forgetSaved(id: string) {
+    if (this.saved.has(id)) {
+      this.saved = new Set([...this.saved].filter((x) => x !== id));
+      localStorage.setItem("sono.saved", JSON.stringify([...this.saved]));
+    }
+    if (this.kept.has(id)) this.kept = new Set([...this.kept].filter((x) => x !== id));
+  }
+
   async download(t: WebTrack) {
     if (this.saving.has(t.id) || this.saved.has(t.id)) return;
     this.saving = new Set([...this.saving, t.id]);
