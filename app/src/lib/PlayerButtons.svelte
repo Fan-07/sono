@@ -30,7 +30,7 @@
       <button class="skip" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={big} /></button>
     {/if}
     <button class="play" onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
-      <PlayIcon playing={s.playing} size={look === "spotify" ? 32 : 30} />
+      <PlayIcon playing={s.playing} loading={s.loading} size={look === "spotify" ? 32 : 30} />
     </button>
     {#if skin.has("next")}
       <button class="skip" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={big} /></button>

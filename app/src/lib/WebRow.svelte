@@ -6,6 +6,7 @@
   import { web } from "./web.svelte";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
+  import PlayIcon from "./PlayIcon.svelte";
   import Cover from "./Cover.svelte";
   import * as fmt from "./format";
 
@@ -21,7 +22,7 @@
   <button class="main" onclick={onplay} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play">
     <span class="cv">
       <Cover id={"web:" + t.id} size="44px" radius="12px" />
-      <span class="hover"><Icon name={current && app.status.playing ? "pause" : "play"} size={18} /></span>
+      <span class="hover"><PlayIcon playing={current && app.status.playing} loading={current && app.status.loading} size={18} /></span>
     </span>
     <span class="text">
       <span class="title">{t.title}</span>

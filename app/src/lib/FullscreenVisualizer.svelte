@@ -79,7 +79,7 @@
       <button class="icon-btn mode" class:on={s.shuffle} aria-pressed={s.shuffle} onclick={() => app.apply(api.setShuffle(!s.shuffle))} aria-label="Shuffle" title={s.shuffle ? "Shuffle on" : "Shuffle off"}><Icon name="shuffle" size={20} /></button>
       <button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={22} /></button>
       <button class="play" onclick={() => app.apply(api.toggle())} aria-label={s.playing ? "Pause" : "Play"}>
-        <Icon name={s.playing ? "pause" : "play"} size={22} />
+        <PlayIcon playing={s.playing} loading={s.loading} size={22} />
       </button>
       <button class="icon-btn" class:busy={s.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={22} /></button>
       <button class="icon-btn mode" class:on={s.repeat !== "off"} onclick={() => app.apply(api.setRepeat(nextRepeat[s.repeat]))} aria-label={repeatLabel[s.repeat]} title={repeatLabel[s.repeat]}><Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} size={20} /></button>
