@@ -281,6 +281,11 @@ class Web {
     if (all) app.say(n === 1 ? `Added to ${name}` : `${n} songs added to ${name}`);
   }
 
+  /** Open a long mix (source "youtube"). It's a video, not a song Sono has the audio of. */
+  watch(t: WebTrack) {
+    if (t.page) app.run(webapi.open(t.page));
+  }
+
   /** Bring a playlist over. It's there by name at once; its songs are looked up after that. */
   async importFrom(input: string, download = false) {
     this.importing = { id: "", running: true, done: 0, total: 0, found: 0, full: 0 };
