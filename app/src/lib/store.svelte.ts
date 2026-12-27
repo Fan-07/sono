@@ -119,9 +119,25 @@ class App {
     setTimeout(() => document.querySelector<HTMLInputElement>(online ? "form[role=search] input" : ".lib .search input")?.focus(), 60);
   }
 
-  /** Offline mode, from Settings. */
+  /** The small "You're offline" note at the top. Closing it lasts until the next time. */
+  offlineNote = $state(localStorage.getItem("sono.offlineNote") !== "closed");
+  closeOfflineNote() {
+    this.offlineNote = false;
+    localStorage.setItem("sono.offlineNote", "closed");
+  }
+
+  /** The Go offline button: offline mode, on the player. */
+  goOffline() {
+    this.screen = "listen";
+    return this.setOfflineMode(true);
+  }
+
+  /** Offline mode, from Settings or the button at the top. */
   async setOfflineMode(on: boolean) {
+    if (on === net.offlineMode) return;
     if (on) {
+      this.offlineNote = true;
+      localStorage.removeItem("sono.offlineNote");
       // Strip online UIs immediately before the backend round-trip finishes.
       net.offlineMode = true;
       net.online = false;
@@ -134,7 +150,9 @@ class App {
       }
     }
     const ok = await this.run(net.setOfflineMode(on).then(() => true));
-    if (ok) this.say(on ? "Offline mode is on" : "Online again");
+    if (!ok) return;
+    if (!on) this.say(net.online ? "Online again" : "Offline mode is off, but there's no internet right now");
+    else if (!skin.offlineButton) this.say("Offline mode is on"); // (otherwise the note says it)
   }
 
   /** Open the Themes screen, optionally at one section ("visualizer", "css", ...). */

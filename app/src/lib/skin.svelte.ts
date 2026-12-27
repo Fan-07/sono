@@ -325,6 +325,10 @@ class Skin {
     return net.offlineMode === v.offline && same(this.s.layout, v.layout) && same(this.s.player, v.player);
   }
 
+  /** Whether the quick Go offline / Go online button is there. "Just my library" is offline for
+   *  good, so it has neither the button nor the note that comes with it. */
+  offlineButton: boolean = $derived.by(() => exists("go-offline") && this.has("go-offline") && !this.versions.some((v) => this.isVersion(v)));
+
   /** Switch to a whole version of Sono. What you had comes back with `leaveVersion`. */
   useVersion(v: Version) {
     this.set((s) => {

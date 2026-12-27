@@ -7,6 +7,7 @@
   import Icon from "../lib/Icon.svelte";
   import { keys, phone } from "../lib/platform";
   import WebRow from "../lib/WebRow.svelte";
+  import OfflineButton from "../lib/OfflineButton.svelte";
   import OfflineNote from "../lib/OfflineNote.svelte";
   import { pull } from "../lib/pull.svelte";
   import { net } from "../lib/net.svelte";
@@ -131,6 +132,7 @@
       <input placeholder="What do you want to play?" title={phone ? undefined : `Search (${keys.search} or /)`} value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
       {#if query}<button type="button" class="clear" onclick={clear} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
     </form>
+    <OfflineButton />
     <button class="icon-btn" class:on={showSources} onclick={() => { showSources = !showSources; jamendoDraft = web.keys.jamendo ?? ""; tidalUrlDraft = web.keys.tidal_url ?? ""; }} aria-label="Sources" title="Where songs come from"><Icon name="settings" /></button>
   </header>
 
