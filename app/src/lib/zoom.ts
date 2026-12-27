@@ -7,7 +7,7 @@
 // is revealed from the tapped box's outline instead. Reduced motion (or Animations: Off in
 // Themes) turns all of it off.
 import { flushSync } from "svelte";
-import { moving, setZooming } from "./motion";
+import { moving, rest, setZooming } from "./motion";
 
 type Doc = Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> } };
 
@@ -60,6 +60,7 @@ export function zoomTo(from: Element | null | undefined, target: string, change:
   const find = () => document.querySelector<HTMLElement>(`[data-zoom="${CSS.escape(target)}"]`);
   const name = mode === "cover" ? "sono-cover" : "sono-zoom";
   const ms = moving() === 1 ? 420 : 240;
+  rest(ms + 40);
 
   if (mode !== "reveal" && typeof doc.startViewTransition === "function") {
     const src = from as HTMLElement;

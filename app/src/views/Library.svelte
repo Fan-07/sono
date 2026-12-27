@@ -17,7 +17,7 @@
   import { dialogs, selection } from "../lib/selection.svelte";
   import { snug } from "../lib/fit";
   import { fly } from "svelte/transition";
-  import { spring } from "../lib/motion";
+  import { rest, resting, spring } from "../lib/motion";
   import { zoomTo } from "../lib/zoom";
   import { pull } from "../lib/pull.svelte";
   import { closeOnBack } from "../lib/back.svelte";
@@ -69,10 +69,12 @@
   }
 
   // The first screenful of albums shows right away; the rest join in right after it.
-  let ready = $state(60);
+  // (as many as fit the window, so sliding in here isn't held up by covers nobody sees yet)
+  const screenful = () => Math.min(60, Math.ceil(innerWidth / 150) * Math.ceil(innerHeight / 200 + 1));
+  let ready = $state(screenful());
   $effect(() => {
     if (ready >= albums.length) return;
-    const t = setTimeout(() => (ready += 120), 30);
+    const t = setTimeout(() => (ready += 60), resting() ? 450 : 50);
     return () => clearTimeout(t);
   });
 
@@ -250,7 +252,7 @@
     {#if app.library.tracks.length || web.playlists.length || !standalone}
       <div class="tabrow" use:snug>
       <div class="seg tabs" role="group" aria-label="Show">
-        <button aria-pressed={tab === "albums"} onclick={() => ((fresh = tab !== "albums"), (app.libraryTab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
+        <button aria-pressed={tab === "albums"} onclick={() => (tab !== "albums" && ((fresh = true), (ready = screenful()), rest(400)), (app.libraryTab = "albums"), (scrollTop = 0), albumsBox?.scrollTo({ top: 0 }))}>Albums</button>
         <button aria-pressed={tab === "songs"} onclick={() => ((app.libraryTab = "songs"), (scrollTop = 0))}>Songs</button>
         <button aria-pressed={tab === "playlists"} onclick={() => (selection.stop(), (app.libraryTab = "playlists"))}>Playlists</button>
         <button aria-pressed={tab === "downloads"} onclick={() => ((app.libraryTab = "downloads"), (scrollTop = 0), loadDownloads())}>Downloads{#if dlCount}<span class="dlcnt">{dlCount}</span>{/if}</button>
