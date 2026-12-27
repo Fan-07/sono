@@ -8,6 +8,7 @@
   import TagEditor from "./lib/TagEditor.svelte";
   import RenameDialog from "./lib/RenameDialog.svelte";
   import MergeDialog from "./lib/MergeDialog.svelte";
+  import OfflineBar from "./lib/OfflineBar.svelte";
   import UpdateCard from "./lib/UpdateCard.svelte";
   import Listen from "./views/Listen.svelte";
   import Library from "./views/Library.svelte";
@@ -261,6 +262,7 @@
   {/if}
 
   <main>
+    <OfflineBar />
     {#if back && app.screen !== "listen"}
       <div class="backbar" data-tauri-drag-region={mac || undefined}>
         <button class="icon-btn" onclick={() => app.back()} aria-label="Back" title="Back"><Icon name="back" /></button>

@@ -38,7 +38,7 @@ export type PlayerLook = {
 
 /** What Sono Offline doesn't have at all: not hidden, gone. (Songs show up in it by themselves,
  *  so there's no Add button either.) */
-const GONE = new Set<string>(standalone ? ["discover", "cipher", "menu-cipher", "lib-add", "download"] : []);
+const GONE = new Set<string>(standalone ? ["discover", "cipher", "menu-cipher", "lib-add", "download", "go-offline"] : []);
 /** Whether this Sono has a button in the first place (ids below). */
 export const exists = (id: string) => !GONE.has(id);
 
@@ -103,7 +103,12 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
       { id: "menu-cipher", label: "Hidden messages", icon: "eye" },
     ].filter((b) => exists(b.id)),
   },
-];
+  {
+    where: "Internet",
+    hint: "At the top of Listen, Library and Discover",
+    items: [{ id: "go-offline", label: "Go offline", icon: "offline" }].filter((b) => exists(b.id)),
+  },
+].filter((g) => g.items.length);
 
 const KNOWN = new Set(BUTTONS.flatMap((g) => g.items.map((b) => b.id)));
 

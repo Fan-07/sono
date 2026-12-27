@@ -13,6 +13,7 @@
   import PlayerButtons from "../lib/PlayerButtons.svelte";
   import { needsBack } from "../lib/layout";
   import SpeedControl from "../lib/SpeedControl.svelte";
+  import OfflineButton from "../lib/OfflineButton.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import * as sp from "../lib/speed";
@@ -79,6 +80,7 @@
     {#if away}
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
+    <div class="net"><OfflineButton /></div>
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
     {#if words.can}
       <button class="icon-btn" class:on={words.on} aria-pressed={words.on} onclick={() => words.set(!words.on)} aria-label="Lyrics" title={words.on ? "Hide lyrics" : "Lyrics"}>
@@ -199,7 +201,9 @@
      phone's own bars above and below still match the page */
   .tinted { background: radial-gradient(95% 42% at 50% 36%, var(--glow), transparent) var(--surface); }
   .stage.bleed { padding: 0; margin: 0 -44px; }
-  .down { margin: 0 auto 0 -8px; }
+  .down { margin-left: -8px; }
+  .net { margin: 0 auto 0 -8px; }
+  .down + .net, .net:has(:global(.btn)) { margin-left: 0; }
   /* the album cover in place of the visualizer: as big a square as fits */
   .bigcover { height: 100%; container-type: size; display: grid; place-items: center; }
   .bigcover > div { width: min(100cqw, 100cqh); }

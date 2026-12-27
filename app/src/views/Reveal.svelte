@@ -9,7 +9,7 @@
   import { net } from "../lib/net.svelte";
   import * as fmt from "../lib/format";
 
-  let { incoming = $bindable(null) }: { incoming?: string | null } = $props();
+  let { incoming = $bindable(null), onlibrary }: { incoming?: string | null; onlibrary: () => void } = $props();
 
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -135,6 +135,7 @@
     {/if}
   </button>
   {#if error}<p class="err">{error}</p>{/if}
+  {#if app.library.tracks.length}<button class="btn tonal fromlib" onclick={onlibrary} disabled={busy}><Icon name="library" size={18} />Choose from your library</button>{/if}
   {#if !net.offlineMode}<div class="online"><WebPick mode="reveal" /></div>{/if}
 {:else}
   <div class="bar">
@@ -147,6 +148,7 @@
         <button aria-pressed={!log} onclick={() => (log = false)}>Linear</button>
         <button aria-pressed={log} onclick={() => (log = true)}>Log</button>
       </div>
+      {#if app.library.tracks.length}<button class="icon-btn" onclick={onlibrary} disabled={busy} aria-label="Choose from your library" title="Choose from your library"><Icon name="library" size={20} /></button>{/if}
       <button class="btn tonal small" onclick={choose} disabled={busy}>{busy ? "Opening…" : "Open another"}</button>
     </div>
   </div>
@@ -215,6 +217,7 @@
     transition: border-color 200ms var(--ease), background 200ms var(--ease);
   }
   .dropzone { min-height: 220px; }
+  .fromlib { flex: none; justify-content: center; height: 44px; margin-top: 14px; max-width: 640px; width: 100%; align-self: center; }
   .online { margin-top: 14px; max-width: 640px; width: 100%; align-self: center; }
   .dropzone:hover { border-color: var(--ink-3); background: var(--surface-2); }
   .dropzone .muted { max-width: 420px; }

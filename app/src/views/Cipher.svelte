@@ -4,9 +4,12 @@
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import Reveal from "./Reveal.svelte";
+  import LibraryPick from "../lib/LibraryPick.svelte";
   import Hide from "./Hide.svelte";
 
   let hidePath = $state<string | null>(null);
+  /** Choosing a song from the library, for whichever half is open. */
+  let picking = $state(false);
   let revealPath = $state<string | null>(null);
 
   // files handed over from drag and drop, a menu, a finished hide, or the online library
@@ -52,12 +55,14 @@
   {/if}
   <div class="body">
     {#if app.cipherMode === "reveal"}
-      <Reveal bind:incoming={revealPath} />
+      <Reveal bind:incoming={revealPath} onlibrary={() => (picking = true)} />
     {:else}
-      <Hide bind:incoming={hidePath} />
+      <Hide bind:incoming={hidePath} onlibrary={() => (picking = true)} />
     {/if}
   </div>
 </section>
+
+{#if picking}<LibraryPick mode={app.cipherMode} onclose={() => (picking = false)} />{/if}
 
 <style>
   .cipher { height: 100%; display: flex; flex-direction: column; padding: 28px 36px 24px; gap: 20px; }
