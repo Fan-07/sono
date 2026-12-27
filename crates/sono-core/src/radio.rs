@@ -37,11 +37,16 @@ fn ask(path: &str) -> Result<Value, String> {
 }
 
 /// A station as something to play. None for one Sono can't: a video-style stream (HLS), a
-/// format it doesn't know, or one that was down when it was last checked.
+/// format it doesn't know (what's listed as OGG is mostly Opus, which it can't read), or one that was down when it was last checked.
 pub fn station(v: &Value) -> Option<WebTrack> {
     let text = |k: &str| v[k].as_str().unwrap_or_default().trim().to_string();
     let codec = text("codec").to_ascii_uppercase();
-    if v["hls"].as_i64() == Some(1) || v["lastcheckok"].as_i64() == Some(0) || !matches!(codec.as_str(), "MP3" | "AAC" | "OGG" | "FLAC") {
+    if v["hls"].as_i64() == Some(1) || v["lastcheckok"].as_i64() == Some(0) || !matches!(codec.as_str(), "MP3" | "AAC" | "FLAC") {
+        return None;
+    }
+    let bitrate = v["bitrate"].as_u64().unwrap_or(0);
+    // (AAC this small keeps its high notes in a way Sono can't read: it would sound muffled)
+    if codec == "AAC" && (1..=64).contains(&bitrate) {
         return None;
     }
     let id = text("stationuuid");
@@ -50,14 +55,15 @@ pub fn station(v: &Value) -> Option<WebTrack> {
     let url = address(text("url"), text("url_resolved"));
     // (some list every kind of music there is as their name, to turn up in every search)
     let stuffed = name.chars().count() > 60 && name.matches([',', '|', '/']).count() >= 3;
-    if id.is_empty() || name.is_empty() || stuffed || !(url.starts_with("https://") || url.starts_with("http://")) {
+    // (video-style streams aren't always marked as one)
+    let video = url.split('?').next().is_some_and(|u| u.ends_with(".m3u8"));
+    if id.is_empty() || name.is_empty() || stuffed || video || !(url.starts_with("https://") || url.starts_with("http://")) {
         return None;
     }
     let tags: Vec<String> = text("tags").split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && t.chars().count() <= 24).collect();
     let mut about: Vec<String> = tags.iter().take(2).cloned().collect();
     let country = text("country");
     about.extend(Some(country.trim_start_matches("The ").replace("United States Of America", "United States")).filter(|c| !c.is_empty()));
-    let bitrate = v["bitrate"].as_u64().unwrap_or(0);
     Some(WebTrack {
         id: format!("radio:{id}"),
         source: "radio".into(),
@@ -250,6 +256,7 @@ mod tests {
         assert_eq!((t.stream.as_str(), t.duration, t.downloadable), ("radio:http://a/1", 0.0, false));
         assert_eq!((t.art, t.page, t.quality.as_deref()), (None, None, Some("128 kbps")));
         assert!(station(&raw("2", "x", "AAC+")).is_none(), "would sound muffled");
+        assert!(station(&raw("2", "x", "OGG")).is_none(), "mostly Opus");
         assert!(station(&raw("2", "", "MP3")).is_none());
         for (k, v) in [("hls", 1), ("lastcheckok", 0)] {
             let mut r = raw("2", "x", "MP3");

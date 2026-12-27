@@ -47,11 +47,11 @@ pub fn web(url: &str, user_agent: &'static str) -> Result<Source, String> {
     };
     let part = net::open_from(&url, 0, user_agent)?;
     let ext = ending(&part.content_type, &part.url);
-    if live.is_some() || !part.ranged || part.len.is_none() {
+    if live.is_some() {
         return Ok((Box::new(Forward::new(part.body)), ext));
     }
-    let len = part.len.unwrap_or(0);
-    Ok((Box::new(Web { first: url, url: part.url, user_agent, pos: 0, len, body: Mutex::new(Some(part.body)) }), ext))
+    let ranged = part.ranged && part.len.is_some();
+    Ok((Box::new(Web { first: url, url: part.url, user_agent, pos: 0, len: part.len, ranged, body: Mutex::new(Some(part.body)) }), ext))
 }
 
 /// The usual file ending for what a server says it's sending.
@@ -81,13 +81,27 @@ struct Web {
     url: String,
     user_agent: &'static str,
     pos: u64,
-    len: u64,
+    /// None if the server doesn't say.
+    len: Option<u64>,
+    /// Whether the server can start from the middle. Some of Audius's only ever start from the
+    /// top; getting back to a spot there means passing over everything before it.
+    ranged: bool,
     body: Mutex<Option<Box<dyn Read + Send>>>,
 }
 
 impl Web {
     fn connect(&mut self) -> Result<Box<dyn Read + Send>, String> {
-        let ok = |p: net::Part| if p.ranged { Ok(p) } else { Err("the server lost its place".to_string()) };
+        let (pos, ranged) = (self.pos, self.ranged);
+        let ok = |mut p: net::Part| {
+            if p.ranged || pos == 0 {
+                return Ok(p);
+            }
+            let lost = || "the server lost its place".to_string();
+            if ranged || std::io::copy(&mut (&mut p.body).take(pos), &mut std::io::sink()).map_err(|e| e.to_string())? < pos {
+                return Err(lost());
+            }
+            Ok(p)
+        };
         let part = net::open_from(&self.url, self.pos, self.user_agent)
             .and_then(ok)
             .or_else(|_| net::open_from(&self.first, self.pos, self.user_agent).and_then(ok))?;
@@ -98,7 +112,7 @@ impl Web {
 
 impl Read for Web {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
-        if self.pos >= self.len || buf.is_empty() {
+        if self.len.is_some_and(|len| self.pos >= len) || buf.is_empty() {
             return Ok(0);
         }
         let mut last = String::from("the connection stopped");
@@ -120,12 +134,13 @@ impl Read for Web {
                 },
             };
             match body.read(buf) {
-                // (0: it ended early)
                 Ok(n) if n > 0 => {
                     self.pos += n as u64;
                     self.body = Mutex::new(Some(body));
                     return Ok(n);
                 }
+                // (nothing, and there should have been: it ended early)
+                Ok(_) if self.len.is_none() => return Ok(0),
                 Ok(_) => {}
                 Err(e) => last = e.to_string(),
             }
@@ -138,11 +153,14 @@ impl Seek for Web {
     fn seek(&mut self, to: SeekFrom) -> IoResult<u64> {
         let to = match to {
             SeekFrom::Start(n) => Some(n),
-            SeekFrom::End(n) => self.len.checked_add_signed(n),
+            SeekFrom::End(n) => self.len.and_then(|len| len.checked_add_signed(n)),
             SeekFrom::Current(n) => self.pos.checked_add_signed(n),
         };
         let to = to.ok_or_else(|| Error::new(ErrorKind::InvalidInput, "before the start"))?;
         if to != self.pos {
+            if !self.ranged {
+                return Err(Error::new(ErrorKind::Unsupported, "only plays from the top"));
+            }
             self.pos = to;
             self.body = Mutex::new(None);
         }
@@ -152,10 +170,10 @@ impl Seek for Web {
 
 impl MediaSource for Web {
     fn is_seekable(&self) -> bool {
-        true
+        self.ranged
     }
     fn byte_len(&self) -> Option<u64> {
-        Some(self.len)
+        self.len
     }
 }
 
@@ -340,6 +358,47 @@ mod tests {
         src.read_to_end(&mut got).unwrap();
         assert_eq!(got, data);
         assert!(asked.load(Ordering::SeqCst) >= 4, "it hung up several times");
+    }
+
+    #[test]
+    fn a_server_that_only_starts_from_the_top_is_read_past_what_was_heard() {
+        if net::ALWAYS_OFFLINE {
+            return;
+        }
+        let data = steps(20);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mix", l.local_addr().unwrap());
+        let all = data.clone();
+        std::thread::spawn(move || {
+            // (it hangs up halfway, the first time)
+            for (c, upto) in l.incoming().flatten().zip([all.len() / 2, all.len()]) {
+                let _ = whole(c, &all, upto);
+            }
+        });
+        let (mut src, _) = web(&url, "t").unwrap();
+        assert!(!src.is_seekable());
+        let mut got = Vec::new();
+        src.read_to_end(&mut got).unwrap();
+        assert!(got == data, "{} of {}", got.len(), data.len());
+    }
+    fn whole(mut c: TcpStream, data: &[u8], upto: usize) -> IoResult<()> {
+        let mut req = Vec::new();
+        let mut b = [0u8; 1024];
+        while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = c.read(&mut b)?;
+            if n == 0 {
+                return Ok(());
+            }
+            req.extend_from_slice(&b[..n]);
+        }
+        // (in pieces, without saying how much is coming, like Audius)
+        write!(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")?;
+        for piece in data[..upto].chunks(9000) {
+            write!(c, "{:x}\r\n", piece.len())?;
+            c.write_all(piece)?;
+            c.write_all(b"\r\n")?;
+        }
+        if upto == data.len() { c.write_all(b"0\r\n\r\n") } else { Ok(()) }
     }
 
     #[test]
