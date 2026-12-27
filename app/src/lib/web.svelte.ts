@@ -4,6 +4,7 @@ import { app } from "./store.svelte";
 import { api } from "./api";
 import { buzz } from "./platform";
 import { net } from "./net.svelte";
+import { genresIn, type Genre } from "./genres";
 import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack, type Batch, downloadSummary } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
@@ -183,6 +184,11 @@ class Web {
 
   get tasteWords() {
     return parseTaste(this.taste);
+  }
+
+  /** The genres among their words: picked on the welcome screen, or typed in Discover. */
+  get genres(): Genre[] {
+    return genresIn(this.tasteWords);
   }
 
   setTaste(text: string) {
