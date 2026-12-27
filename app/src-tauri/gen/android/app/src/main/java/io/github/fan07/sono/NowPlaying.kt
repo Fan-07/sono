@@ -633,7 +633,10 @@ object NowPlaying {
   /** How many players there are with only Sono playing (looked at while it has the sound). */
   private fun countAlone(ctx: Context) {
     if (audio == null) audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    if (focus != null) playersAlone = minOf(playersAlone, players())
+    // (none at all: Sono's own sound is only just starting, or being opened again for another
+    // song. Counting that would make Sono wait for a quiet that never comes.)
+    val now = players()
+    if (focus != null && now > 0) playersAlone = minOf(playersAlone, now)
   }
 
   private val giveUp = Runnable { stopWaiting() }
@@ -661,6 +664,7 @@ object NowPlaying {
     if (waiting || playersAlone == Int.MAX_VALUE) return
     waiting = true
     othersHeard = false
+    Log.i("Sono", "waiting for the other app: ${players()} players, $playersAlone when it's only Sono")
     am.registerAudioPlaybackCallback(playersChanged, main)
     main.postDelayed(giveUp, SHORT_CLIP_MS)
     lookForQuiet()
