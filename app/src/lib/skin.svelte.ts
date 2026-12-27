@@ -31,7 +31,7 @@ export type VisStyle = "wave" | "dots" | "bars" | "line" | "mirror";
 
 export type VisSettings = {
   style: VisStyle;
-  /** Which generation of defaults these came from: 2 is when phones got the wave. */
+  /** Which generation of defaults these came from: 2 is when phones got the wave, 3 when computers did. */
   v: number;
   /** null = the theme's text colour (the wave: the cover's colours) */
   color: string | null;
@@ -145,7 +145,7 @@ export function defaults(): Settings {
     font: { body: "inter", display: "doto", custom: "", file: null, zoom: 1 },
     window: { opacity: 1, blur: true },
     widgets: { clock: false, date: false, nowPlaying: false, miniVis: false },
-    vis: { v: 2, style: phone ? "wave" : "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
+    vis: { v: 3, style: "wave", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
     lyrics: { style: "flow", align: "left", size: 1, color: null, words: true, blur: true, backdrop: true },
     css: { custom: "", folder: null, on: true },
     layout: defaultLayout(),
@@ -184,12 +184,18 @@ function load(): Settings {
   }
 }
 
-/** Phones that saved their settings before the wave existed move to it once; Dots is still in
- *  Themes, and stays when it's picked again. */
+/** The wave took over from Dots as the default: on phones first (2), then everywhere (3). Old
+ *  settings can't say whether Dots was picked or just what Sono came with, so they move to the
+ *  wave once, unless the visualizer was adjusted, which means its look was chosen. Dots is still
+ *  in Themes, and stays when it's picked again. */
 export function readVis(d: VisSettings, saved?: Partial<VisSettings>, onPhone = phone): VisSettings {
   const v = { ...d, ...saved };
-  if (saved && saved.v === undefined && onPhone && v.style === "dots") v.style = "wave";
-  v.v = 2;
+  if (saved?.style === "dots") {
+    const old = saved.v ?? 1;
+    const touched = (Object.keys(d) as (keyof VisSettings)[]).some((k) => k !== "v" && k !== "style" && v[k] !== d[k]);
+    if (onPhone ? old < 2 : old < 3 && !touched) v.style = "wave";
+  }
+  v.v = 3;
   return v;
 }
 
