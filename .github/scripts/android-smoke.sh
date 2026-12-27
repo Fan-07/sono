@@ -61,6 +61,8 @@ sleep 20
 shot 1-opened
 if alive && ! adb logcat -d -b crash | grep -q "$PKG"; then pass "Sono opens without crashing"; else fail "Sono opens without crashing"; fi
 
+# (Sono cleans up 6, 15, 30 and 60 seconds after it opened: a slow emulator can need a later one)
+for _ in $(seq 1 10); do holds_fonts > /dev/null || break; sleep 5; done
 if held=$(holds_fonts); then fail "doesn't depend on Play services staying up ($held)"; else pass "doesn't depend on Play services staying up"; fi
 
 # 2. "Open with Sono" from another app: a song the phone's media library knows about
