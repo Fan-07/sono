@@ -10,6 +10,8 @@
   import { app } from "./store.svelte";
   import { parseColor, skin } from "./skin.svelte";
   import { around, heights, HILLS } from "./wave";
+  import { sharpness } from "./sharpness";
+  import { resting } from "./motion";
   import { css, tint } from "./tint.svelte";
   import type { RGB } from "./tint";
 
@@ -29,32 +31,41 @@
   /** Where the picture ends: the bottom, or the horizon it's reflected in when fullscreen. */
   const floor = $derived(full && skin.vis.style !== "mirror" ? Math.round(h * (h > w ? 0.6 : 0.68)) : h);
 
-  /** Fade what's drawn towards the edges: stops are [where 0..1, how visible]. */
-  function fade(g: CanvasRenderingContext2D, across: boolean, stops: [number, number][], from = 0, to = across ? w : h) {
-    const m = across ? g.createLinearGradient(from, 0, to, 0) : g.createLinearGradient(0, from, 0, to);
-    for (const [at, a] of stops) m.addColorStop(at, `rgba(0, 0, 0, ${a})`);
+  /** Fade what's drawn towards the edges: stops are [where 0..1, how visible]. Only touches the
+   *  strips that change: going over the whole picture costs more than the dots themselves. */
+  function fade(g: CanvasRenderingContext2D, across: boolean, stops: [number, number][]) {
+    const long = across ? w : h;
+    const dpr = canvas.width / w;
+    const snap = (v: number) => Math.round(v * long * dpr) / dpr; // whole dots, so strips meet without a seam
     g.shadowBlur = 0;
-    g.globalCompositeOperation = "destination-in";
-    g.fillStyle = m;
-    g.fillRect(0, 0, w, h);
-    g.globalCompositeOperation = "source-over";
+    for (let i = 1; i < stops.length; i++) {
+      const [from, a] = stops[i - 1];
+      const [to, b] = stops[i];
+      if (a === 1 && b === 1) continue;
+      const [x, y] = [snap(from), snap(to)];
+      const m = across ? g.createLinearGradient(x, 0, y, 0) : g.createLinearGradient(0, x, 0, y);
+      m.addColorStop(0, `rgba(0, 0, 0, ${a})`);
+      m.addColorStop(1, `rgba(0, 0, 0, ${b})`);
+      g.save();
+      g.beginPath();
+      if (across) g.rect(x, 0, y - x, h);
+      else g.rect(0, x, w, y - x);
+      g.clip();
+      g.globalCompositeOperation = "destination-in";
+      g.fillStyle = m;
+      g.fillRect(0, 0, w, h);
+      g.restore();
+    }
   }
 
-  /** The picture upside down below the horizon, sinking into the dark. */
-  function reflect(g: CanvasRenderingContext2D, dpr: number) {
-    const deep = h - floor;
-    if (deep <= 0) return;
-    const src = Math.min(deep, floor);
-    g.shadowBlur = 0;
-    g.clearRect(0, floor, w, deep);
-    g.save();
-    g.translate(0, floor);
-    g.scale(1, -1);
-    g.drawImage(canvas, 0, (floor - src) * dpr, w * dpr, src * dpr, 0, -src, w, src);
-    g.restore();
-    const at = floor / h;
-    fade(g, false, [[0, 1], [at, 1], [Math.min(1, at + 0.0005), 0.42], [at + (1 - at) * 0.75, 0.05], [1, 0]]);
-  }
+  /** The picture upside down below the horizon, sinking into the dark. The web view does both with
+   *  the finished picture: copying it by hand in the canvas took longer than drawing it. (The
+   *  fading is a mask on the box, because WebKitGTK leaves out a mask given to the reflection.) */
+  const sink = $derived.by(() => {
+    if (h <= floor) return undefined;
+    const at = (part: number) => `${floor + (h - floor) * part}px`;
+    return `linear-gradient(#000 ${at(0)}, rgba(0, 0, 0, 0.42) ${at(0)}, rgba(0, 0, 0, 0.05) ${at(0.75)}, transparent)`;
+  });
 
   const LEVELS = 12;
   let drawn: { frame: unknown; dark: boolean; rev: number; w: number; h: number } | null = null;
@@ -143,9 +154,9 @@
     if (settled && drawn && drawn.frame === frame && drawn.dark === dark && drawn.rev === rev && drawn.w === w && drawn.h === h) return;
     drawn = { frame, dark, rev, w, h };
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = sharpness(w, h, window.devicePixelRatio || 1, skin.vis.style === "wave");
     if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
-    if (canvas.height !== Math.round(h * dpr)) canvas.height = Math.round(h * dpr);
+    if (canvas.height !== Math.round(floor * dpr)) canvas.height = Math.round(floor * dpr);
     const g = canvas.getContext("2d")!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -156,7 +167,6 @@
     lastWave = now;
     if (v.style === "wave") {
       wave(g, dt);
-      if (full) reflect(g, dpr);
       lastWave = settled ? 0 : now;
       return;
     }
@@ -301,7 +311,6 @@
         g.fill(red);
       }
       g.shadowBlur = 0;
-      if (full) reflect(g, dpr);
       return;
     }
 
@@ -315,7 +324,6 @@
 
     if (full) {
       field(g, dot, levels, peak, redPeak, ink, accent, ease, loudest >= 0, dt);
-      reflect(g, dpr);
       return;
     }
 
@@ -452,7 +460,8 @@
   let pending = false; // a new frame (or theme) is waiting to be drawn
   function tick(t: number) {
     raf = 0;
-    if (t - lastDraw >= (skin.vis.fps === 60 ? 15 : 31)) {
+    // (the first picture is drawn right away, or there'd be a hole where it goes)
+    if (!(drawn && resting()) && t - lastDraw >= (skin.vis.fps === 60 ? 15 : 31)) {
       lastDraw = t;
       pending = false;
       draw();
@@ -473,11 +482,11 @@
   $effect(() => () => cancelAnimationFrame(raf));
 </script>
 
-<div class="vis" bind:this={box}>
-  <canvas bind:this={canvas} style="width:{w}px;height:{h}px"></canvas>
+<div class="vis" bind:this={box} style:-webkit-mask-image={sink} style:mask-image={sink}>
+  <canvas bind:this={canvas} style="width:{w}px;height:{floor}px" style:-webkit-box-reflect={sink && "below"}></canvas>
 </div>
 
 <style>
-  .vis { position: relative; width: 100%; height: 100%; min-height: 48px; }
+  .vis { overflow: hidden; position: relative; width: 100%; height: 100%; min-height: 48px; }
   canvas { position: absolute; inset: 0; display: block; }
 </style>
