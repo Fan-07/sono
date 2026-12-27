@@ -169,7 +169,7 @@
     if (e.pointerType !== "touch" && e.button !== 0) return;
     if (e.clientX < window.innerWidth * 0.5) return;
     const t = e.target as HTMLElement | null;
-    if (t?.closest("input, textarea, select, [role=slider], .shelf, .range")) return;
+    if (t?.closest("input, textarea, select, [role=slider], .shelf, .range, .full")) return;
     backSwipe = { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId };
   }
   function onBackSwipeUp(e: PointerEvent) {

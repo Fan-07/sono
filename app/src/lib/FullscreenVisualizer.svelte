@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The visualizer on its own, filling the whole screen. The song's name and a few controls
-  // sit at the bottom and fade away when the mouse is still. Esc, F or double-click leaves.
+  // The player filling the whole screen, with two pages side by side: the visualizer and the
+  // song's words. Swipe (or the switch at the top, or L) goes between them; pulling it down, Esc,
+  // F or a double-click leaves. The buttons fade away when nothing is touched.
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { app } from "./store.svelte";
   import { api, type Repeat } from "./api";
@@ -8,6 +9,11 @@
   import Visualizer from "./Visualizer.svelte";
   import { phone } from "./platform";
   import { skin } from "./skin.svelte";
+  import Lyrics from "./Lyrics.svelte";
+  import { words } from "./words.svelte";
+  import { swipe } from "./swipe";
+  import { drag } from "./drag";
+  import { css, tint } from "./tint.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -21,10 +27,36 @@
   // the theme customizer (when present) has a visualizer section; jump straight to it
   const customize = $derived((app as unknown as { openThemes?: (section: string) => void }).openThemes);
 
+  // the pages follow the finger, and slide the rest of the way when it lets go
+  let wide = $state(1);
+  let slide = $state(0);
+  let down = $state(0);
+  const page = $derived(words.on ? 1 : 0);
+  /** 0 = visualizer, 1 = words, in between while sliding. */
+  const at = $derived(Math.max(-0.12, Math.min(1.12, page - slide / wide)));
+  // the page that's out of sight isn't drawn, once it has slid away
+  let settled = $state(true);
+  $effect(() => {
+    void page;
+    if (slide) return void (settled = false);
+    const done = setTimeout(() => (settled = true), 520);
+    return () => clearTimeout(done);
+  });
+  const showVis = $derived(page === 0 || !settled);
+  const showWords = $derived(words.can && (page === 1 || !settled));
+  function turn(to: boolean) {
+    settled = false;
+    words.set(to);
+    wake();
+  }
+  const flip = (dir: 1 | -1) => words.can && dir === (page ? -1 : 1) && turn(!page);
+  const pullShut = $derived({ onmove: (dy: number) => (down = Math.max(0, dy)), onpull: (dir: 1 | -1) => void (dir === 1 && onclose()) });
+  $effect(() => words.follow());
+
   function wake() {
     awake = true;
     clearTimeout(timer);
-    timer = setTimeout(() => (awake = false), 1500);
+    timer = setTimeout(() => (awake = false), phone ? 3000 : 1500);
   }
 
   $effect(() => {
@@ -59,15 +91,31 @@
       e.preventDefault();
       e.stopPropagation();
       onclose();
-    } else wake();
+    } else if ((e.key === "l" || e.key === "L") && words.can && !e.ctrlKey && !e.metaKey && !e.altKey) turn(!page);
+    else wake();
   }
 </script>
 
 <svelte:window onkeydown={key} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="full" data-zoom="fullscreen" class:asleep={!awake} onpointermove={wake} ondblclick={onclose}>
-  <div class="vis" class:bleed={skin.vis.style === "wave"}><Visualizer /></div>
+<div class="full" data-zoom="fullscreen" class:asleep={!awake} class:held={slide !== 0 || down !== 0} bind:clientWidth={wide}
+  style:translate={down ? `0 ${down * 0.5}px` : undefined} style:--c0={tint.colors ? css(tint.colors[0]) : "var(--ink-3)"} style:--c1={tint.colors ? css(tint.colors[1]) : "var(--ink-3)"}
+  onpointermove={wake} onpointerdown={wake} ondblclick={onclose} use:swipe={{ onswipe: flip, onmove: (dx) => (slide = words.can ? dx : 0) }}>
+  <div class="page vis" style:opacity={1 - Math.max(0, at)} use:drag={pullShut}>{#if showVis}<Visualizer full />{/if}</div>
+  {#if skin.s.lyrics.backdrop && showWords}<div class="aurora" style:opacity={Math.max(0, at)} aria-hidden="true"><i></i><i></i></div>{/if}
+  <div class="page words" inert={page === 0} style:transform="translateX({(1 - at) * 100}%)">
+    {#if t && showWords}<Lyrics track={t} position={app.frame.position || s.position} duration={s.duration} />{/if}
+  </div>
+  <div class="head" use:drag={pullShut} ondblclick={(e) => e.stopPropagation()}>
+    <button class="grab" onclick={onclose} aria-label="Pull down to leave" title="Pull down to leave"></button>
+    {#if words.can}
+      <div class="pages" role="group" aria-label="Show">
+        <button aria-pressed={page === 0} onclick={() => turn(false)}>Visualizer</button>
+        <button aria-pressed={page === 1} onclick={() => turn(true)}>Lyrics</button>
+      </div>
+    {/if}
+  </div>
   <div class="bottom">
     {#if t}
       <div class="who">
@@ -89,10 +137,10 @@
           class="icon-btn"
           onclick={() => {
             onclose();
-            customize.call(app, "visualizer");
+            customize.call(app, page ? "lyrics" : "visualizer");
           }}
-          aria-label="Customize visualizer"
-          title="Customize visualizer"><Icon name="sliders" size={20} /></button>
+          aria-label={page ? "Customize lyrics" : "Customize visualizer"}
+          title={page ? "Customize lyrics" : "Customize visualizer"}><Icon name="sliders" size={20} /></button>
       {/if}
       <button class="icon-btn" onclick={onclose} aria-label="Leave fullscreen" title="Leave fullscreen (Esc)"><Icon name="shrink" size={20} /></button>
     </div>
@@ -103,20 +151,36 @@
   .full {
     position: fixed; inset: 0; z-index: 45;
     background: var(--bg);
-    display: flex; flex-direction: column;
-    padding: 6vh 5vw 4vh;
+    display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
+    padding: 0 5vw 4vh;
+    transition: translate var(--spring-time) var(--spring);
     animation: in 320ms var(--ease-out);
   }
   .full.asleep { cursor: none; }
   @keyframes in { from { opacity: 0; transform: scale(1.02); } }
-  .vis { flex: 1; min-height: 0; }
-  .vis.bleed { margin: 0 -5vw; }
+  .full.held { transition: none; }
+  .page { position: absolute; inset: 0; transition: transform var(--glide-time) var(--glide), opacity var(--glide-time) var(--ease); }
+  .held .page, .held .aurora { transition: none; }
+  .words { inset: 84px 5vw calc(4vh + 84px); max-width: 1100px; margin-inline: auto; }
+  /* the cover's colours drifting behind the words */
+  .aurora { position: absolute; inset: 0; pointer-events: none; overflow: hidden; transition: opacity var(--glide-time) var(--ease); }
+  .aurora i { position: absolute; width: 130vmax; height: 130vmax; border-radius: 50%; opacity: 0.42; will-change: transform; }
+  .aurora i:nth-child(1) { left: -60vmax; top: -70vmax; background: radial-gradient(closest-side, var(--c0), transparent); animation: roam 26s ease-in-out infinite alternate; }
+  .aurora i:nth-child(2) { right: -70vmax; bottom: -75vmax; background: radial-gradient(closest-side, var(--c1), transparent); animation: roam 34s ease-in-out infinite alternate-reverse; }
+  @keyframes roam { to { transform: translate(22vmax, 26vmax) scale(1.15); } }
+  .head { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; align-items: center; padding: 6px 0 10px; transition: opacity 500ms var(--ease); }
+  .grab { width: 120px; height: 22px; display: grid; place-items: center; }
+  .grab::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ink-3); }
+  .pages { display: flex; gap: 4px; }
+  .pages button { position: relative; height: 40px; padding: 0 14px; font-weight: 600; color: var(--ink-3); transition: color 200ms var(--ease); }
+  .pages button[aria-pressed="true"] { color: var(--ink); }
+  .pages button[aria-pressed="true"]::after { content: ""; position: absolute; left: 50%; bottom: 3px; translate: -50% 0; width: 5px; height: 5px; border-radius: 50%; background: var(--red); }
   .bottom {
     display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
-    padding-top: 3vh;
+    padding-top: 3vh; position: relative;
     transition: opacity 500ms var(--ease);
   }
-  .asleep .bottom { opacity: 0; }
+  .asleep .bottom, .asleep .head { opacity: 0; }
   /* the full title and artist, wrapping onto more lines rather than being cut off */
   .who { min-width: 0; flex: 1; }
   .title { font-size: clamp(22px, 3vw, 40px); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
@@ -129,9 +193,10 @@
   .gap { width: 16px; }
   .busy { animation: blink 0.9s var(--ease) infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
-  @media (prefers-reduced-motion: reduce) { .full, .busy { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .full, .busy, .aurora i { animation: none; } }
   @media (max-width: 700px) {
     .bottom { flex-direction: column; align-items: stretch; gap: 14px; }
     .ctl { justify-content: center; }
+    .words { bottom: calc(4vh + 150px); }
   }
 </style>
