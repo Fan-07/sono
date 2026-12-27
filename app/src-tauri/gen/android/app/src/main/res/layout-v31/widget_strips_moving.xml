@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three strips, each twice as wide as the widget and the same after half its length. The
+     launcher slides them along itself, on every frame the screen draws, so the wave is as
+     smooth and sharp as the phone. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <LinearLayout
+        android:id="@+id/widget_l0"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:baselineAligned="false"
+        android:layoutAnimation="@anim/widget_wave_back_start"
+        android:weightSum="1">
+        <ImageView android:id="@+id/widget_s0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/widget_l1"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:baselineAligned="false"
+        android:layoutAnimation="@anim/widget_wave_mid_start"
+        android:weightSum="1">
+        <ImageView android:id="@+id/widget_s1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/widget_l2"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:baselineAligned="false"
+        android:layoutAnimation="@anim/widget_wave_front_start"
+        android:weightSum="1">
+        <ImageView android:id="@+id/widget_s2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    </LinearLayout>
+</FrameLayout>

@@ -105,15 +105,10 @@ object WavePaint {
    *  `at` is where in the loop it is, 0 to 1; `line` is how thick the crests are; less
    *  `strength` makes it fainter, for behind words. */
   fun draw(canvas: Canvas, box: RectF, loud: Loudness, colors: CoverColors, at: Float, line: Float, strength: Float = 1f) {
-    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    val crest = Paint(Paint.ANTI_ALIAS_FLAG)
-    crest.style = Paint.Style.STROKE
-    crest.strokeWidth = line
-    crest.strokeJoin = Paint.Join.ROUND
     for ((i, l) in layers.withIndex()) {
       val top = Path()
       var highest = 0f
-      val steps = 64
+      val steps = 160
       for (s in 0..steps) {
         val x = s / steps.toFloat()
         // 1 in the middle, 0 at the edges
@@ -134,29 +129,85 @@ object WavePaint {
         val px = box.left + x * box.width()
         if (s == 0) top.moveTo(px, box.bottom - up) else top.lineTo(px, box.bottom - up)
       }
-      val body = Path(top)
-      body.lineTo(box.right, box.bottom)
-      body.lineTo(box.left, box.bottom)
-      body.close()
-      val c = colors.waves[i]
-      fill.shader = LinearGradient(0f, box.bottom - highest, 0f, box.bottom, withAlpha(c, (158 * strength).toInt()), withAlpha(c, 0), Shader.TileMode.CLAMP)
-      canvas.drawPath(body, fill)
-      crest.color = withAlpha(c, (235 * strength * strength).toInt())
-      canvas.drawPath(top, crest)
+      hill(canvas, box, top, highest, colors.waves[i], line, strength)
     }
   }
 
-  /** The cover with the wave over its lower part, for Android's own player. */
-  fun onCover(cover: Bitmap?, colors: CoverColors, loud: Loudness, at: Float, size: Int = 480): Bitmap {
+  /** One hill: a body that fades out downwards, and a bright crest with a soft glow around it. */
+  private fun hill(canvas: Canvas, box: RectF, top: Path, highest: Float, c: Int, line: Float, strength: Float) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    val body = Path(top)
+    body.lineTo(box.right, box.bottom)
+    body.lineTo(box.left, box.bottom)
+    body.close()
+    p.shader = LinearGradient(
+      0f, box.bottom - highest, 0f, box.bottom,
+      intArrayOf(withAlpha(c, (175 * strength).toInt()), withAlpha(c, (70 * strength).toInt()), withAlpha(c, 0)),
+      floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+    )
+    canvas.drawPath(body, p)
+    p.shader = null
+    p.style = Paint.Style.STROKE
+    p.strokeJoin = Paint.Join.ROUND
+    for ((wide, alpha) in listOf(7f to 16, 4.4f to 26, 2.4f to 44)) {
+      p.strokeWidth = line * wide
+      p.color = withAlpha(c, (alpha * strength).toInt())
+      canvas.drawPath(top, p)
+    }
+    p.strokeWidth = line
+    p.color = withAlpha(lighter(c), (245 * strength).toInt())
+    canvas.drawPath(top, p)
+  }
+
+  /** One of the three hills as a strip that can slide along forever: `w` is one round of it, and
+   *  the strip is two of them. It's drawn as tall as loud music makes it. */
+  fun strip(layer: Int, w: Int, h: Int, line: Float, strength: Float, colors: CoverColors): Bitmap {
+    val out = Bitmap.createBitmap(max(w, 1) * 2, max(h, 1), Bitmap.Config.ARGB_8888)
+    val box = RectF(0f, 0f, out.width.toFloat(), h.toFloat())
+    // (whole numbers of swells per round, so the end meets the beginning)
+    val slow = intArrayOf(1, 1, 2)[layer]
+    val fast = intArrayOf(2, 3, 3)[layer]
+    val shift = floatArrayOf(0.05f, 0.4f, 0.75f)[layer]
+    val middle = floatArrayOf(0.56f, 0.44f, 0.32f)[layer]
+    val swing = floatArrayOf(0.27f, 0.23f, 0.18f)[layer]
+    val top = Path()
+    var highest = 0f
+    val steps = 320
+    // a little past both ends, so the crest isn't cut off at the edge of the picture
+    for (s in -4..steps + 4) {
+      val x = 2f * s / steps
+      val up = h * (middle + swing * (0.62 * sin(2 * PI * (slow * x + shift)) + 0.38 * sin(2 * PI * (fast * x + shift * 1.7f)))).toFloat()
+      highest = max(highest, up)
+      if (s == -4) top.moveTo(x * w, h - up) else top.lineTo(x * w, h - up)
+    }
+    hill(Canvas(out), box, top, highest, colors.waves[layer], line, strength)
+    return out
+  }
+
+  private fun lighter(c: Int) = Color.rgb(
+    Color.red(c) + (255 - Color.red(c)) * 2 / 5, Color.green(c) + (255 - Color.green(c)) * 2 / 5, Color.blue(c) + (255 - Color.blue(c)) * 2 / 5,
+  )
+
+  /** The cover, darker towards the bottom, for the wave to go on. */
+  fun background(cover: Bitmap?, colors: CoverColors, size: Int): Bitmap {
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     val full = RectF(0f, 0f, size.toFloat(), size.toFloat())
     c.drawColor(colors.back)
     if (cover != null) c.drawBitmap(cover, fill(cover, full), Paint(Paint.FILTER_BITMAP_FLAG))
     shade(c, full, colors.back, 0.45f)
+    return out
+  }
+
+  /** The cover with the wave over its lower part, for Android's own player. */
+  fun onCover(background: Bitmap, colors: CoverColors, loud: Loudness, at: Float): Bitmap {
+    val size = background.width
+    val out = background.copy(Bitmap.Config.ARGB_8888, true)
+    val c = Canvas(out)
+    val full = RectF(0f, 0f, size.toFloat(), size.toFloat())
     // Many phones show only the middle strip of the picture, as wide as the player: tall
     // enough that the wave is in that strip too.
-    draw(c, RectF(0f, size * 0.08f, full.right, size * 0.92f), loud, colors, at, size / 150f)
+    draw(c, RectF(0f, size * 0.08f, full.right, size * 0.92f), loud, colors, at, size / 190f)
     return out
   }
 
