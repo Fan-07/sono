@@ -13,7 +13,7 @@ vi.stubGlobal("localStorage", {
   removeItem: (k: string) => void mem.delete(k),
 });
 
-const { skin, defaults, readMotion, PRESETS } = await import("./skin.svelte");
+const { skin, defaults, readMotion, readVis, PRESETS } = await import("./skin.svelte");
 
 describe("the dotted Nothing font stays the default", () => {
   it("is the default title font", () => {
@@ -63,5 +63,23 @@ describe("Max animations", () => {
     expect(readMotion(d, { style: "calm" }).style).toBe("calm");
     expect(readMotion(d, { style: "off" }).style).toBe("off");
     expect(readMotion(d, { v: 2, style: "lively" }).style).toBe("lively");
+  });
+});
+
+describe("the wave as the default visualizer", () => {
+  const d = defaults().vis;
+  it("is what a new Sono starts with, and what Reset goes back to", () => expect(d.style).toBe("wave"));
+  it("replaces the old dots once on computers", () => {
+    expect(readVis(d, { ...d, v: 2, style: "dots" }, false).style).toBe("wave");
+    expect(readVis(d, { ...d, v: undefined, style: "dots" }, false).style).toBe("wave");
+    expect(readVis(d, { ...d, v: 3, style: "dots" }, false).style).toBe("dots");
+  });
+  it("leaves a visualizer that was picked or adjusted alone", () => {
+    for (const style of ["bars", "line", "mirror"] as const) expect(readVis(d, { ...d, v: 2, style }, false).style).toBe(style);
+    expect(readVis(d, { ...d, v: 2, style: "dots", color: "#ff0000" }, false).style).toBe("dots");
+  });
+  it("keeps dots on phones that went back to them", () => {
+    expect(readVis(d, { ...d, v: 2, style: "dots" }, true).style).toBe("dots");
+    expect(readVis(d, { ...d, v: undefined, style: "dots" }, true).style).toBe("wave");
   });
 });
