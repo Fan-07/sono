@@ -3,9 +3,11 @@ package io.github.fan07.sono
 // Sono on the home screen. Two widgets:
 //  - Player: cover, song and buttons; one row, or a bigger player when it's made taller
 //  - Cover: the cover itself, with a play button
-// Both have Sono's wave. A widget can't draw by itself, so while music plays Sono hands the
-// launcher one loop of the wave as a few pictures and the launcher flips through them. Every
-// few seconds there's a new loop, as loud or quiet as the music is by then.
+// Both have Sono's wave. A widget can't draw by itself, so Sono hands the launcher the wave's
+// three hills as long strips, and the launcher slides them along (res/anim/widget_wave_*.xml).
+// While music plays Sono only tells it, every second or so, how tall the hills should be.
+// Before Android 12 a widget couldn't round off moving things or change their height: there it's
+// one loop of the wave as a few pictures that the launcher flips through.
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -17,6 +19,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
@@ -39,13 +42,18 @@ object Widgets {
   private const val CORNER = 24f // dp, like widget_card.xml
   /** How much memory one widget's pictures may take. Android refuses more than about 1.5
    *  screens of it, and small or old phones have small screens: then this shrinks until it fits. */
-  private var pictureBytes = 5_000_000
+  private var pictureBytes = 8_000_000
 
   private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "sono-widgets").also { it.isDaemon = true } }
   private val waiting = AtomicBoolean(false)
 
   @Volatile private var song: WidgetSong? = null
   @Volatile private var loud = Loudness.USUAL
+  /** How tall the three hills are now, eased after the music so they never jump. */
+  private val tall = floatArrayOf(0.8f, 0.8f, 0.8f)
+  /** The widgets there are, and the layout each one has now. */
+  private val shown = HashMap<Int, Int>()
+  private val slides = Build.VERSION.SDK_INT >= 31
   private var colorsFor: Bitmap? = null
   private var colors = CoverColors.PLAIN
 
@@ -70,7 +78,43 @@ object Widgets {
   /** How loud the music is now, for the next loop of the wave. */
   fun follow(ctx: Context, now: Loudness) {
     loud = now
-    redraw(ctx)
+    if (!slides) {
+      redraw(ctx)
+      return
+    }
+    worker.execute {
+      if (song?.playing != true) return@execute
+      ease(now)
+      val wm = AppWidgetManager.getInstance(ctx) ?: return@execute
+      try {
+        // (only the heights. Android adds them to what the widget already had and hands the
+        // launcher all of it again, so the wave has to be a "stable" view: see build)
+        for ((id, layout) in shown) {
+          val v = RemoteViews(ctx.packageName, layout)
+          heights(v, tall)
+          wm.partiallyUpdateAppWidget(id, v)
+        }
+      } catch (e: Exception) {
+        Log.w("Sono", "the widgets' wave can't follow: $e")
+      }
+    }
+  }
+
+  /** How often to call [follow]. */
+  val followEvery = if (slides) 1_400L else 10_000L
+
+  private fun ease(now: Loudness) {
+    for ((i, l) in floatArrayOf(now.low, now.mid, now.high).withIndex()) {
+      val want = 0.42f + 0.58f * l.coerceIn(0f, 1f)
+      tall[i] += (want - tall[i]).coerceIn(-0.09f, 0.09f)
+    }
+  }
+
+  private val strips = intArrayOf(R.id.widget_s0, R.id.widget_s1, R.id.widget_s2)
+  private val hills = intArrayOf(R.id.widget_l0, R.id.widget_l1, R.id.widget_l2)
+
+  private fun heights(v: RemoteViews, of: FloatArray) {
+    for (i in hills.indices) v.setFloat(hills[i], "setScaleY", of[i])
   }
 
   fun any(ctx: Context): Boolean = ids(ctx, PlayerWidget::class.java).isNotEmpty() || ids(ctx, CoverWidget::class.java).isNotEmpty()
@@ -104,6 +148,7 @@ object Widgets {
         }
         val wm = AppWidgetManager.getInstance(ctx)
         if (wm != null) {
+          shown.clear()
           for (id in ids(ctx, PlayerWidget::class.java)) put(ctx, wm, id, s, false)
           for (id in ids(ctx, CoverWidget::class.java)) put(ctx, wm, id, s, true)
         }
@@ -124,6 +169,7 @@ object Widgets {
       val views = build(ctx, s, colors, loud, cover, if (w > 0) w else if (cover) 160 else 320, if (h > 0) h else if (cover) 160 else 72)
       try {
         wm.updateAppWidget(id, views)
+        shown[id] = views.layoutId
         return
       } catch (e: IllegalArgumentException) {
         // too much for this phone: smaller pictures, from now on
@@ -140,26 +186,33 @@ object Widgets {
   fun build(ctx: Context, s: WidgetSong, colors: CoverColors, loud: Loudness, cover: Boolean, w: Int, h: Int): RemoteViews {
     val tall = !cover && h >= 136
     val layout = when {
-      cover -> if (s.playing) R.layout.widget_cover_moving else R.layout.widget_cover_still
-      tall -> if (s.playing) R.layout.widget_card_moving else R.layout.widget_card_still
-      else -> if (s.playing) R.layout.widget_row_moving else R.layout.widget_row_still
+      cover -> if (s.playing && !slides) R.layout.widget_cover_moving else R.layout.widget_cover_still
+      tall -> if (s.playing && !slides) R.layout.widget_card_moving else R.layout.widget_card_still
+      else -> if (s.playing && !slides) R.layout.widget_row_moving else R.layout.widget_row_still
     }
     val v = RemoteViews(ctx.packageName, layout)
     val density = ctx.resources.displayMetrics.density
 
-    // the wave, a little less sharp than the screen: it's soft anyway, and it saves memory
-    val frames = if (s.playing) FRAMES else 1
-    val scale = min(density, sqrt(pictureBytes * 0.75f / (w.toFloat() * h * 4 * FRAMES)))
-    for (i in 0 until frames) {
-      val pic = WavePaint.alone(
-        (w * scale).toInt(), (h * scale).toInt(), if (tall) 0.3f else 0.2f, if (tall) 0.9f else 0.62f, CORNER * scale, max(1f, 1.6f * scale),
-        if (s.playing) loud else Loudness.CALM, colors, i / FRAMES.toFloat(),
-      )
-      v.setImageViewBitmap(frameIds[i], pic)
-    }
+    if (slides) {
+      // as sharp as the screen, unless that's more than Android takes
+      val part = if (cover) 0.55f else if (tall) 0.7f else 0.8f // how much of the widget they reach over (layout-v31)
+      val scale = min(density, sqrt(pictureBytes * 0.75f / (2 * 3 * 4 * w.toFloat() * h * part)))
+      val strength = if (tall) 0.95f else 0.68f
+      val wave = RemoteViews(ctx.packageName, if (s.playing) R.layout.widget_strips_moving else R.layout.widget_strips_still)
+      val high = max(1, (h * part * scale).toInt())
+      for (i in strips.indices) {
+        wave.setImageViewBitmap(strips[i], WavePaint.strip(i, (w * scale).toInt(), high, max(1f, 1.5f * scale), strength, colors))
+        wave.setFloat(hills[i], "setPivotY", h * part * density)
+      }
+      heights(wave, if (s.playing) this.tall else floatArrayOf(0.3f, 0.27f, 0.24f))
+      // Going in is what starts it sliding. "Stable" with the same number means the launcher
+      // keeps the one it has when there's news, so it slides on instead of starting over.
+      v.removeAllViews(R.id.widget_wave)
+      v.addStableView(R.id.widget_wave, wave, if (s.playing) 1 else 2)
+    } else flipbook(v, s, colors, loud, tall, w, h, density)
 
     if (cover) {
-      val k = min(min(density, 480f / max(w, h)), sqrt(pictureBytes * 0.2f / (w.toFloat() * h * 4)))
+      val k = min(min(density, 900f / max(w, h)), sqrt(pictureBytes * 0.2f / (w.toFloat() * h * 4)))
       v.setImageViewBitmap(R.id.widget_back, WavePaint.rounded(s.cover, colors, (w * k).toInt(), (h * k).toInt(), CORNER * k, true))
     } else {
       v.setInt(R.id.widget_back, "setColorFilter", colors.back)
@@ -177,11 +230,24 @@ object Widgets {
     v.setImageViewResource(R.id.widget_toggle_icon, if (s.playing) R.drawable.widget_pause else R.drawable.widget_play)
     v.setContentDescription(R.id.widget_toggle_icon, ctx.getString(if (s.playing) R.string.widget_pause else R.string.widget_play))
 
-    v.setOnClickPendingIntent(R.id.widget_root, open(ctx, null))
+    v.setOnClickPendingIntent(if (slides) android.R.id.background else R.id.widget_root, open(ctx, null))
     v.setOnClickPendingIntent(R.id.widget_toggle, button(ctx, NowPlaying.ACTION_TOGGLE, 1))
     if (!cover) v.setOnClickPendingIntent(R.id.widget_next, button(ctx, NowPlaying.ACTION_NEXT, 2))
     if (tall) v.setOnClickPendingIntent(R.id.widget_prev, button(ctx, NowPlaying.ACTION_PREV, 3))
     return v
+  }
+
+  /** Android 8 to 11: one loop of the wave, a picture for each moment of it. */
+  private fun flipbook(v: RemoteViews, s: WidgetSong, colors: CoverColors, loud: Loudness, tall: Boolean, w: Int, h: Int, density: Float) {
+    val frames = if (s.playing) FRAMES else 1
+    val scale = min(density, sqrt(pictureBytes * 0.75f / (w.toFloat() * h * 4 * FRAMES)))
+    for (i in 0 until frames) {
+      val pic = WavePaint.alone(
+        (w * scale).toInt(), (h * scale).toInt(), if (tall) 0.3f else 0.2f, if (tall) 0.9f else 0.62f, CORNER * scale, max(1f, 1.6f * scale),
+        if (s.playing) loud else Loudness.CALM, colors, i / FRAMES.toFloat(),
+      )
+      v.setImageViewBitmap(frameIds[i], pic)
+    }
   }
 
   fun openIntent(ctx: Context, action: String?): Intent {
