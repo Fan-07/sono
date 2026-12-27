@@ -175,11 +175,14 @@ press()
 check("play on the widget plays", wait_state(3), state())
 check("without opening Sono", f"{PKG}/" not in adb("dumpsys window | grep mCurrentFocus"))
 time.sleep(14)  # long enough for a wave as loud as the music
-for i in range(3):
+for i in range(6):
     shot(f"home-{i}")
     time.sleep(0.2)
-show("home-paused", "home-0", "home-1", "home-2")
-check("the wave in the widgets moves", moved("home-0", "home-1", "iw:ih*0.85:0:ih*0.08") + moved("home-1", "home-2", "iw:ih*0.85:0:ih*0.08") > 0.15)
+show("home-paused", "home-0", "home-2", "home-5")
+steps = [moved(f"home-{i}", f"home-{i + 1}", "iw:ih*0.85:0:ih*0.08") for i in range(5)]
+print("the wave moved by", [round(s, 2) for s in steps])
+check("the wave in the widgets moves", sum(steps) > 0.4, steps)
+check("and never stands still", min(steps) > 0.03, steps)
 press()
 check("pause on the widget pauses", wait_state(2), state())
 check("and the widget says so", find("Play", 10) is not None)
