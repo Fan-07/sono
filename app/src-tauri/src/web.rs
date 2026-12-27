@@ -1177,7 +1177,10 @@ pub fn web_open(url: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
-    let ticket = crate::state::hush(&app);
+    let ticket = crate::state::hush(&app, |st| {
+        let web = app.state::<WebState>();
+        coming(st, tracks.iter().skip(start).map(|t| Some(play_item(st, &web, t))))
+    });
     let items: Res<Vec<QItem>> = blocking({
         let app = app.clone();
         move || {
@@ -1199,6 +1202,13 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
     })
     .await;
     play_looked_up(app, ticket, items.map(|items| (items, start))).await
+}
+
+/// What to show while a picked song is looked up: the song, and what follows it (not when
+/// shuffled: the order isn't known yet).
+fn coming(st: &AppState, songs: impl Iterator<Item = Option<QItem>>) -> Vec<QItem> {
+    let shuffled = st.queue.lock().unwrap().shuffle;
+    songs.flatten().take(if shuffled { 1 } else { 31 }).collect()
 }
 
 /// Play what a look-up came back with, unless another song was picked while it ran.
@@ -1716,7 +1726,11 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
 pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
-    let ticket = crate::state::hush(&app);
+    let ticket = crate::state::hush(&app, |st| {
+        let web = app.state::<WebState>();
+        let items: Vec<PItem> = web.playlists.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.items.iter().skip(start).take(40).cloned().collect()).unwrap_or_default();
+        coming(st, items.iter().map(|i| playable(st, &web, i)))
+    });
     let found = blocking({
         let app = app.clone();
         move || {
