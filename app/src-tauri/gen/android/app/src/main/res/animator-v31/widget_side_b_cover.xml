@@ -4,14 +4,14 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_enabled="true">
         <set>
-            <objectAnimator android:propertyName="rotation" android:valueTo="0.9" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
-            <objectAnimator android:propertyName="rotationY" android:valueTo="2" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+            <objectAnimator android:propertyName="rotation" android:valueTo="0.9" android:valueType="floatType" android:duration="5200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+            <objectAnimator android:propertyName="rotationY" android:valueTo="2" android:valueType="floatType" android:duration="5200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
         </set>
     </item>
     <item>
         <set>
-            <objectAnimator android:propertyName="rotation" android:valueTo="-0.9" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
-            <objectAnimator android:propertyName="rotationY" android:valueTo="-2" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+            <objectAnimator android:propertyName="rotation" android:valueTo="-0.9" android:valueType="floatType" android:duration="5200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+            <objectAnimator android:propertyName="rotationY" android:valueTo="-2" android:valueType="floatType" android:duration="5200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
         </set>
     </item>
 </selector>

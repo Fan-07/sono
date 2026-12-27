@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a hill of the wave: tall when the music has more of it than usual, lower when it has less -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true">
+        <objectAnimator android:propertyName="scaleY" android:valueTo="1" android:valueType="floatType" android:duration="2200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+    </item>
+    <item>
+        <objectAnimator android:propertyName="scaleY" android:valueTo="0.68" android:valueType="floatType" android:duration="2200" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+    </item>
+</selector>
