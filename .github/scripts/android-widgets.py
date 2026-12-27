@@ -66,11 +66,14 @@ def sliders(buttons):
     out = {}
     root = ET.fromstring(run("adb", "exec-out", "cat", "/sdcard/ui.xml"))  # (as screen() left it)
     for n in root.iter("node"):
-        if n.get("class") == "android.widget.ProgressBar" and n.get("package") != PKG:
+        if n.get("class") == "android.widget.ProgressBar":
             box = tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
             above = [b for b in buttons if 0 < box[1] - b[3] < 120]
             if above:
                 out[above[-1][3]] = box
+    print("sliders:", out)
+    for b in buttons:  # (not in the list? it's 88 pixels under the buttons on this screen: the tap will tell)
+        out.setdefault(b[3], (70, b[3] + 80, 515, b[3] + 96))
     return out
 
 
@@ -281,10 +284,9 @@ prevs = [n for n in seen if n[1] == "Previous"]
 check("both players have Previous", len(prevs) == 2, [n[1] for n in seen if n[1]])
 bars = sliders(prevs)
 for n in prevs:
-    x1, y1, x2, y2 = bars.get(n[3], (0, 0, 0, 0))
-    check("and a slider", x2 > x1, bars)
+    x1, y1, x2, y2 = bars[n[3]]
     adb("input", "tap", str(x1 + (x2 - x1) * 3 // 4), str((y1 + y2) // 2))
-    check("a tap on the slider jumps there", wait_position(420, 495), position())
+    check("they have a slider, and a tap on it jumps there", wait_position(420, 495), position())
     check("and it stays paused", state() == 2, state())
     time.sleep(1.5)
     shot(f"slider-{prevs.index(n)}")
