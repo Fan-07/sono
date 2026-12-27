@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { albumArtId, artistArtId, downloadState, fame, importSummary, itemKind, mergeAlbums, parseTaste, searchDelay, squashName, type WebTrack } from "./webapi";
+import { albumArtId, artistArtId, asking, downloadState, fame, importSummary, itemKind, lookLabel, mergeAlbums, otherPictures, parseTaste, searchDelay, squashName, type PItem, type WebTrack } from "./webapi";
 
 describe("taste", () => {
   it("splits on commas, semicolons and lines, and drops blanks", () => {
@@ -90,4 +90,25 @@ it("albums asked for and albums made from songs are one list", () => {
   expect(asked[0].tracks.length).toBe(0);
   expect(albumArtId(all[0])).toBe("web:album:pinkerton|weezer");
   expect(albumArtId(all[2])).toBe("web:deezer:1");
+});
+
+describe("songs that weren't found", () => {
+  const web = (preview = false) => ({ id: "x", stream: "s", preview }) as PItem["web"];
+  const item = (more: Partial<PItem>): PItem => ({ title: "Indestructible", artist: "Disturbed", album: "", duration: 278, local: null, web: null, ...more });
+
+  it("asks about the ones another release was found for", () => {
+    const all = [item({}), item({ maybe: web() }), item({ web: web(true), maybe: web() }), item({ web: web(), maybe: web() }), item({ local: "/a.mp3", maybe: web() })];
+    expect(asking(all)).toEqual([all[1], all[2]]);
+  });
+  it("searches again once one song was found", () => {
+    expect(lookLabel([item({}), item({ web: web(true) })])).toBe("Find full songs");
+    expect(lookLabel([item({}), item({ web: web() })])).toBe("Search again");
+  });
+});
+
+describe("a playlist's old pictures", () => {
+  it("offers the removed one again, and not the one that's shown", () => {
+    expect(otherPictures(null, ["spotify"])).toEqual(["spotify"]);
+    expect(otherPictures("mine", ["mine", "spotify", null, "spotify"])).toEqual(["spotify"]);
+  });
 });

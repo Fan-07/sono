@@ -501,6 +501,11 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
 /// Skip to the next track (wrapping round unless repeat is off). Shared with the media keys.
 pub fn go_next(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
+    // a picked song is still being looked up: the queue isn't its own yet, so there's no telling
+    // what comes next
+    if st.coming.lock().unwrap().is_some() {
+        return Ok(());
+    }
     let (to, n) = {
         let q = st.queue.lock().unwrap();
         (q.next_index(), q.items.len())
@@ -528,6 +533,9 @@ pub fn go_next(app: &AppHandle) -> Result<(), String> {
 /// starts over (or goes round to the last one, with repeat on). Shared with the media keys.
 pub fn go_prev(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
+    if st.coming.lock().unwrap().is_some() {
+        return Ok(());
+    }
     let to = st.queue.lock().unwrap().prev_index();
     match to {
         Some(to) => state::start(app, to),

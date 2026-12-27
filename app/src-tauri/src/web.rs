@@ -44,6 +44,11 @@ pub struct PItem {
     /// For imported songs: how sure Sono is that `web` (or `local`) is the song the
     /// playlist named, 0 to 1.
     pub sure: Option<f64>,
+    /// The song wasn't found, but this other release of it (a different length) was: Sono asks
+    /// whether to use it instead.
+    pub maybe: Option<WebTrack>,
+    /// "No" was the answer: it isn't asked again.
+    pub declined: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -55,12 +60,16 @@ pub struct Playlist {
     pub icon: String,
     /// A `data:` image.
     pub picture: Option<String>,
+    /// Pictures it had before, the latest first, to go back to.
+    pub pictures: Vec<String>,
     pub description: String,
     pub items: Vec<PItem>,
     /// Where it was imported from, if it was.
     pub source: Option<String>,
     /// Something to know about the import (like only the first 100 songs being shared).
     pub note: Option<String>,
+    /// How many songs were left out because they were in there already.
+    pub repeats: usize,
     pub created: u64,
     /// Downloaded: every online song in it is kept for offline (see the top of this file).
     pub offline: bool,
@@ -1178,7 +1187,10 @@ pub fn web_open(url: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
-    let ticket = crate::state::hush(&app);
+    let ticket = crate::state::hush(&app, |st| {
+        let web = app.state::<WebState>();
+        coming(st, tracks.iter().skip(start).map(|t| Some(play_item(st, &web, t))))
+    });
     let items: Res<Vec<QItem>> = blocking({
         let app = app.clone();
         move || {
@@ -1200,6 +1212,13 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
     })
     .await;
     play_looked_up(app, ticket, items.map(|items| (items, start))).await
+}
+
+/// What to show while a picked song is looked up: the song, and what follows it (not when
+/// shuffled: the order isn't known yet).
+fn coming(st: &AppState, songs: impl Iterator<Item = Option<QItem>>) -> Vec<QItem> {
+    let shuffled = st.queue.lock().unwrap().shuffle;
+    songs.flatten().take(if shuffled { 1 } else { 31 }).collect()
 }
 
 /// Play what a look-up came back with, unless another song was picked while it ran.
@@ -1621,6 +1640,18 @@ fn new_id() -> String {
     library::id_of(&format!("{:?}{}", std::time::SystemTime::now(), std::process::id()))
 }
 
+/// The pictures a playlist can go back to once `now` is its picture.
+fn old_pictures(before: &Playlist, now: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in before.picture.iter().chain(&before.pictures) {
+        if Some(p.as_str()) != now && !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    out.truncate(4); // (they're all in playlists.json)
+    out
+}
+
 /// Create a playlist (empty id) or replace one with the same id.
 #[tauri::command]
 pub fn playlist_save(web: State<'_, WebState>, mut playlist: Playlist) -> Res<Vec<Playlist>> {
@@ -1639,6 +1670,8 @@ pub fn playlist_save(web: State<'_, WebState>, mut playlist: Playlist) -> Res<Ve
         } else if let Some(p) = all.iter_mut().find(|p| p.id == playlist.id) {
             // (only Download / Remove download change this)
             playlist.offline = p.offline;
+            playlist.pictures = old_pictures(p, playlist.picture.as_deref());
+            playlist.repeats = p.repeats;
             *p = playlist;
         } else {
             all.insert(0, playlist);
@@ -1672,8 +1705,7 @@ pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppS
                 album: t.album.clone(),
                 duration: t.duration,
                 local: Some(t.path.clone()),
-                web: None,
-                sure: None,
+                ..Default::default()
             })
             .collect()
     };
@@ -1682,9 +1714,8 @@ pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppS
         artist: t.artist.clone(),
         album: t.album.clone(),
         duration: t.duration,
-        local: None,
         web: Some(t),
-        sure: None,
+        ..Default::default()
     }));
     {
         let mut all = web.playlists.lock().unwrap();
@@ -1717,7 +1748,11 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
 pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
-    let ticket = crate::state::hush(&app);
+    let ticket = crate::state::hush(&app, |st| {
+        let web = app.state::<WebState>();
+        let items: Vec<PItem> = web.playlists.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.items.iter().skip(start).take(40).cloned().collect()).unwrap_or_default();
+        coming(st, items.iter().map(|i| playable(st, &web, i)))
+    });
     let found = blocking({
         let app = app.clone();
         move || {
@@ -2108,12 +2143,14 @@ pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>
             return Err(crate::connection::offline());
         }
         let named = |w: &online::Wanted| PItem { title: w.title.clone(), artist: w.artist.clone(), album: w.album.clone(), duration: w.duration, ..Default::default() };
+        let (songs, repeats) = without_repeats(imported.songs);
         let playlist = Playlist {
             id: new_id(),
             name: imported.name,
             icon: "🎵".into(),
             picture: imported.picture.as_deref().and_then(image_data_url),
-            items: imported.songs.iter().map(named).collect(),
+            items: songs.iter().map(named).collect(),
+            repeats,
             source: is_link.then(|| link.to_string()),
             note: imported.note,
             created: now_secs(),
@@ -2123,10 +2160,115 @@ pub async fn playlist_import(app: AppHandle, input: String) -> Res<Vec<Playlist>
         let web = app.state::<WebState>();
         web.playlists.lock().unwrap().insert(0, playlist);
         web.save_playlists()?;
-        look_up(&app, &id, imported.songs);
+        look_up(&app, &id, songs, true);
         Ok(web.playlists.lock().unwrap().clone())
     })
     .await
+}
+
+/// What tells songs of a playlist apart.
+struct Named {
+    key: String,
+    artist: String,
+    duration: f64,
+    /// What plays for it, when that's surely the song.
+    plays: Option<String>,
+}
+
+impl Named {
+    fn new(title: &str, artist: &str, duration: f64) -> Named {
+        Named { key: sono_core::catalog::recording_key(title), artist: artist.to_string(), duration, plays: None }
+    }
+
+    fn of(i: &PItem) -> Named {
+        let plays = match (&i.local, &i.web) {
+            (Some(p), _) => Some(p.to_string_lossy().into_owned()),
+            (None, Some(w)) => Some(w.id.clone()),
+            _ => None,
+        };
+        let sure = i.sure.is_none_or(|s| s >= sono_core::catalog::SURE);
+        Named { plays: plays.filter(|_| sure), ..Named::new(&i.title, &i.artist, i.duration) }
+    }
+
+    fn same(&self, o: &Named) -> bool {
+        let named_alike = !self.key.is_empty()
+            && self.key == o.key
+            && (online::norm(&self.artist) == online::norm(&o.artist) && (self.duration <= 0.0 || o.duration <= 0.0 || (self.duration - o.duration).abs() <= 12.0)
+                || sono_core::catalog::same_recording((&self.artist, self.duration), (&o.artist, o.duration)));
+        named_alike || (self.plays.is_some() && self.plays == o.plays)
+    }
+}
+
+/// An imported playlist's songs, each only once, and how many were left out.
+fn without_repeats(songs: Vec<online::Wanted>) -> (Vec<online::Wanted>, usize) {
+    let mut seen: Vec<Named> = Vec::new();
+    let all = songs.len();
+    let mut out = Vec::new();
+    for s in songs {
+        let n = Named::new(&s.title, &s.artist, s.duration);
+        if !seen.iter().any(|o| o.same(&n)) {
+            seen.push(n);
+            out.push(s);
+        }
+    }
+    let left_out = all - out.len();
+    (out, left_out)
+}
+
+/// The same once they're looked up: two names can turn out to be one song. The first place in
+/// the list stays, with whichever of the two plays in full.
+fn drop_repeats(p: &mut Playlist) {
+    let mut seen: Vec<Named> = Vec::new();
+    let mut out: Vec<PItem> = Vec::new();
+    for i in std::mem::take(&mut p.items) {
+        let n = Named::of(&i);
+        match seen.iter().position(|o| o.same(&n)) {
+            Some(at) => {
+                if lacking(&out[at]) && !lacking(&i) {
+                    out[at] = i;
+                    seen[at] = n;
+                }
+                p.repeats += 1;
+            }
+            None => {
+                seen.push(n);
+                out.push(i);
+            }
+        }
+    }
+    p.items = out;
+}
+
+/// The answer to "that song wasn't found, but this one was: add it instead?"
+#[tauri::command]
+pub fn playlist_answer(app: AppHandle, web: State<'_, WebState>, id: String, title: String, artist: String, yes: bool) -> Res<Vec<Playlist>> {
+    let offline = {
+        let mut all = web.playlists.lock().unwrap();
+        let p = all.iter_mut().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        for i in p.items.iter_mut().filter(|i| i.maybe.is_some() && i.title == title && i.artist == artist) {
+            answer(i, yes);
+        }
+        p.offline
+    };
+    web.save_playlists()?;
+    if yes && offline {
+        start_download(&app, &id);
+    }
+    Ok(web.playlists.lock().unwrap().clone())
+}
+
+fn answer(i: &mut PItem, yes: bool) {
+    let Some(w) = i.maybe.take() else { return };
+    if !yes {
+        i.declined = true;
+        return;
+    }
+    i.duration = w.duration;
+    if i.album.is_empty() {
+        i.album = w.album.clone();
+    }
+    i.sure = None; // (you said so yourself)
+    i.web = Some(w);
 }
 
 /// Look again for the songs of a playlist that weren't found before.
@@ -2152,7 +2294,7 @@ pub async fn playlist_rematch(app: AppHandle, id: String) -> Res<Vec<Playlist>> 
         if !missing.is_empty() && !crate::connection::check(&app) {
             return Err(crate::connection::offline());
         }
-        look_up(&app, &id, missing);
+        look_up(&app, &id, missing, false);
         Ok(web.playlists.lock().unwrap().clone())
     })
     .await
@@ -2182,6 +2324,9 @@ fn fill_in(items: &mut [PItem], want: &online::Wanted, found: &PItem) {
         if slot.album.is_empty() {
             slot.album = found.album.clone();
         }
+        if !lacking(slot) {
+            slot.maybe = None;
+        }
     }
 }
 
@@ -2192,7 +2337,8 @@ fn fill_in(items: &mut [PItem], want: &online::Wanted, found: &PItem) {
 /// name, cover and ISRC, and a 30-second preview), and a free full copy of it from the
 /// libraries when one matches closely enough, which then plays instead of the preview.
 /// Songs nobody has stay in the playlist, greyed out, so nothing silently disappears.
-fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
+/// `fresh`: the playlist was imported just now.
+fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>, fresh: bool) {
     let (app, id) = (app.clone(), id.to_string());
     std::thread::spawn(move || {
         let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
@@ -2238,11 +2384,54 @@ fn look_up(app: &AppHandle, id: &str, songs: Vec<online::Wanted>) {
         // once more for all of them: an edit made on screen meanwhile may have put back the
         // list as it was before some were found
         put(&results.into_inner().unwrap());
+        if let Some(p) = web.playlists.lock().unwrap().iter_mut().find(|p| p.id == id && (fresh || p.source.is_some())) {
+            drop_repeats(p);
+        }
         let _ = web.save_playlists();
+        suggest_others(&web, &id, &keys);
         let mut p = so_far.into_inner().unwrap();
         p.running = false;
         let _ = app.emit("sono://import", p);
     });
+}
+
+/// For the songs of a playlist that still don't play in full: is there another release of it,
+/// longer or shorter, that does? It's kept with the song, for the interface to ask about.
+fn suggest_others(web: &WebState, id: &str, keys: &Keys) {
+    // (with what the catalog knows of it: its proper name and cover)
+    let missing: Vec<(online::Wanted, Option<WebTrack>)> = {
+        let all = web.playlists.lock().unwrap();
+        let Some(p) = all.iter().find(|p| p.id == id) else { return };
+        let ask = |i: &&PItem| lacking(i) && !i.declined && i.maybe.is_none() && i.duration > 0.0;
+        let named = |i: &PItem| online::Wanted { title: i.title.clone(), artist: i.artist.clone(), album: i.album.clone(), duration: i.duration, isrc: None };
+        p.items.iter().filter(ask).map(|i| (named(i), i.web.clone())).collect()
+    };
+    // a copy that plays, by name alone
+    let by_name = |w: &online::Wanted, known: Option<&WebTrack>| {
+        let (f, _) = online::find_free(&online::Wanted { duration: 0.0, ..w.clone() }, keys)?;
+        let f = sono_core::catalog::near_misses(w, vec![f]).pop()?;
+        Some(known.map_or(f.clone(), |k| sono_core::catalog::adopt(k, f)))
+    };
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..missing.len().min(3) {
+            scope.spawn(|| {
+                while !sono_core::net::blocked()
+                    && let Some((w, known)) = missing.get(next.fetch_add(1, Ordering::SeqCst))
+                {
+                    // (only ones that play: "yes" shouldn't add another song that doesn't)
+                    let other = by_name(w, known.as_ref()).or_else(|| sono_core::catalog::other_lengths(w).iter().find_map(|t| full_version(web, t, keys)));
+                    let Some(other) = other else { continue };
+                    let mut all = web.playlists.lock().unwrap();
+                    let Some(p) = all.iter_mut().find(|p| p.id == id) else { return };
+                    for i in p.items.iter_mut().filter(|i| lacking(i) && !i.declined && i.title == w.title && i.artist == w.artist) {
+                        i.maybe = Some(other.clone());
+                    }
+                }
+            });
+        }
+    });
+    let _ = web.save_playlists();
 }
 
 /// Run `find` for songs 0 to `n`, a few at a time, and hand each answer to `tell` (with true
@@ -2334,6 +2523,72 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_song_is_only_imported_once() {
+        let w = |title: &str, artist: &str, duration: f64| online::Wanted { title: title.into(), artist: artist.into(), duration, ..Default::default() };
+        let (kept, left_out) = without_repeats(vec![
+            w("Hemorrhage (In My Hands)", "Fuel", 236.0),
+            w("Shimmer", "Fuel", 214.0),
+            w("Hemorrhage (In My Hands) - Remastered", "Fuel", 237.0),
+            w("Shimmer (Live)", "Fuel", 214.0),
+            w("Shimmer", "Another Band", 214.0),
+            w("Intro", "", 0.0),
+            w("Intro", "", 0.0),
+        ]);
+        assert_eq!(kept.iter().map(|w| (w.title.as_str(), w.artist.as_str())).collect::<Vec<_>>(), [
+            ("Hemorrhage (In My Hands)", "Fuel"),
+            ("Shimmer", "Fuel"),
+            ("Shimmer (Live)", "Fuel"),
+            ("Shimmer", "Another Band"),
+            ("Intro", ""),
+        ]);
+        assert_eq!(left_out, 2);
+    }
+
+    #[test]
+    fn two_names_for_one_song_become_one() {
+        let item = |title: &str, web: Option<WebTrack>, sure: f64| PItem { title: title.into(), artist: "Fuel".into(), web, sure: Some(sure), ..Default::default() };
+        let mut p = Playlist { repeats: 1, ..Default::default() };
+        p.items = vec![
+            item("Hemorrhage", Some(song("h")), 0.95),
+            item("Shimmer", None, 0.0),
+            item("Hemorrhage In My Hands", Some(song("h")), 0.9),
+            // the same copy, but Sono isn't sure of it: that's not a repeat
+            item("Something Else", Some(song("h")), 0.7),
+            item("Shimmer", Some(song("s")), 0.9),
+        ];
+        drop_repeats(&mut p);
+        assert_eq!(p.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Hemorrhage", "Shimmer", "Something Else"]);
+        assert!(!lacking(&p.items[1]), "the one that plays is the one that stays");
+        assert_eq!(p.repeats, 3);
+    }
+
+    #[test]
+    fn saying_yes_to_another_release_adds_it() {
+        let ask = || PItem { title: "Indestructible".into(), artist: "Disturbed".into(), duration: 278.0, maybe: Some(WebTrack { duration: 300.0, ..song("i") }), ..Default::default() };
+        let mut i = ask();
+        answer(&mut i, true);
+        assert!(!lacking(&i) && i.maybe.is_none());
+        assert_eq!(i.duration, 300.0);
+        let mut i = ask();
+        answer(&mut i, false);
+        assert!(lacking(&i) && i.maybe.is_none() && i.declined, "no: it stays missing and isn't asked again");
+    }
+
+    #[test]
+    fn a_removed_picture_can_be_picked_again() {
+        let mut p = Playlist { picture: Some("spotify".into()), ..Default::default() };
+        let mut change = |to: Option<&str>| {
+            p.pictures = old_pictures(&p, to);
+            p.picture = to.map(String::from);
+            p.pictures.clone()
+        };
+        assert_eq!(change(None), ["spotify"]);
+        assert_eq!(change(Some("mine")), ["spotify"]);
+        assert_eq!(change(Some("spotify")), ["mine"]);
+        assert_eq!(change(Some("other")), ["spotify", "mine"]);
     }
 
     #[test]

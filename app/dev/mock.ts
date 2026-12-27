@@ -145,7 +145,9 @@ let playlists: any[] = q.get("playlists") === "0" ? [] : [
       ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: { ...w, stream: w.stream || "https://x/song", preview: false } })),
       { title: tracks[2].title, artist: tracks[2].artist, album: tracks[2].album, duration: tracks[2].duration, local: tracks[2].path, web: null },
       { title: "Blinding Lights", artist: "The Weeknd", album: "", duration: 200, local: null, web: null },
-    ] },
+      // ?ask=1: songs that weren't found, while a longer one was
+      ...(q.get("ask") ? [webTracks[4], webTracks[7]].map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration - 22, local: null, web: null, maybe: { ...w, stream: "https://x/song", preview: false } })) : []),
+    ], repeats: q.get("ask") ? 1 : 0 },
   { id: "p2", name: "Focus", icon: "📚", picture: null, description: "", source: null, created: 2, items: [] },
   { id: "p3", name: "Road trip", icon: "🚗", picture: art("road"), description: "", source: "https://open.spotify.com/playlist/x", created: 3, items: [] },
 ];
@@ -283,6 +285,8 @@ mockIPC(
       case "playlists_get": return playlists;
       case "playlist_save": {
         const p = { ...a.playlist, id: a.playlist.id || `p${Date.now()}` };
+        const was = playlists.find((x) => x.id === p.id);
+        if (was) p.pictures = [...new Set([was.picture, ...(was.pictures ?? [])])].filter((x) => x && x !== p.picture);
         playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
         return playlists;
       }
@@ -342,7 +346,17 @@ mockIPC(
         return mockOffline.find((o) => o.id === a.id) ?? { id: a.id, done: Math.min(total, Number(q.get("have") ?? 0)), total, failed: 0, none: 0, local: 0, running: false };
       }
       case "playlist_undownload": playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: false } : x)); mockOffline = mockOffline.filter((o) => o.id !== a.id); return playlists;
-      case "web_play": case "playlist_play": return status;
+      case "playlist_answer":
+        playlists = playlists.map((p) => (p.id !== a.id ? p : { ...p, items: p.items.map((i: any) => (i.title !== a.title || !i.maybe ? i : a.yes ? { ...i, web: i.maybe, duration: i.maybe.duration, maybe: null } : { ...i, maybe: null, declined: true })) }));
+        return playlists;
+      // the picked song shows at once, and plays after a second (?load=9: after nine)
+      case "web_play": case "playlist_play": {
+        const w = cmd === "web_play" ? a.tracks[a.start] : playlists.find((p) => p.id === a.id).items[a.start].web;
+        if (!w) return status;
+        Object.assign(status, { track: { ...w, path: "/c", album_id: `web:${w.id}` }, position: 0, duration: w.duration, loading: true, playing: false });
+        emit("sono://status", { ...status });
+        return new Promise((ok) => setTimeout(() => ok(Object.assign(status, { loading: false, playing: true })), Number(q.get("load") ?? 1) * 1000));
+      }
       case "web_cipher_fetch": {
         if (a.hide && !a.track.downloadable) throw "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it";
         // a moment, like a real download; ?fetch=slow keeps it going for screenshots

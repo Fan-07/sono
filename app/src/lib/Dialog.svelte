@@ -5,9 +5,10 @@
   import { spring } from "./motion";
   import { closeOnBack } from "./back.svelte";
 
-  let { title, action, busy = false, ready = true, onclose, onsave, children }: {
-    title: string; action?: string; busy?: boolean; ready?: boolean;
-    onclose: () => void; onsave?: () => void; children: Snippet;
+  let { title, action, cancel = "Cancel", busy = false, ready = true, onclose, oncancel, onsave, children }: {
+    title: string; action?: string; cancel?: string; busy?: boolean; ready?: boolean;
+    /** `oncancel`: what the Cancel button does, when that's more than closing. */
+    onclose: () => void; oncancel?: () => void; onsave?: () => void; children: Snippet;
   } = $props();
 
   const close = () => !busy && onclose();
@@ -27,7 +28,7 @@
   <h2>{title}</h2>
   <div class="scroll in">{@render children()}</div>
   <footer>
-    <button type="button" class="btn tonal" onclick={close} disabled={busy}>Cancel</button>
+    <button type="button" class="btn tonal" onclick={() => (oncancel ?? close)()} disabled={busy}>{cancel}</button>
     {#if action}<button class="btn" disabled={!ready || busy}>{busy ? "Saving…" : action}</button>{/if}
   </footer>
 </form>

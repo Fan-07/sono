@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sono_core::audio::Audio;
 use sono_core::dsp::{BandMapper, Smoother};
-use sono_core::engine::Engine;
+use sono_core::engine::{Engine, Prepared};
 use sono_core::library::Library;
 use sono_core::stego::Found;
 use tauri::{AppHandle, Emitter, Manager};
@@ -176,6 +176,9 @@ pub struct AppState {
     pub carrier: Mutex<Option<(PathBuf, Arc<Audio>)>>,
     pub revealed_file: Mutex<Option<(String, Vec<u8>)>>,
     pub loading: AtomicBool,
+    /// A song that was picked and is still being looked up, and what follows it. It's not in the
+    /// queue yet, but it's what the screen shows: the song before has stopped.
+    pub coming: Mutex<Option<Vec<QItem>>>,
     /// Whether songs that have been played carry a hidden message, by path (with the file's
     /// modified time, so an edited file gets scanned again).
     pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
@@ -207,6 +210,7 @@ impl AppState {
             carrier: Mutex::new(None),
             revealed_file: Mutex::new(None),
             loading: AtomicBool::new(false),
+            coming: Mutex::new(None),
             hidden: Mutex::new(HashMap::new()),
             visuals: AtomicU8::new(VISUALS_FULL),
             starts: Starts::default(),
@@ -329,13 +333,37 @@ pub fn spawn_scan(app: &AppHandle, path: PathBuf) {
     });
 }
 
+/// The song to show: the one that was just picked, even while it's still being looked up.
+fn shown(st: &AppState) -> Option<QItem> {
+    let coming = st.coming.lock().unwrap().as_ref().and_then(|c| c.first().cloned());
+    coming.or_else(|| st.queue.lock().unwrap().current().cloned())
+}
+
+/// Where in the song we are, and how long it is. While a picked song loads, the player still
+/// holds the one before: its time isn't the new song's, which hasn't started.
+fn progress(st: &AppState, engine: Option<&Engine>) -> (f64, f64) {
+    if st.loading.load(Ordering::Relaxed) {
+        return (0.0, shown(st).map_or(0.0, |i| i.duration));
+    }
+    engine.map_or((0.0, 0.0), |e| (e.position(), e.duration()))
+}
+
 pub fn status(st: &AppState) -> Status {
-    let q = st.queue.lock().unwrap();
     let e = st.engine_if_open();
+    let (position, duration) = progress(st, e.as_deref());
+    let coming = st.coming.lock().unwrap().clone();
+    let q = st.queue.lock().unwrap();
+    let short = |i: &QItem| QItem { song: None, ..i.clone() }; // (this is sent often)
+    let up_next = match &coming {
+        Some(c) => c.iter().skip(1).map(short).collect(),
+        None => q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i)).map(short).collect(),
+    };
+    let track = coming.and_then(|c| c.into_iter().next()).or_else(|| q.current().cloned());
     Status {
-        track: q.current().cloned(),
-        position: e.as_ref().map_or(0.0, |e| e.position()),
-        duration: e.as_ref().map_or(0.0, |e| e.duration()),
+        hidden: track.as_ref().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
+        track,
+        position,
+        duration,
         playing: e.as_ref().is_some_and(|e| e.is_playing()),
         volume: e.as_ref().map_or(0.8, |e| e.volume()),
         speed: e.as_ref().map_or(1.0, |e| e.speed()),
@@ -344,8 +372,7 @@ pub fn status(st: &AppState) -> Status {
         index: q.at,
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
-        up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i)).map(|i| QItem { song: None, ..i.clone() }).collect(), // (kept short: this is sent often)
-        hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
+        up_next,
     }
 }
 
@@ -361,27 +388,34 @@ pub struct Now {
 
 #[cfg_attr(mobile, allow(dead_code))]
 pub fn now(st: &AppState) -> Now {
-    let track = st.queue.lock().unwrap().current().cloned();
     let e = st.engine_if_open();
+    let (position, duration) = progress(st, e.as_deref());
     Now {
-        track,
-        position: e.as_ref().map_or(0.0, |e| e.position()),
-        duration: e.as_ref().map_or(0.0, |e| e.duration()),
-        playing: e.as_ref().is_some_and(|e| e.is_playing()),
+        track: shown(st),
+        position,
+        duration,
+        // (a song that's loading plays in a moment: the phone's player shouldn't blink to
+        // "paused" and back on every switch)
+        playing: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_playing()),
         speed: e.as_ref().map_or(1.0, |e| e.speed()),
     }
 }
 
 /// A song was picked, but what to play for it still has to be looked up online: the song
-/// you're leaving stops now, not when the answer arrives. Hand the ticket to `still_wanted`
+/// you're leaving stops now, not when the answer arrives, and the picked one (`coming`, then
+/// what follows it) is what the screen shows meanwhile. Hand the ticket to `still_wanted`
 /// once it has: a newer pick may have been made meanwhile.
-pub fn hush(app: &AppHandle) -> u64 {
+pub fn hush(app: &AppHandle, coming: impl FnOnce(&AppState) -> Vec<QItem>) -> u64 {
     let st = app.state::<AppState>();
     let ticket = st.starts.begin();
     st.starts.if_current(ticket, || {
         if let Some(e) = st.engine_if_open() {
             e.silence();
         }
+    });
+    let coming = Some(coming(&st)).filter(|c| !c.is_empty());
+    st.starts.if_current(ticket, || {
+        *st.coming.lock().unwrap() = coming;
         st.loading.store(true, Ordering::Relaxed);
     });
     let _ = app.emit("sono://status", status(&st));
@@ -392,15 +426,72 @@ pub fn hush(app: &AppHandle) -> u64 {
 /// there, paused).
 pub fn unhush(app: &AppHandle, ticket: u64) {
     let st = app.state::<AppState>();
-    if st.starts.if_current(ticket, || st.loading.store(false, Ordering::Relaxed)).is_some() {
+    if st.starts.if_current(ticket, || settled(&st)).is_some() {
         let _ = app.emit("sono://status", status(&st));
     }
+}
+
+/// Nothing is on its way any more: the queue's own song shows again.
+fn settled(st: &AppState) {
+    *st.coming.lock().unwrap() = None;
+    st.loading.store(false, Ordering::Relaxed);
+}
+
+/// Open a file for playing. Songs are handed over as soon as a moment of them is decoded, the
+/// rest following while they play: decoding a whole song first took a phone a second or more,
+/// and that was the silence after every switch.
+fn open_file(app: &AppHandle, engine: &Engine, path: &std::path::Path, expected: f64) -> Result<Prepared, String> {
+    let app = app.clone();
+    open_quick(engine, path, expected, move || {
+        // the time bar can show the exact length now
+        let _ = app.emit("sono://status", status(&app.state::<AppState>()));
+    })
+}
+
+/// `open_file`, telling `whole` once all of the song is in.
+fn open_quick(engine: &Engine, path: &std::path::Path, expected: f64, whole: impl FnOnce() + Send + 'static) -> Result<Prepared, String> {
+    // how long it is isn't known: a time bar that grows as it plays would be worse than a wait
+    if expected <= 0.0 {
+        return engine.prepare(path).map_err(|e| e.to_string());
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (prepared, mut feed) = engine.stream(expected);
+    let (ready, is_ready) = std::sync::mpsc::channel::<Result<(), String>>();
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let ext = path.extension().and_then(|e| e.to_str());
+        let mut told = false;
+        let done = sono_core::audio::decode_source(Box::new(file), ext, &path.display().to_string(), |rate, ch, samples| {
+            if feed.push(rate, ch, samples).is_err() {
+                return false;
+            }
+            if !told && feed.buffered() >= 1.0 {
+                told = true;
+                let _ = ready.send(Ok(()));
+            }
+            !feed.abandoned()
+        });
+        // (a file that's damaged partway plays up to there)
+        if feed.buffered() == 0.0 {
+            let why = done.err().map_or_else(|| "contains no audio".to_string(), |e| e.to_string());
+            feed.fail(why.clone());
+            let _ = ready.send(Err(why));
+            return;
+        }
+        let skipped = feed.abandoned();
+        feed.finish();
+        let _ = ready.send(Ok(()));
+        if !skipped {
+            whole();
+        }
+    });
+    is_ready.recv().unwrap_or_else(|_| Err("couldn't open that song".into())).map(|_| prepared)
 }
 
 /// Decode and start the track at queue position `at`. Unplayable files are skipped.
 pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let engine = st.engine()?;
+    let engine = st.engine().inspect_err(|_| settled(&st))?;
     let ticket = st.starts.begin();
     let current = || st.starts.is_current(ticket);
     let (n, was_at) = {
@@ -422,7 +513,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
             if was_at < q.order.len() {
                 q.at = was_at;
             }
-            st.loading.store(false, Ordering::Relaxed);
+            settled(&st);
         });
         if mine.is_none() {
             return Ok(());
@@ -465,6 +556,8 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         // like skipping. It's paused, not unloaded, in case nothing else can start.
         let hushed = st.starts.if_current(ticket, || {
             engine.silence();
+            // (it's in the queue by now)
+            *st.coming.lock().unwrap() = None;
             st.loading.store(true, Ordering::Relaxed);
         });
         if hushed.is_none() {
@@ -476,7 +569,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
         let prepared = match url.as_deref() {
             Some(u) if !path.exists() && !u.starts_with(sono_core::ytm::STREAM_PREFIX) => crate::web::stream(app, &engine, &path, u, expected),
             _ => crate::web::fetch_with_meta(&path, url.as_deref(), Some(&title), Some(&artist), expected)
-                .and_then(|_| engine.prepare(&path).map_err(|e| e.to_string())),
+                .and_then(|_| open_file(app, &engine, &path, expected)),
         };
         if needs_web && prepared.is_ok() {
             crate::connection::worked(app);
@@ -616,12 +709,17 @@ fn advance(app: &AppHandle, at: usize) {
 
 /// Play was pressed: resume, or, if the song on screen never got loaded (a restored
 /// session whose song couldn't be opened yet, say), start it properly. Returns false when
-/// a start was set off in the background instead of resuming.
+/// a song is on its way (or was set off just now) instead.
 pub fn play_or_start(app: &AppHandle, engine: &Engine) -> bool {
+    let st = app.state::<AppState>();
+    // the song that was picked is on its way and plays by itself: what's in the player still is
+    // the one before it, which was left
+    if st.loading.load(Ordering::Relaxed) {
+        return false;
+    }
     if engine.has_track() {
         return true;
     }
-    let st = app.state::<AppState>();
     let at = {
         let q = st.queue.lock().unwrap();
         if q.current().is_none() {
@@ -666,7 +764,7 @@ impl Queue {
 /// Write the session file (whole queue + position). Written to a temp file first so a crash
 /// mid-write can't leave a broken one behind.
 pub fn save_session(st: &AppState) {
-    let position = st.engine_if_open().map_or(0.0, |e| e.position());
+    let position = progress(st, st.engine_if_open().as_deref()).0;
     let json = {
         let q = st.queue.lock().unwrap();
         serde_json::to_vec(&serde_json::json!({ "queue": &*q, "position": position }))
@@ -811,7 +909,7 @@ pub fn spawn_ticker(app: AppHandle) {
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
                 let falling = idle_frames <= 45;
                 let visuals = st.visuals.load(Ordering::Relaxed);
-                let position = engine.position();
+                let position = progress(&st, Some(&engine)).0;
                 let q8 = |v: &[f32]| v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect::<Vec<u8>>();
 
                 if visuals == VISUALS_FULL && (playing || falling) {
@@ -864,6 +962,51 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn a_picked_song_shows_while_it_is_looked_up() {
+        let dir = std::env::temp_dir().join(format!("sono-coming-{}", std::process::id()));
+        let st = AppState::new(dir);
+        *st.queue.lock().unwrap() = queue(3);
+        assert_eq!(status(&st).track.unwrap().id, "0");
+        // "B" was picked, with "C" after it
+        let song = |id: &str| QItem { id: id.into(), title: id.into(), duration: 200.0, ..queue(1).items.remove(0) };
+        *st.coming.lock().unwrap() = Some(vec![song("B"), song("C")]);
+        st.loading.store(true, Ordering::Relaxed);
+        let s = status(&st);
+        assert_eq!((s.track.unwrap().id.as_str(), s.position, s.duration, s.loading), ("B", 0.0, 200.0, true));
+        assert_eq!(s.up_next.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["C"]);
+        let n = now(&st);
+        assert_eq!(n.track.unwrap().id, "B", "the phone's player shows it too");
+        assert!(n.playing, "and doesn't blink to paused");
+        // nothing could play for it: back to the song before
+        settled(&st);
+        let s = status(&st);
+        assert_eq!((s.track.unwrap().id.as_str(), s.loading), ("0", false));
+        assert_eq!(s.up_next.len(), 2);
+    }
+
+    #[test]
+    fn a_file_plays_before_all_of_it_is_decoded() {
+        // (needs somewhere to play to; machines that only build have none)
+        let Ok(engine) = Engine::new(None) else { return };
+        let dir = std::env::temp_dir().join(format!("sono-quick-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("long.wav");
+        let secs = 240;
+        let one: Vec<f32> = (0..44100 * 2).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+        sono_core::audio::write_wav(&file, &Audio::new(44100, 2, one.repeat(secs)), 16).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let quick = open_quick(&engine, &file, secs as f64, move || tx.send(()).unwrap()).unwrap();
+        assert!((quick.duration() - secs as f64).abs() < 0.1);
+        rx.recv_timeout(Duration::from_secs(60)).expect("the rest follows");
+        assert!((quick.duration() - engine.prepare(&file).unwrap().duration()).abs() < 0.01, "all of it is there in the end");
+        // not a song at all
+        let bad = dir.join("bad.mp3");
+        std::fs::write(&bad, b"nothing to hear").unwrap();
+        assert!(open_quick(&engine, &bad, 10.0, || {}).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
