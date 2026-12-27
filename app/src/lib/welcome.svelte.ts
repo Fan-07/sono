@@ -1,4 +1,4 @@
-// Whether the first-time welcome screen (Welcome.svelte) is showing. Who gets it: firsttime.ts.
+// Whether the first-time welcome screen (WelcomeScreen.svelte) is showing. Who gets it: firsttime.ts.
 import { api } from "./api";
 import { firstTime, type Mark } from "./firsttime";
 import { standalone } from "./standalone";
@@ -17,7 +17,7 @@ function readMark(): Mark | null {
 // looked at while the app loads, before any other part of it saves something
 const hadKeys = typeof localStorage !== "undefined" && Object.keys(localStorage).some((k) => k.startsWith("sono."));
 
-class WelcomeScreen {
+class Welcome {
   open = $state(false);
   private installed: number | null = null;
   private stepAside = false;
@@ -55,4 +55,4 @@ class WelcomeScreen {
   }
 }
 
-export const welcome = new WelcomeScreen();
+export const welcome = new Welcome();

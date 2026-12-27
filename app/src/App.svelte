@@ -34,7 +34,7 @@
   import { enter, out as gone, spring } from "./lib/motion";
   import { leavePlayer, zoomTo } from "./lib/zoom";
   import { needsBack, TABS } from "./lib/layout";
-  import Welcome from "./lib/Welcome.svelte";
+  import WelcomeScreen from "./lib/WelcomeScreen.svelte";
   import { welcome } from "./lib/welcome.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -322,7 +322,7 @@
 <TagEditor />
 <RenameDialog />
 <MergeDialog />
-{#if welcome.open}<Welcome />{:else}<UpdateCard />{/if}
+{#if welcome.open}<WelcomeScreen />{:else}<UpdateCard />{/if}
 
 {#if app.toast}
   {#key app.toast.id}
