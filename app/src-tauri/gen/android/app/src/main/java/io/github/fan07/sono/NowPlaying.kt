@@ -211,24 +211,11 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun wave(invoke: Invoke) {
     val args = invoke.parseArgs(WaveArgs::class.java)
-    val out = JSObject()
-    out.put("on", false)
     try {
       // (Sono in front and nothing pulled down over it: Android's player can't be seen)
-      out.put("on", NowPlaying.wave(activity.applicationContext, Loudness(args.low, args.mid, args.high), activity.hasWindowFocus()))
+      NowPlaying.wave(activity.applicationContext, Loudness(args.low, args.mid, args.high), activity.hasWindowFocus())
     } catch (e: Exception) {
       Log.w("Sono", "no wave: $e")
-    }
-    invoke.resolve(out)
-  }
-
-  /** The music has a beat. */
-  @Command
-  fun beat(invoke: Invoke) {
-    try {
-      NowPlaying.beat(activity.applicationContext)
-    } catch (e: Exception) {
-      Log.w("Sono", "missed a beat: $e")
     }
     invoke.resolve()
   }
@@ -279,11 +266,8 @@ object NowPlaying {
   private var shownPlaying: Boolean? = null
   private var loud = Loudness.USUAL
   private var waveAt = 0f
-  /** How the picture leans, and where to: a new direction on every beat, left, up, right, down. */
-  private var lean = 0f
-  private var nod = 0f
-  private var beats = 0
-  private var beatAt = 0L
+  /** Where in its sway the picture is, 0 to 1. */
+  private var swayAt = 0.0
   private var widgetsAt = 0L
 
   private var focus: AudioFocusRequest? = null
@@ -452,53 +436,44 @@ object NowPlaying {
 
   private fun paintArt(ctx: Context) {
     shownPlaying = current.playing
+    // Android only takes a new picture now and then, and fades from one to the next. A quick
+    // tilt looks like stumbling that way, so it's a drift: a round takes 16 seconds, and each
+    // picture is a hair's breadth from the one before.
+    val round = swayAt * 2 * Math.PI
+    val lean = if (current.playing) (1.2 * Math.sin(round)).toFloat() else 0f
+    val nod = if (current.playing) (0.008 * Math.sin(round + Math.PI / 2)).toFloat() else 0f
     shownArt = if (!waveOn(ctx)) artBitmap else {
       val back = artBack ?: WavePaint.background(artBitmap, artColors, artSize(ctx)).also { artBack = it }
-      WavePaint.onCover(back, artColors, if (current.playing) loud else Loudness.CALM, waveAt, if (current.playing) lean else 0f, if (current.playing) nod else 0f)
+      WavePaint.onCover(back, artColors, if (current.playing) loud else Loudness.CALM, waveAt, lean, nod)
     }
   }
 
-  /** As sharp as Android shows it: it makes anything over 320 dp smaller, and most phones
-   *  stretch it across the whole player. */
-  private fun artSize(ctx: Context) = (320 * ctx.resources.displayMetrics.density).toInt().coerceIn(480, 960)
+  /** About as sharp as Android shows it: it makes anything over 320 dp smaller, and most phones
+   *  stretch it across the whole player. More than this twice a second makes the phone stutter. */
+  private fun artSize(ctx: Context) = (320 * ctx.resources.displayMetrics.density).toInt().coerceIn(480, 800)
 
   private fun swapArt(ctx: Context) {
     session(ctx).setMetadata(metadata())
     if (service != null) (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(ctx))
   }
 
-  /** The music has a beat. Only told while [wave] says somebody could be looking. */
+  /** Twice a second while music plays. */
   @Synchronized
-  fun beat(ctx: Context) {
-    val t = SystemClock.elapsedRealtime()
-    if (!hasTrack || !current.playing || t - beatAt < 700) return
-    beatAt = t
-    beats++
-    val locked = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
-    if (!locked && Widgets.any(ctx) && Widgets.beat(ctx)) widgetsAt = t
-  }
-
-  /** Twice a second while music plays. True: somebody could be looking, so beats matter too. */
-  @Synchronized
-  fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean): Boolean {
-    if (!hasTrack || !current.playing) return false
+  fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean) {
+    if (!hasTrack || !current.playing) return
     loud = now
     val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-    if (!power.isInteractive || sonoInFront) return false
+    if (!power.isInteractive || sonoInFront) return
     if (power.isPowerSaveMode) {
       // no wave then, but the widgets' slider still says where the song is
       if (SystemClock.elapsedRealtime() - widgetsAt > 10_000 && Widgets.any(ctx)) {
         widgetsAt = SystemClock.elapsedRealtime()
         Widgets.calm(ctx)
       }
-      return false
+      return
     }
     waveAt = (waveAt + 0.045f) % 1f // small steps: Android's fade between them then looks like flowing
-    // Android fades from one picture to the next, so the way to a new direction is a few small
-    // steps: one big one would show the cover twice
-    val still = SystemClock.elapsedRealtime() - beatAt > 4_000
-    lean += ((if (still) 0f else floatArrayOf(-1.8f, 0f, 1.8f, 0f)[beats % 4]) - lean) * 0.5f
-    nod += ((if (still) 0f else floatArrayOf(0f, -0.014f, 0f, 0.014f)[beats % 4]) - nod) * 0.5f
+    swayAt = (swayAt + 0.5 / 16) % 1
     if (service != null && waveOn(ctx)) {
       paintArt(ctx)
       swapArt(ctx)
@@ -509,7 +484,6 @@ object NowPlaying {
       widgetsAt = t
       Widgets.follow(ctx, now)
     }
-    return true
   }
 
   fun session(ctx: Context): MediaSession {
@@ -563,7 +537,8 @@ object NowPlaying {
       )
       .addAction(action(android.R.drawable.ic_media_next, "Next", ACTION_NEXT, 3))
       .setStyle(Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2))
-    shownArt?.let { b.setLargeIcon(it) }
+    // (Android's player takes the big one from the session, this is for where it's only an icon)
+    shownArt?.let { b.setLargeIcon(Bitmap.createScaledBitmap(it, 256, 256, true)) }
     s.controller.sessionActivity?.let { b.setContentIntent(it) }
     return b.build()
   }

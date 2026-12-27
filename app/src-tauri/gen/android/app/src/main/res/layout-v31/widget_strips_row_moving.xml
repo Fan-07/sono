@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- made by scripts/make-widget-wave.py. Three hills, each twice as wide as the widget and the
+     same after half its length. The launcher slides them along itself, on every frame the
+     screen draws, and makes them taller or lower when Sono switches them on or off. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:id="@+id/widget_l0" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:baselineAligned="false" android:weightSum="1" android:layoutAnimation="@anim/widget_wave_back_start" android:stateListAnimator="@animator/widget_hill">
+        <ImageView android:id="@+id/widget_s0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:src="@drawable/widget_hill_row_0" android:foreground="@drawable/widget_crest_row_0" android:importantForAccessibility="no" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_l1" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:baselineAligned="false" android:weightSum="1" android:layoutAnimation="@anim/widget_wave_mid_start" android:stateListAnimator="@animator/widget_hill">
+        <ImageView android:id="@+id/widget_s1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:src="@drawable/widget_hill_row_1" android:foreground="@drawable/widget_crest_row_1" android:importantForAccessibility="no" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_l2" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:baselineAligned="false" android:weightSum="1" android:layoutAnimation="@anim/widget_wave_front_start" android:stateListAnimator="@animator/widget_hill">
+        <ImageView android:id="@+id/widget_s2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:scaleType="fitXY" android:src="@drawable/widget_hill_row_2" android:foreground="@drawable/widget_crest_row_2" android:importantForAccessibility="no" />
+    </LinearLayout>
+</FrameLayout>
