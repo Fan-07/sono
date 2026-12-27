@@ -5,6 +5,7 @@
   import { app } from "./store.svelte";
   import { api, type Repeat } from "./api";
   import Icon from "./Icon.svelte";
+  import PlayIcon from "./PlayIcon.svelte";
   import Visualizer from "./Visualizer.svelte";
   import { phone } from "./platform";
   import { skin } from "./skin.svelte";

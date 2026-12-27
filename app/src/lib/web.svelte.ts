@@ -109,6 +109,9 @@ class Web {
     if (this.thenDownload.delete(p.id) && !list.offline) this.downloadList(list);
   }
 
+  /** Playlists whose "is it this one?" questions popped up by themselves already. */
+  asked = new Set<string>();
+
   /** Show a playlist (it lives in Library). */
   show(id: string) {
     this.openId = id;
@@ -281,6 +284,7 @@ class Web {
   /** Look again for a playlist's missing songs. */
   async rematch(id: string) {
     this.importing = { id, running: true, done: 0, total: 0, found: 0, full: 0 };
+    this.asked.delete(id);
     if (!(await app.run(webapi.rematch(id)))) this.importing = null;
   }
 }

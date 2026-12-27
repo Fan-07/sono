@@ -7,11 +7,13 @@
   import { app } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { web } from "../lib/web.svelte";
-  import { webapi, itemKind, importSummary, downloadState, sourceNames, type PItem, type Playlist } from "../lib/webapi";
+  import { webapi, itemKind, importSummary, downloadState, asking, lookLabel, sourceNames, type PItem, type Playlist } from "../lib/webapi";
   import { skin } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
+  import PlayIcon from "../lib/PlayIcon.svelte";
+  import AnotherRelease from "../lib/AnotherRelease.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
@@ -105,6 +107,16 @@
   /** This playlist's songs are being looked up right now. */
   const looking = $derived(!!open && web.importing?.id === open.id);
 
+  // songs that weren't found while another release of them was: asked about once the looking is
+  // done, and again when one of them is tapped
+  let ask = $state<{ id: string; first?: PItem } | null>(null);
+  const questions = $derived(open && !looking ? asking(open.items).length : 0);
+  $effect(() => {
+    if (!page || !open || !questions || web.asked.has(open.id)) return;
+    web.asked.add(open.id);
+    ask = { id: open.id };
+  });
+
   function blank(): Playlist {
     return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
   }
@@ -180,6 +192,7 @@
           <div class="faint">
             {#if !looking && (stats.missing || stats.previews)}{importSummary(open.items)}{:else}{open.items.length} {open.items.length === 1 ? "song" : "songs"}{/if}{stats.length ? `, ${fmt.length(stats.length)}` : ""}{(open.offline || got.have) && dl?.none ? ` · ${dl.none} ${dl.none === 1 ? "has" : "have"} no free copy to download` : ""}
           </div>
+          {#if open.repeats}<div class="note">{open.repeats === 1 ? "1 repeated song was" : `${open.repeats} repeated songs were`} left out.</div>{/if}
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
             <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
@@ -202,7 +215,7 @@
               {/if}
             {/if}
             {#if (stats.missing || stats.previews) && !net.offlineMode}
-              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />Find full songs</button>
+              <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />{lookLabel(open.items)}</button>
             {/if}
           </div>
         </div>
@@ -231,6 +244,8 @@
           {#each open.items as it, n (n + rowId(it))}
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
+            {@const other = !looking && !!it.maybe && (kind === "missing" || kind === "preview")}
+            {@const loading = app.status.loading && !!playingId && rowId(it) === playingId}
             {@const away = (kind === "web" || kind === "preview") && !net.online && !!ready && !ready.has(it.web!.id)}
             {@const kept = (kind === "web" || kind === "preview") && !!open.offline && !!ready?.has(it.web!.id)}
             <li
@@ -243,9 +258,11 @@
               ondrop={(e) => { e.preventDefault(); drop(n); }}
               ondragend={reset}
             >
-              <button class="trow" class:missing={kind === "missing" || away} class:current={rowId(it) === playingId} disabled={kind === "missing" || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => play(n)} oncontextmenu={(e) => menuFor(e, it)}>
+              <button class="trow" class:missing={(kind === "missing" && !other) || away} class:current={rowId(it) === playingId} disabled={(kind === "missing" && !other) || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => (other ? (ask = { id: open!.id, first: it }) : play(n))} oncontextmenu={(e) => menuFor(e, it)}>
                 <span class="grip" aria-hidden="true">⋮⋮</span>
-                {#if kind === "web" || kind === "preview"}
+                {#if loading}
+                  <span class="nocover"><PlayIcon playing loading size={18} /></span>
+                {:else if kind === "web" || kind === "preview"}
                   <Cover id={"web:" + it.web!.id} size="40px" radius="10px" />
                 {:else if lt}
                   <Cover id={lt.album_id} size="40px" radius="10px" />
@@ -256,8 +273,8 @@
                   <span class="st">{it.title}</span>
                   <span class="sa">{it.artist || "Unknown artist"}</span>
                 </span>
-                <span class="where">
-                  {#if kind === "missing"}{looking ? "Looking…" : "Not found"}{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
+                <span class="where" class:asks={other}>
+                  {#if other}<span class="pv ask">Is it this one?</span>{:else if kind === "missing"}{looking ? "Looking…" : "Not found"}{:else if away}Needs internet{:else if kind === "local"}Your library{:else if kept}<span class="kept"><Icon name="check" size={13} />Downloaded</span>{:else if kind === "preview"}<span class="pv" title="No free library has the full song: this plays its first 30 seconds">Preview</span>{:else}{sourceNames[it.web!.source] ?? it.web!.source}{/if}{#if it.sure != null && it.sure < 0.85 && kind !== "missing"}<span class="unsure" title="Sono isn't sure this is the same song">?</span>{/if}
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
@@ -343,6 +360,9 @@
   {/if}
 </section>
 
+{#if ask && open?.id === ask.id}
+  <AnotherRelease playlist={open} first={ask.first} onclose={() => (ask = null)} />
+{/if}
 {#if editing}
   <PlaylistEditor playlist={editing} onclose={() => (editing = null)} />
 {/if}
@@ -386,6 +406,7 @@
   .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
   .note { margin-top: 8px; font-size: 13px; color: var(--ink-2); max-width: 60ch; }
   .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
+  .ask { color: var(--on-ink); background: var(--ink); border-color: transparent; font-weight: 600; }
   .unsure { margin-left: 6px; color: var(--ink-3); cursor: help; }
   .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -447,7 +468,8 @@
     .pinfo { width: 100%; }
     .pinfo h1 { font-size: 28px; }
     .pbtns { flex-wrap: wrap; }
-    .where { display: none; }
+    .where:not(.asks) { display: none; }
+    .where.asks { flex: none; }
     /* the file button and the tick box, then Cancel and Import sharing a line of their own */
     .ibtns { flex-wrap: wrap; row-gap: 14px; }
     .ibtns .grow { flex: 1 0 100%; }
