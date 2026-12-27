@@ -353,6 +353,7 @@ fn qitem(t: &Track) -> QItem {
         duration: t.duration,
         url: None,
         art: None,
+        song: None,
     }
 }
 

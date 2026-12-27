@@ -29,6 +29,9 @@ pub struct QItem {
     /// Online songs: their cover art.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<String>,
+    /// Online songs: the song as its library lists it, which is what downloading it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<Box<sono_core::online::WebTrack>>,
 }
 
 #[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq, Debug, Default)]
@@ -341,7 +344,7 @@ pub fn status(st: &AppState) -> Status {
         index: q.at,
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
-        up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i)).map(|i| QItem { song: None, ..i.clone() }).collect(), // (kept short: this is sent often)
         hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
     }
 }
@@ -855,6 +858,7 @@ mod tests {
                 duration: 60.0,
                 url: None,
                 art: None,
+                song: None,
             })
             .collect();
         let mut q = Queue { items, ..Queue::default() };
@@ -966,6 +970,7 @@ mod tests {
                 duration: 1.0,
                 url: None,
                 art: None,
+                song: None,
             })
             .collect()
     }
