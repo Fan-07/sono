@@ -81,4 +81,16 @@
     z-index: 20;
   }
   .small { width: 34px; height: 34px; }
+
+  /* phones: 15% shorter than the song's bar above it, and ending where that ends. (That bar is
+     8px wider than this row.) The slider's box is taller than its line, so a thumb can grab it */
+  @media (max-width: 700px) {
+    .inline { width: 100%; justify-content: space-between; gap: 0; }
+    .inline .num { display: none; }
+    .inline .icon-btn { margin-left: -8px; }
+    .inline .slider { width: calc((100% + 8px) * 0.85); margin-right: -4px; height: 36px; background: none; }
+    .inline .slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) var(--v), var(--surface-3) var(--v)); }
+    .inline .slider::-webkit-slider-thumb { margin-top: -7px; }
+    .inline .slider::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) var(--v), var(--surface-3) var(--v)); }
+  }
 </style>
