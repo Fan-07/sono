@@ -1,18 +1,21 @@
 <script lang="ts">
   import { cssVar } from "./theme";
   // The dot-matrix spectrum. Each column is a band of frequencies, low on the left.
-  // Lit dots climb with loudness; a small dot holds each column's peak, and the single
-  // loudest peak is red, so one point of colour follows the music around.
+  // Lit dots climb with loudness and thin out towards the sides; a small dot holds each column's
+  // peak, and the single loudest peak is red, so one point of colour follows the music around.
+  // Fullscreen, everything but the mirror stands on a horizon and is reflected below it, and the
+  // dots become a field across the whole screen with the bass in the middle.
   // Phones get the wave instead: soft hills in the cover's colours (wave.ts has their shape).
   // Its look (style, colours, size, smoothing...) comes from Themes → Visualizer (skin.vis).
   import { app } from "./store.svelte";
   import { parseColor, skin } from "./skin.svelte";
-  import { heights, HILLS } from "./wave";
+  import { around, heights, HILLS } from "./wave";
   import { css, tint } from "./tint.svelte";
   import type { RGB } from "./tint";
 
   // rows: force a height in dots; leave it out to use the Themes setting
-  let { rows: rowsProp }: { rows?: number } = $props();
+  // full: fills the screen behind the fullscreen player's buttons
+  let { rows: rowsProp, full = false }: { rows?: number; full?: boolean } = $props();
 
   let canvas: HTMLCanvasElement;
   let box: HTMLDivElement;
@@ -23,6 +26,36 @@
 
   // Dots are drawn in batches: one path per brightness level (plus the unlit and peak dots),
   // so a frame is ~15 fills instead of one per dot.
+  /** Where the picture ends: the bottom, or the horizon it's reflected in when fullscreen. */
+  const floor = $derived(full && skin.vis.style !== "mirror" ? Math.round(h * (h > w ? 0.6 : 0.68)) : h);
+
+  /** Fade what's drawn towards the edges: stops are [where 0..1, how visible]. */
+  function fade(g: CanvasRenderingContext2D, across: boolean, stops: [number, number][], from = 0, to = across ? w : h) {
+    const m = across ? g.createLinearGradient(from, 0, to, 0) : g.createLinearGradient(0, from, 0, to);
+    for (const [at, a] of stops) m.addColorStop(at, `rgba(0, 0, 0, ${a})`);
+    g.shadowBlur = 0;
+    g.globalCompositeOperation = "destination-in";
+    g.fillStyle = m;
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+  }
+
+  /** The picture upside down below the horizon, sinking into the dark. */
+  function reflect(g: CanvasRenderingContext2D, dpr: number) {
+    const deep = h - floor;
+    if (deep <= 0) return;
+    const src = Math.min(deep, floor);
+    g.shadowBlur = 0;
+    g.clearRect(0, floor, w, deep);
+    g.save();
+    g.translate(0, floor);
+    g.scale(1, -1);
+    g.drawImage(canvas, 0, (floor - src) * dpr, w * dpr, src * dpr, 0, -src, w, src);
+    g.restore();
+    const at = floor / h;
+    fade(g, false, [[0, 1], [at, 1], [Math.min(1, at + 0.0005), 0.42], [at + (1 - at) * 0.75, 0.05], [1, 0]]);
+  }
+
   const LEVELS = 12;
   let drawn: { frame: unknown; dark: boolean; rev: number; w: number; h: number } | null = null;
   let settled = false; // every dot has finished easing to where the last frame put it
@@ -66,8 +99,8 @@
       }
     const color = (i: number) => shade![i].map(Math.round) as RGB;
 
-    const base = h * 0.94;
-    const span = base - Math.max(10, h * 0.05);
+    const base = full ? floor - 2 : h * 0.94;
+    const span = base - Math.max(10, base * (full ? 0.12 : 0.05));
     HILLS.forEach((hill, i) => {
       const top = heights(lit, hill, drift + i * 1.7).map((y) => base - y * span * (0.86 + 0.14 * beat));
       const line = new Path2D();
@@ -76,15 +109,15 @@
       for (let p = 0; p < top.length - 1; p++) line.quadraticCurveTo(p * step, top[p], (p + 0.5) * step, (top[p] + top[p + 1]) / 2);
       line.lineTo(w, top[top.length - 1]);
       const body = new Path2D(line);
-      body.lineTo(w, h);
-      body.lineTo(0, h);
+      body.lineTo(w, floor);
+      body.lineTo(0, floor);
       body.closePath();
       // light at the crest, gone at the bottom: it melts into the page instead of ending in an edge
       const high = Math.min(...top);
-      const fill = g.createLinearGradient(0, high, 0, h);
+      const fill = g.createLinearGradient(0, high, 0, floor);
       fill.addColorStop(0, css(color(i), 0.62));
       fill.addColorStop(0.45, css(color(i), 0.24));
-      fill.addColorStop(1, css(color(i), 0));
+      fill.addColorStop(1, css(color(i), full ? 0.1 : 0));
       g.fillStyle = fill;
       g.fill(body);
       if (v.glow) {
@@ -118,16 +151,17 @@
     g.clearRect(0, 0, w, h);
 
     const v = skin.vis;
+    const now = performance.now();
+    const dt = lastWave ? Math.min(0.1, (now - lastWave) / 1000) : 1 / 30;
+    lastWave = now;
     if (v.style === "wave") {
-      const now = performance.now();
-      const dt = lastWave ? Math.min(0.1, (now - lastWave) / 1000) : 1 / 30;
       wave(g, dt);
+      if (full) reflect(g, dpr);
       lastWave = settled ? 0 : now;
       return;
     }
     const ink = v.color ?? cssVar("--ink");
     const accent = v.peakColor ?? cssVar("--red");
-    const off = cssVar("--dot-off");
     const sens = v.sensitivity;
     // how far each dot moves toward its target per drawn frame (0.8 = the original feel)
     const ease = Math.max(0.04, 1 - v.smoothing);
@@ -153,8 +187,52 @@
       }
     }
 
+    if (v.style === "mirror") {
+      // Bass in the middle, treble out to both sides, up and down alike. It runs to the edges of
+      // the screen and thins out there, with room above the loudest beat, so it's never cut off.
+      const half = Math.max(8, Math.min(cols, Math.floor(w / 2 / Math.max(7, Math.min(16, w / 80)))));
+      if (lit.length !== half) lit = new Float32Array(half);
+      const pitch = w / (half * 2 - 1);
+      const mid = full ? h * (h > w ? 0.42 : 0.44) : h / 2;
+      const span = mid * 0.9;
+      const bw = Math.max(2, pitch * 0.56);
+      const spread = Math.max(0.6, (cols / half) * 0.6);
+      const bars = new Path2D();
+      const caps = new Path2D();
+      const red = new Path2D();
+      settled = true;
+      for (let c = 0; c < half; c++) {
+        const target = Math.min(1, (around(bands, c / (half - 1), spread) / 255) * sens);
+        let k = lit[c] + (target - lit[c]) * ease;
+        if (Math.abs(target - k) < 0.002) k = target;
+        else settled = false;
+        lit[c] = k;
+        const hh = k * span * 0.92;
+        const top = Math.min(1, (around(peaks, c / (half - 1), spread) / 255) * sens);
+        const cap = Math.max(top * span * 0.92, hh) + 4;
+        for (const x of c ? [w / 2 + c * pitch, w / 2 - c * pitch] : [w / 2]) {
+          if (hh >= 1.5) bars.roundRect(x - bw / 2, mid - hh, bw, hh * 2, bw / 2);
+          if (v.showPeaks && top > 0.1) {
+            const path = loudest >= 0 && c === Math.round((loudest / (cols - 1)) * (half - 1)) ? red : caps;
+            path.roundRect(x - bw / 2, mid - cap - 2, bw, 2.5, 1.25);
+            path.roundRect(x - bw / 2, mid + cap - 0.5, bw, 2.5, 1.25);
+          }
+        }
+      }
+      g.fillStyle = ink;
+      g.fill(bars);
+      g.fillStyle = cssVar("--ink-2");
+      g.globalAlpha = 0.7;
+      g.fill(caps);
+      g.globalAlpha = 1;
+      g.fillStyle = accent;
+      g.fill(red);
+      fade(g, true, [[0, 0], [0.16, 1], [0.84, 1], [1, 0]]);
+      return;
+    }
+
     if (v.style !== "dots") {
-      // bars, line and mirror ease one height per column
+      // bars and line ease one height per column
       if (lit.length !== cols) lit = new Float32Array(cols);
       settled = true;
       for (let c = 0; c < cols; c++) {
@@ -165,11 +243,9 @@
         lit[c] = k;
       }
       const pitch = w / cols;
-      const pad = Math.max(8, h * 0.06);
-      const usable = h - pad * 2;
-      const mirror = v.style === "mirror";
-      const base = mirror ? h / 2 : h - pad;
-      const span = mirror ? usable / 2 : usable;
+      const pad = Math.max(8, floor * 0.06);
+      const base = full ? floor - 2 : h - pad;
+      const span = base - (full ? floor * 0.14 : pad);
 
       if (v.style === "line") {
         const pts = Array.from({ length: cols }, (_, c) => [c * pitch + pitch / 2, base - Math.max(0.01, lit[c]) * span] as const);
@@ -197,20 +273,11 @@
         const bw = Math.max(2, pitch * 0.62);
         const r = Math.min(bw / 2, 6);
         const bars = new Path2D();
-        const unlit = new Path2D();
         for (let c = 0; c < cols; c++) {
           const x = c * pitch + (pitch - bw) / 2;
-          const hh = Math.max(lit[c] * span, 0);
-          if (hh < 2) {
-            unlit.roundRect(x, mirror ? base - 1.5 : base - 3, bw, 3, 1.5);
-          } else if (mirror) {
-            bars.roundRect(x, base - hh, bw, hh * 2, r);
-          } else {
-            bars.roundRect(x, base - hh, bw, hh, [r, r, 2, 2]);
-          }
+          const hh = lit[c] * span;
+          if (hh >= 2) bars.roundRect(x, base - hh, bw, hh, [r, r, 2, 2]);
         }
-        g.fillStyle = off;
-        g.fill(unlit);
         g.fillStyle = ink;
         g.fill(bars);
       }
@@ -224,9 +291,7 @@
           const p = peakOf(c);
           if (p < 0.08 || p * span < lit[c] * span + 4) continue;
           const x = c * pitch + (pitch - bw) / 2;
-          const path = c === loudest ? red : caps;
-          path.roundRect(x, base - p * span - capH - 2, bw, capH, 1.5);
-          if (mirror) path.roundRect(x, base + p * span + 2, bw, capH, 1.5);
+          (c === loudest ? red : caps).roundRect(x, base - p * span - capH - 2, bw, capH, 1.5);
         }
         g.fillStyle = cssVar("--ink-2");
         g.globalAlpha = 0.8;
@@ -236,6 +301,21 @@
         g.fill(red);
       }
       g.shadowBlur = 0;
+      if (full) reflect(g, dpr);
+      return;
+    }
+
+    const levels = Array.from({ length: LEVELS }, () => new Path2D());
+    const peak = new Path2D();
+    const redPeak = new Path2D();
+    const dot = (path: Path2D, x: number, y: number, r: number) => {
+      path.moveTo(x + r, y);
+      path.arc(x, y, r, 0, Math.PI * 2);
+    };
+
+    if (full) {
+      field(g, dot, levels, peak, redPeak, ink, accent, ease, loudest >= 0, dt);
+      reflect(g, dpr);
       return;
     }
 
@@ -248,21 +328,13 @@
     const oy = (h - pitch * rows) / 2 + pitch / 2;
     if (lit.length !== cols * rows) lit = new Float32Array(cols * rows);
 
-    const levels = Array.from({ length: LEVELS }, () => new Path2D());
-    const unlit = new Path2D();
-    const peak = new Path2D();
-    const redPeak = new Path2D();
-    const dot = (path: Path2D, x: number, y: number, r: number) => {
-      path.moveTo(x + r, y);
-      path.arc(x, y, r, 0, Math.PI * 2);
-    };
-
     settled = true;
     for (let c = 0; c < cols; c++) {
       const height = level(c) * rows;
       const p = peakOf(c);
       const peakRow = Math.min(rows - 1, Math.floor(p * rows));
       const x = ox + c * pitch;
+      const edge = 0.45 + 0.55 * Math.min(1, Math.min(c, cols - 1 - c) / (cols * 0.12)); // smaller towards the sides
       for (let r = 0; r < rows; r++) {
         const i = c * rows + r;
         const target = Math.max(0, Math.min(1, height - r));
@@ -272,24 +344,18 @@
         lit[i] = k;
         const y = oy + (rows - 1 - r) * pitch;
         if (v.showPeaks && r === peakRow && p > 0.08 && k < 0.5) {
-          dot(c === loudest ? redPeak : peak, x, y, pitch * 0.3);
-        } else if (k <= 0.02) {
-          dot(unlit, x, y, pitch * 0.17);
-        } else {
+          dot(c === loudest ? redPeak : peak, x, y, pitch * 0.3 * edge);
+        } else if (k > 0.02) {
+          // (a dot nothing has reached yet isn't there at all)
           const b = Math.min(LEVELS - 1, Math.floor(k * LEVELS));
-          dot(levels[b], x, y, pitch * (0.17 + 0.17 * ((b + 0.5) / LEVELS)));
+          dot(levels[b], x, y, pitch * (0.1 + 0.24 * ((b + 0.5) / LEVELS)) * edge);
         }
       }
     }
 
-    const glow = g.shadowBlur;
-    g.shadowBlur = 0;
-    g.fillStyle = off;
-    g.fill(unlit);
-    g.shadowBlur = glow;
     g.fillStyle = ink;
     for (let b = 0; b < LEVELS; b++) {
-      g.globalAlpha = 0.25 + 0.75 * ((b + 0.5) / LEVELS);
+      g.globalAlpha = (b + 0.5) / LEVELS;
       g.fill(levels[b]);
     }
     g.globalAlpha = 1;
@@ -297,7 +363,74 @@
     g.fill(peak);
     g.fillStyle = accent;
     g.fill(redPeak);
-    g.shadowBlur = 0;
+    fade(g, true, [[0, 0.08], [0.13, 1], [0.87, 1], [1, 0.08]]);
+    fade(g, false, [[0, 0.1], [0.12, 1], [0.86, 1], [1, 0.25]]);
+  }
+
+  /** Fullscreen dots: a mountain of light over the whole width. The crest is big and bright in
+   *  the cover's colour and the dots below it get finer, so the shape glows instead of being a
+   *  filled block; a slow swell keeps it moving between beats. */
+  function field(
+    g: CanvasRenderingContext2D, dot: (p: Path2D, x: number, y: number, r: number) => void,
+    levels: Path2D[], peak: Path2D, redPeak: Path2D, ink: string, accent: string, ease: number, loud: boolean, dt: number,
+  ) {
+    const v = skin.vis;
+    const { bands, peaks, playing } = app.frame;
+    const pitch = Math.max(10, Math.min(26, Math.min(w, h) / 34));
+    const half = Math.ceil(w / 2 / pitch) + 1; // one more than fits: it runs off the sides
+    const n = half * 2 + 1;
+    const rows = Math.max(6, Math.floor((floor * 0.84) / pitch));
+    if (lit.length !== n) lit = new Float32Array(n);
+    drift += playing ? dt : 0;
+    settled = true;
+    let best = 0;
+    let top = -1;
+    const crest = new Float32Array(n);
+    for (let c = 0; c < n; c++) {
+      const side = (c - half) / half;
+      const out = Math.abs(side);
+      const swell = 0.86 + 0.09 * Math.sin(side * 5 + drift * 1.1) + 0.05 * Math.sin(side * 11 - drift * 1.7);
+      const loudAt = (from: ArrayLike<number>) => Math.min(1, (around(from, Math.pow(out, 1.15) * 0.94, 1.1) / 255) * v.sensitivity) * swell * (1 - 0.35 * out * out);
+      const target = loudAt(bands);
+      let k = lit[c] + (target - lit[c]) * (target > lit[c] ? Math.min(1, ease * 0.8) : ease * 0.4);
+      if (Math.abs(target - k) < 0.002) k = target;
+      else settled = false;
+      lit[c] = k;
+      crest[c] = loudAt(peaks);
+      if (crest[c] > best) {
+        best = crest[c];
+        top = c;
+      }
+    }
+    for (let c = 0; c < n; c++) {
+      const x = w / 2 + (c - half) * pitch;
+      const edge = 1 - 0.6 * Math.pow(Math.abs(c - half) / half, 2.5);
+      const height = lit[c] * rows;
+      for (let r = 0; r < height; r++) {
+        const on = Math.min(1, height - r); // the top one grows in
+        const near = Math.exp(-(height - r) / (rows * 0.2)); // 1 at the crest
+        const b = Math.min(LEVELS - 1, Math.floor((0.34 + 0.66 * near) * on * LEVELS));
+        dot(levels[b], x, floor - (r + 0.5) * pitch, pitch * (0.13 + 0.27 * near) * edge * (0.4 + 0.6 * on));
+      }
+      const p = Math.ceil(Math.max(crest[c] * rows, height)) + 0.5;
+      if (v.showPeaks && crest[c] > 0.1) dot(c === top && loud ? redPeak : peak, x, floor - (p + 0.5) * pitch, pitch * (c === top && loud ? 0.34 : 0.15) * edge);
+    }
+    // the cover's colours, brightest up high
+    const paint = g.createLinearGradient(0, floor * 0.1, 0, floor);
+    const c = v.color ? null : tint.colors;
+    paint.addColorStop(0, c ? css(c[0]) : ink);
+    paint.addColorStop(0.55, c ? css(c[1]) : ink);
+    paint.addColorStop(1, c ? css(c[2]) : ink);
+    g.fillStyle = paint;
+    for (let b = 0; b < LEVELS; b++) {
+      g.globalAlpha = (b + 0.5) / LEVELS;
+      g.fill(levels[b]);
+    }
+    g.globalAlpha = 0.6;
+    g.fill(peak);
+    g.globalAlpha = 1;
+    g.fillStyle = accent;
+    g.fill(redPeak);
   }
 
   $effect(() => {

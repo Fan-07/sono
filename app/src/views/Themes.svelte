@@ -5,7 +5,7 @@
   import { api } from "../lib/api";
   import {
     skin, PRESETS, FONTS, BASE, cssFromFolder, pictureToDataUrl, readAsDataUrl,
-    type Section, type ColorKey, type FontChoice, type VisStyle,
+    type Section, type ColorKey, type FontChoice, type LyricsLook, type VisStyle,
   } from "../lib/skin.svelte";
   import Icon from "../lib/Icon.svelte";
   import { buzz, keys, linux, mac } from "../lib/platform";
@@ -15,6 +15,7 @@
   import PlayerButtons from "../lib/PlayerButtons.svelte";
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
+  import LyricLines from "../lib/LyricLines.svelte";
   import CssEditor from "../lib/CssEditor.svelte";
 
   const s = $derived(skin.s);
@@ -169,6 +170,22 @@
     skin.resetAll();
     app.say("Everything is back to the original Sono look");
   }
+
+  // the lyrics preview sings a few lines of its own, over and over, while it's on screen
+  const sample = ["Every setting that you try", "lights these words as they go by", "", "Make them big or make them small", "Sono will remember it all"].map((text, i) => ({ at: i * 3.4, text }));
+  let songAt = $state(0);
+  let lyricsBox = $state<HTMLDivElement>();
+  $effect(() => {
+    if (!lyricsBox) return;
+    let clock: ReturnType<typeof setInterval> | undefined;
+    const seen = new IntersectionObserver(([e]) => {
+      clearInterval(clock);
+      if (e.isIntersecting) clock = setInterval(() => (songAt = (songAt + 0.05) % 17), 50);
+    });
+    seen.observe(lyricsBox);
+    return () => (seen.disconnect(), clearInterval(clock));
+  });
+  const setLyrics = <K extends keyof LyricsLook>(k: K, v: LyricsLook[K]) => skin.set((x) => (x.lyrics[k] = v));
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 </script>
@@ -475,6 +492,21 @@
     </div>
   </div>
 
+  <!-- lyrics -->
+  <div class="group" id="t-lyrics">
+    {@render head("Lyrics", "lyrics")}
+    <div class="preview words" bind:this={lyricsBox}><LyricLines synced={sample} position={songAt} duration={17} /></div>
+    {@render choose("Style", [["flow", "Flowing"], ["one", "One line"], ["dots", "Dotted"], ["simple", "Simple"]], s.lyrics.style, (v) => setLyrics("style", v as LyricsLook["style"]))}
+    {@render choose("Lined up", [["left", "Left"], ["center", "Middle"]], s.lyrics.align, (v) => setLyrics("align", v as LyricsLook["align"]))}
+    {@render slider("Size", s.lyrics.size, 0.7, 1.5, 0.05, pct(s.lyrics.size), (v) => setLyrics("size", v))}
+    {@render colorPick("Colour", s.lyrics.color, skin.palette.text, (v) => setLyrics("color", v), "starts as the cover's glow")}
+    {@render onoff("Word by word", s.lyrics.words, (v) => setLyrics("words", v), "off lights up the whole line")}
+    {#if s.lyrics.style !== "one"}
+      {@render onoff("Blur other lines", s.lyrics.blur, (v) => setLyrics("blur", v))}
+    {/if}
+    {@render onoff("Moving colours", s.lyrics.backdrop, (v) => setLyrics("backdrop", v), "behind the words in fullscreen")}
+  </div>
+
   <!-- custom css -->
   <div class="group" id="t-css">
     {@render head("Custom CSS", "css", `For full control: write CSS yourself, or load a theme someone made (a .css file, or a folder with CSS, pictures and fonts). If a theme ever hides everything, ${keys.safeMode} switches custom CSS off.`)}
@@ -506,7 +538,7 @@
     <button class="btn reset-all" class:sure={confirmAll} onclick={resetAll} disabled={!skin.anyChanged && !confirmAll}>
       <Icon name="reset" size={18} />{confirmAll ? "Sure? Click again to reset everything" : "Reset every theme setting"}
     </button>
-    <p class="note">Puts presets, colours, buttons, player, animations, picture, font, transparency, widgets, visualizer and custom CSS back to how Sono came.</p>
+    <p class="note">Puts presets, colours, buttons, player, animations, picture, font, transparency, widgets, visualizer, lyrics and custom CSS back to how Sono came.</p>
   </div>
 </section>
 
