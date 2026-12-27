@@ -143,9 +143,9 @@ def alike(a, b):
     return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / both if both else 1.0
 
 
-# a song with a colourful cover, and sound at every height that gets louder and quieter
+# a song with a colourful cover, and sound at every height that gets louder and quieter, with a beat
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=600x600:c0=0x1b2a6b:c1=0xe0457b:c2=0xffb347:n=3:seed=4:d=1:r=1", "-frames:v", "1", f"{OUT}/cover.png"], check=True)
-subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.35*sin(2*PI*70*t)*(0.6+0.4*sin(2*PI*0.3*t))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*70*t)*(0.2+0.8*exp(-9*mod(t\\,0.5)))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
                 "-i", f"{OUT}/cover.png", "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "-b:a", "128k",
                 "-metadata", "title=Wave Test", "-metadata", "artist=The Emulators", "-metadata", "album=Widgets", f"{OUT}/wave-test.mp3"], check=True)
 run("adb", "push", f"{OUT}/wave-test.mp3", "/sdcard/Music/wave-test.mp3")
@@ -236,6 +236,21 @@ check("pause on the widget pauses", wait_state(2), state())
 check("and the widget says so", find("Play", 10) is not None)
 press()
 check("and plays again", wait_state(3), state())
+
+# tilting on the beat. The emulator runs with animations turned off, and then Sono leaves it out
+y = min(names)
+name = f"260:36:130:{y - 18}"
+still = max(moved(f"home-{i}", f"home-{i + 1}", name) for i in range(5))
+adb("settings", "put", "global", "animator_duration_scale", "1")
+time.sleep(4)
+for i in range(6):
+    shot(f"tilt-{i}")
+    time.sleep(0.5)
+show("tilt-0", "tilt-1", "tilt-2", "tilt-3")
+leans = [moved(f"tilt-{i}", f"tilt-{i + 1}", name) for i in range(5)]
+print("the song's name moved by", [round(x, 2) for x in leans], "and without tilting", round(still, 2))
+check("the widgets tilt with the beat", max(leans) > still * 1.5 + 1, leans)
+adb("settings", "put", "global", "animator_duration_scale", "0")
 
 # the slider and Previous, on both players (they're the ones with a Previous button; the cover has none)
 def position():
