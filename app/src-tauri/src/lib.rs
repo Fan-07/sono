@@ -4,6 +4,7 @@
 mod blend;
 mod commands;
 mod connection;
+mod first_run;
 mod history;
 mod lyrics;
 #[cfg(target_os = "macos")]
@@ -14,6 +15,7 @@ mod opened;
 mod phone;
 mod phone_media;
 mod phone_music;
+mod similar;
 mod sleep;
 mod state;
 mod transfer;
@@ -46,6 +48,7 @@ pub fn run() {
     builder
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("sono"));
+            first_run::look(&data);
             connection::restore_offline_mode(&data);
             #[cfg(desktop)]
             let music = app.path().audio_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Music"))).unwrap_or_else(|_| data.join("music"));
@@ -80,6 +83,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            first_run::first_run,
             commands::library_get,
             commands::library_add_folder,
             commands::library_remove_folder,
@@ -102,6 +106,8 @@ pub fn run() {
             commands::set_visuals,
             commands::set_volume,
             blend::set_blend,
+            similar::set_similar,
+            similar::play_different,
             sleep::sleep_set,
             sleep::sleep_get,
             commands::set_speed,
@@ -167,6 +173,7 @@ pub fn run() {
             transfer::transfer_send,
             transfer::transfer_receive,
             web::playlist_rematch,
+            web::playlist_answer,
             web::playlist_download,
             web::playlist_undownload,
             web::playlists_offline,

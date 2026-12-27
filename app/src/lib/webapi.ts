@@ -22,12 +22,21 @@ export type WebTrack = {
 export type Found = { tracks: WebTrack[]; failed: string[] };
 export type Sources = { tidal: boolean; saavn: boolean; ytm: boolean; audius: boolean; archive: boolean; jamendo: boolean; openverse: boolean; ccmixter: boolean };
 export type Keys = { jamendo: string | null; tidal_url?: string | null };
-export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null };
+export type PItem = { title: string; artist: string; album: string; duration: number; local: string | null; web: WebTrack | null; sure?: number | null;
+  /** It wasn't found, but this other release of it (longer or shorter) was. */
+  maybe?: WebTrack | null;
+  /** That was offered, and the answer was no. */
+  declined?: boolean;
+};
 export type Playlist = {
   id: string; name: string; icon: string; picture: string | null; description: string;
   items: PItem[]; source: string | null; created: number;
   /** Something to know about how it was imported. */
   note?: string | null;
+  /** Pictures it had before, the latest first. */
+  pictures?: string[];
+  /** Songs left out of the import because they were in it already. */
+  repeats?: number;
   /** Downloaded: every online song in it is kept in full, so it plays with no internet. */
   offline?: boolean;
 };
@@ -111,6 +120,8 @@ export const webapi = {
   add: (id: string, localIds: string[], tracks: WebTrack[]) => invoke<Playlist[]>("playlist_add", { id, localIds, tracks }),
   playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
+  /** Whether to use the other release found for a missing song (`PItem.maybe`). */
+  answer: (id: string, title: string, artist: string, yes: boolean) => invoke<Playlist[]>("playlist_answer", { id, title, artist, yes }),
   rematch: (id: string) => invoke<Playlist[]>("playlist_rematch", { id }),
   /** Leave playlists and history under a short code for another device. */
   transferSend: () => invoke<string>("transfer_send"),
@@ -147,6 +158,22 @@ export function itemKind(i: PItem): "local" | "web" | "preview" | "missing" {
   if (i.local) return "local";
   if (!i.web || !i.web.stream) return "missing";
   return i.web.preview ? "preview" : "web";
+}
+
+/** The songs there's a question about: not found, but another release of them was. */
+export function asking(items: PItem[]): PItem[] {
+  return items.filter((i) => i.maybe && !i.local && itemKind(i) !== "web");
+}
+
+/** What the button that looks for missing songs says: the first look is over once any was found. */
+export function lookLabel(items: PItem[]): string {
+  return items.some((i) => itemKind(i) === "web" || itemKind(i) === "local") ? "Search again" : "Find full songs";
+}
+
+/** The pictures to pick from when editing a playlist: the ones it has had, without the one it
+ * shows now. */
+export function otherPictures(now: string | null, had: (string | null | undefined)[]): string[] {
+  return [...new Set(had)].filter((p): p is string => !!p && p !== now);
 }
 
 /** "1.2M fans" for catalog artists, "340 followers" for library accounts. */

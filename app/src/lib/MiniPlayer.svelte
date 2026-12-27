@@ -72,7 +72,7 @@
     <div class="ctl">
       {#if skin.has("mini-prev") && !bare}<button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>{/if}
       <button class="play" onclick={() => app.apply(api.toggle())} aria-label={app.status.playing ? "Pause" : "Play"}>
-        <PlayIcon playing={app.status.playing} size={bare ? 28 : 20} />
+        <PlayIcon playing={app.status.playing} loading={app.status.loading} size={bare ? 28 : 20} />
       </button>
       {#if skin.has("mini-next") && !bare}<button class="icon-btn" class:busy={app.status.loading} onclick={() => app.skip(1)} aria-label="Next"><Icon name="next" size={20} /></button>{/if}
       <!-- (phones have volume buttons on the side) -->

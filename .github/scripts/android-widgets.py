@@ -110,6 +110,20 @@ def moved(a, b, crop):
     return sum(abs(x - y) for x, y in zip(*px)) / max(1, len(px[0]))
 
 
+def shape(name):
+    """The wave at the bottom of the player widget: how bright each column is, left to right."""
+    w = 100
+    px = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{OUT}/{name}.png", "-vf", f"crop=400:48:145:194,scale={w}:12,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    return [sum(px[c::w]) for c in range(w)]
+
+
+def alike(a, b):
+    """1: the same shape (also when it's taller or lower). 0 or less: nothing like it."""
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    both = (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** 0.5
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / both if both else 1.0
+
+
 # a song with a colourful cover, and sound at every height that gets louder and quieter
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=600x600:c0=0x1b2a6b:c1=0xe0457b:c2=0xffb347:n=3:seed=4:d=1:r=1", "-frames:v", "1", f"{OUT}/cover.png"], check=True)
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.35*sin(2*PI*70*t)*(0.6+0.4*sin(2*PI*0.3*t))+0.2*sin(2*PI*600*t)*(0.6+0.4*sin(2*PI*0.5*t))+0.08*(random(0)-0.5):s=44100:d=600",
@@ -139,6 +153,11 @@ check("the song with a cover plays", wait_state(3, 40), state())
 # plays: so pause to look for things)
 adb("cmd", "media_session", "dispatch", "pause")
 check("it pauses", wait_state(2), state())
+
+# a Sono released while this test runs brings the update pop-up back ("Later" was about the one
+# before it), and the next tap would only close it
+if any(re.fullmatch("Later", n[1], re.I) for n in screen()):
+    tap("Later", "the update pop-up closes")
 
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
@@ -175,11 +194,19 @@ press()
 check("play on the widget plays", wait_state(3), state())
 check("without opening Sono", f"{PKG}/" not in adb("dumpsys window | grep mCurrentFocus"))
 time.sleep(14)  # long enough for a wave as loud as the music
-for i in range(3):
+for i in range(6):
     shot(f"home-{i}")
-    time.sleep(0.2)
-show("home-paused", "home-0", "home-1", "home-2")
-check("the wave in the widgets moves", moved("home-0", "home-1", "iw:ih*0.85:0:ih*0.08") + moved("home-1", "home-2", "iw:ih*0.85:0:ih*0.08") > 0.15)
+    time.sleep(0.8)
+show("home-paused", "home-0", "home-2", "home-5")
+steps = [moved(f"home-{i}", f"home-{i + 1}", "iw:ih*0.85:0:ih*0.08") for i in range(5)]
+print("the wave moved by", [round(s, 2) for s in steps])
+check("the wave in the widgets moves", sum(steps) > 0.4, steps)
+check("and never stands still", min(steps) > 0.03, steps)
+# (going up and down in one place, or starting over all the time, keeps the hills where they are)
+shapes = [shape(f"home-{i}") for i in range(6)]
+least = min(alike(a, b) for i, a in enumerate(shapes) for b in shapes[i + 1:])
+print("the shapes were alike by", [round(alike(shapes[0], x), 2) for x in shapes[1:]], "least", round(least, 2))
+check("and slides along", least < 0.3, least)
 press()
 check("pause on the widget pauses", wait_state(2), state())
 check("and the widget says so", find("Play", 10) is not None)

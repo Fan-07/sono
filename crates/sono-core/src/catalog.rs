@@ -110,7 +110,7 @@ pub fn artist(v: &Value) -> Option<ArtistHit> {
     Some(ArtistHit { name, art, followers: Some(n(&v["nb_fan"]) as u64), id: Some(format!("deezer:{id}")), verified: true, ..Default::default() })
 }
 
-fn tracks_of(v: &Value) -> Vec<WebTrack> {
+pub(crate) fn tracks_of(v: &Value) -> Vec<WebTrack> {
     v["data"].as_array().map(|a| a.iter().filter_map(track).collect()).unwrap_or_default()
 }
 
@@ -165,7 +165,7 @@ fn shared_within(path_and_query: &str, patience: Duration) -> Option<Value> {
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 const GAP: Duration = Duration::from_millis(110);
 
-fn deezer(path_and_query: &str) -> Result<Value, String> {
+pub(crate) fn deezer(path_and_query: &str) -> Result<Value, String> {
     for attempt in 0..3 {
         {
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -730,6 +730,34 @@ pub fn lookup(w: &Want) -> Option<(WebTrack, f64)> {
     })
 }
 
+/// The same song by the same artist, but clearly longer or shorter than the one asked for:
+/// another release of it, most likely ("Indestructible" by Disturbed is 4:38 on one album and 5
+/// minutes on another). Not sure enough to use without asking. The closest in length first.
+pub fn other_lengths(w: &Want) -> Vec<WebTrack> {
+    if w.duration <= 0.0 {
+        return Vec::new();
+    }
+    let r = readings(w).swap_remove(0);
+    let q = format!("{} {}", primary_artist(&r.artist), crate::online::norm(&r.title));
+    let found = ask_twice(&format!("/search?q={}", enc(q.trim())), &format!("/search/track?q={}&limit=25", enc(q.trim())));
+    near_misses(&r, found.map(|v| tracks_of(v.get("tracks").unwrap_or(&v))).unwrap_or_default())
+}
+
+/// Which of `found` are the song asked for in every way but its length.
+pub fn near_misses(w: &Want, found: Vec<WebTrack>) -> Vec<WebTrack> {
+    let off = |t: &WebTrack| (t.duration - w.duration).abs();
+    let key = recording_key(&w.title);
+    let mut out: Vec<WebTrack> = found
+        .into_iter()
+        .filter(|t| t.duration > 0.0 && off(t) > 10.0 && off(t) <= 90.0)
+        .filter(|t| !key.is_empty() && recording_key(&t.title) == key && version_tags(&t.title) == version_tags(&w.title))
+        .filter(|t| same_recording((&w.artist, 0.0), (&t.artist, 0.0)))
+        .collect();
+    out.sort_by(|a, b| off(a).total_cmp(&off(b)));
+    out.truncate(3);
+    out
+}
+
 /// The ways a song's name can be meant, the likeliest first. Playlists hold whatever someone
 /// typed: "Creed - One Last Breath" by some channel, or the song and the artist the other way
 /// round.
@@ -838,7 +866,7 @@ pub fn primary_artist(artists: &str) -> String {
 }
 
 /// Every artist named, folded and squashed.
-fn artist_set(artists: &str) -> Vec<String> {
+pub(crate) fn artist_set(artists: &str) -> Vec<String> {
     let mut out = vec![squash(&primary_artist(artists))];
     let lower = artists.to_lowercase().replace(" featuring ", ",").replace(" feat. ", ",").replace(" feat ", ",").replace(" ft. ", ",").replace(" x ", ",");
     for part in lower.split([',', '&', ';', '/']) {
@@ -1028,6 +1056,22 @@ pub fn adopt(catalog: &WebTrack, free: WebTrack) -> WebTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_release_of_a_song_is_offered_not_used() {
+        let want = Want { title: "Indestructible".into(), artist: "Disturbed".into(), duration: 278.0, ..Default::default() };
+        let t = |title: &str, artist: &str, duration: f64| WebTrack { title: title.into(), artist: artist.into(), duration, ..Default::default() };
+        let got = near_misses(&want, vec![
+            t("Indestructible", "Disturbed", 340.0),
+            t("Indestructible (Live)", "Disturbed", 300.0),
+            t("Indestructible", "Robyn", 300.0),
+            t("Indestructible", "Disturbed", 279.0), // (that one is the song itself)
+            t("Indestructible", "Disturbed", 299.0),
+            t("Indestructible", "Disturbed", 1200.0),
+            t("Inside the Fire", "Disturbed", 300.0),
+        ]);
+        assert_eq!(got.iter().map(|t| t.duration).collect::<Vec<_>>(), [299.0, 340.0]);
+    }
 
     fn deezer_track_json() -> Value {
         serde_json::json!({

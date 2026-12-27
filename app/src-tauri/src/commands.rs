@@ -365,6 +365,7 @@ pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usiz
         let st = app.state::<AppState>();
         let mut q = st.queue.lock().unwrap();
         q.items = items;
+        q.similar.clear();
         q.order = (0..q.items.len()).collect();
         q.at = first.min(q.items.len() - 1);
         if q.shuffle {
@@ -501,6 +502,11 @@ pub fn toggle(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {
 /// Skip to the next track (wrapping round unless repeat is off). Shared with the media keys.
 pub fn go_next(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
+    // a picked song is still being looked up: the queue isn't its own yet, so there's no telling
+    // what comes next
+    if st.coming.lock().unwrap().is_some() {
+        return Ok(());
+    }
     let (to, n) = {
         let q = st.queue.lock().unwrap();
         (q.next_index(), q.items.len())
@@ -508,16 +514,34 @@ pub fn go_next(app: &AppHandle) -> Result<(), String> {
     match to {
         Some(to) => state::start(app, to),
         None if n == 0 => Ok(()),
+        // the last song: on to one that goes with it, if that can be found
+        None if crate::similar::carries_on(&st.queue.lock().unwrap()) => {
+            let ticket = state::hush(app, |_| Vec::new());
+            if crate::similar::wait_for_one(app, ticket) && st.starts.is_current(ticket) {
+                let at = st.queue.lock().unwrap().at + 1;
+                return state::start(app, at);
+            }
+            state::unhush(app, ticket);
+            if st.starts.is_current(ticket) { back_to_start(app, n) } else { Ok(()) }
+        }
+        None => back_to_start(app, n),
+    }
+}
+
+/// Next on the last song, with nothing to go on to.
+fn back_to_start(app: &AppHandle, n: usize) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    match n {
         // the last song with repeat off: Next used to do nothing here, which felt broken.
         // Go back round to the top instead (or start a lone song over).
-        None if n == 1 => {
+        1 => {
             let e = st.engine()?;
             e.seek_to(0.0);
             e.play();
             let _ = app.emit("sono://status", state::status(&st));
             Ok(())
         }
-        None => {
+        _ => {
             let _ = app.emit("sono://toast", "Back to the start of the queue");
             state::start(app, 0)
         }
@@ -528,6 +552,9 @@ pub fn go_next(app: &AppHandle) -> Result<(), String> {
 /// starts over (or goes round to the last one, with repeat on). Shared with the media keys.
 pub fn go_prev(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
+    if st.coming.lock().unwrap().is_some() {
+        return Ok(());
+    }
     let to = st.queue.lock().unwrap().prev_index();
     match to {
         Some(to) => state::start(app, to),
@@ -571,7 +598,6 @@ pub fn seek(st: State<'_, AppState>, seconds: f64) -> Res<()> {
 #[tauri::command]
 pub fn set_volume(st: State<'_, AppState>, volume: f32) -> Res<()> {
     st.engine().map_err(fail)?.set_volume(volume);
-    crate::sleep::volume_set(volume);
     Ok(())
 }
 
@@ -585,18 +611,22 @@ pub fn set_speed(app: AppHandle, st: State<'_, AppState>, speed: f64) -> Res<Sta
 }
 
 #[tauri::command]
-pub fn set_shuffle(st: State<'_, AppState>, on: bool) -> Status {
+pub fn set_shuffle(app: AppHandle, st: State<'_, AppState>, on: bool) -> Status {
     {
         let mut q = st.queue.lock().unwrap();
         q.shuffle = on;
+        // only what was picked gets mixed
+        q.drop_similar();
         q.reorder();
     }
+    crate::similar::top_up(&app);
     state::status(&st)
 }
 
 #[tauri::command]
-pub fn set_repeat(st: State<'_, AppState>, repeat: Repeat) -> Status {
+pub fn set_repeat(app: AppHandle, st: State<'_, AppState>, repeat: Repeat) -> Status {
     st.queue.lock().unwrap().repeat = repeat;
+    crate::similar::repeat_changed(&app);
     state::status(&st)
 }
 

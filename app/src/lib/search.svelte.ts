@@ -131,21 +131,28 @@ class Search {
   }
 
   playRecent(i: number) {
-    app.apply(webapi.recentPlay(this.recent.map((p) => p.item.id), i));
+    app.apply(webapi.recentPlay(...this.alone(this.recent.map((p) => p.item.id), i)));
   }
 
-  /** Play an online song from the results; it goes into recent searches. */
-  playSong(list: WebTrack[], i: number) {
+  /** What a tap on one song in a list of results plays: the results only share a word with each
+   *  other, so songs that go with it follow, not the next result. */
+  private alone<T>(list: T[], i: number): [T[], number] {
+    return app.similar && list[i] ? [[list[i]], 0] : [list, i];
+  }
+
+  /** Play an online song from the results; it goes into recent searches.
+   *  `whole`: the list plays on in its order (an album, an artist's songs, Play all). */
+  playSong(list: WebTrack[], i: number, whole = false) {
     const t = list[i];
     if (t) this.remember({ kind: "song", text: t.title, track: t });
-    app.apply(webapi.play(list, i));
+    app.apply(webapi.play(...(whole ? ([list, i] as [WebTrack[], number]) : this.alone(list, i))));
   }
 
   /** Play one of your own songs from the results. */
   playLocal(ids: string[], i: number) {
     const t = app.library.tracks.find((x) => x.id === ids[i]);
     if (t) this.remember({ kind: "local", text: t.title, local: t.id });
-    app.apply(api.playTracks(ids, i));
+    app.apply(api.playTracks(...this.alone(ids, i)));
   }
 
   async openArtist(a: ArtistHit) {

@@ -1,5 +1,6 @@
 // Typed wrappers around the backend commands (app/src-tauri/src/commands.rs).
 import { invoke } from "@tauri-apps/api/core";
+import type { FirstRun } from "./firsttime";
 import { plain } from "./plain";
 import type { WebTrack } from "./webapi";
 
@@ -34,6 +35,8 @@ export type Status = {
   /** Playback speed: 1 is normal, 0.1 to 10. */
   speed: number;
   shuffle: boolean; repeat: Repeat; index: number; count: number; loading: boolean; up_next: QItem[];
+  /** Where in `up_next` the songs Sono chose begin (songs that go with the one playing). */
+  similar_from?: number | null;
   /** Set when the playing song carries a hidden message. */
   hidden: { copies: number; locked: boolean } | null;
 };
@@ -94,6 +97,10 @@ export const api = {
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   lyricsGet: (track: QItem) => invoke<Lyrics | null>("lyrics_get", { track }),
+  /** Keep playing songs that go with the last one when the queue ends. */
+  setSimilar: (on: boolean) => invoke<Status>("set_similar", { on }),
+  /** Leave for another kind of music, by someone else. */
+  playDifferent: () => invoke<Status>("play_different"),
   setBlend: (on: boolean) => invoke<void>("set_blend", { on }),
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setSpeed: (speed: number) => invoke<Status>("set_speed", { speed }),
@@ -129,6 +136,7 @@ export const api = {
   /** Empties the stream cache (saved songs stay). */
   storageClearCache: () => invoke<Storage>("storage_clear_cache"),
   /** Phones: a song opened with Sono or shared to it (a content:// link), once. */
+  firstRun: () => invoke<FirstRun>("first_run"),
   phoneTakeOpened: () => invoke<string | null>("phone_take_opened"),
   /** Computers: songs opened with Sono (Finder, the Dock icon, a file manager), once. */
   /** Mac: frost what's behind the see-through window. False where there's no such thing. */

@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -8,6 +8,7 @@ import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src
 const q = new URLSearchParams(location.search);
 if (q.get("theme")) localStorage.setItem("sono.theme", q.get("theme")!);
 localStorage.setItem("sono.volume", "0.7");
+if (q.get("welcome")) localStorage.setItem("sono.welcome", '{"state":"due"}');
 
 const albums = [
   { id: "a1", title: "Glass Rooms", artist: "Mira Vale", year: 2026 },
@@ -57,7 +58,7 @@ const status: Status = {
   // &long=1: a song with a very long name and artist, to check nothing gets cut off
   track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
   position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
-  index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4),
+  index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4), similar_from: 1,
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
 // &web=1: the song playing is an online one (&web=keep: its artist only allows streaming)
@@ -145,7 +146,9 @@ let playlists: any[] = q.get("playlists") === "0" ? [] : [
       ...webTracks.slice(0, 4).map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration, local: null, web: { ...w, stream: w.stream || "https://x/song", preview: false } })),
       { title: tracks[2].title, artist: tracks[2].artist, album: tracks[2].album, duration: tracks[2].duration, local: tracks[2].path, web: null },
       { title: "Blinding Lights", artist: "The Weeknd", album: "", duration: 200, local: null, web: null },
-    ] },
+      // ?ask=1: songs that weren't found, while a longer one was
+      ...(q.get("ask") ? [webTracks[4], webTracks[7]].map((w) => ({ title: w.title, artist: w.artist, album: "", duration: w.duration - 22, local: null, web: null, maybe: { ...w, stream: "https://x/song", preview: false } })) : []),
+    ], repeats: q.get("ask") ? 1 : 0 },
   { id: "p2", name: "Focus", icon: "📚", picture: null, description: "", source: null, created: 2, items: [] },
   { id: "p3", name: "Road trip", icon: "🚗", picture: art("road"), description: "", source: "https://open.spotify.com/playlist/x", created: 3, items: [] },
 ];
@@ -166,6 +169,7 @@ mockIPC(
     switch (cmd) {
       case "status": return status;
       case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
+      case "first_run": return { hadData: false, installed: null, updated: false };
       case "library_import": return library;
       case "library_rescan": if (!q.get("fail")) return library; throw { code: "error", message: 'task 119 panicked with message "end byte index 18 is not a char boundary"' }; // to see how errors look
       // &nosongs=1: a phone that hasn't shown its music yet
@@ -178,6 +182,8 @@ mockIPC(
       case "library_delete_own": return library;
       case "cover": if (q.get("nocovers") || a.albumId === "web:artist:nameless") return null; return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
+      case "set_similar": status.similar_from = a.on ? 1 : null; return status;
+      case "play_different": return new Promise((ok) => setTimeout(() => ok(Object.assign(status, { track: { ...library.tracks[6] } })), Number(q.get("find") ?? 900)));
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       case "lyrics_get": if (q.get("nolyrics")) return null; return {
         plain: "", instrumental: false, source: "LRCLIB",
@@ -283,6 +289,8 @@ mockIPC(
       case "playlists_get": return playlists;
       case "playlist_save": {
         const p = { ...a.playlist, id: a.playlist.id || `p${Date.now()}` };
+        const was = playlists.find((x) => x.id === p.id);
+        if (was) p.pictures = [...new Set([was.picture, ...(was.pictures ?? [])])].filter((x) => x && x !== p.picture);
         playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
         return playlists;
       }
@@ -342,7 +350,17 @@ mockIPC(
         return mockOffline.find((o) => o.id === a.id) ?? { id: a.id, done: Math.min(total, Number(q.get("have") ?? 0)), total, failed: 0, none: 0, local: 0, running: false };
       }
       case "playlist_undownload": playlists = playlists.map((x) => (x.id === a.id ? { ...x, offline: false } : x)); mockOffline = mockOffline.filter((o) => o.id !== a.id); return playlists;
-      case "web_play": case "playlist_play": return status;
+      case "playlist_answer":
+        playlists = playlists.map((p) => (p.id !== a.id ? p : { ...p, items: p.items.map((i: any) => (i.title !== a.title || !i.maybe ? i : a.yes ? { ...i, web: i.maybe, duration: i.maybe.duration, maybe: null } : { ...i, maybe: null, declined: true })) }));
+        return playlists;
+      // the picked song shows at once, and plays after a second (?load=9: after nine)
+      case "web_play": case "playlist_play": {
+        const w = cmd === "web_play" ? a.tracks[a.start] : playlists.find((p) => p.id === a.id).items[a.start].web;
+        if (!w) return status;
+        Object.assign(status, { track: { ...w, path: "/c", album_id: `web:${w.id}` }, position: 0, duration: w.duration, loading: true, playing: false });
+        emit("sono://status", { ...status });
+        return new Promise((ok) => setTimeout(() => ok(Object.assign(status, { loading: false, playing: true })), Number(q.get("load") ?? 1) * 1000));
+      }
       case "web_cipher_fetch": {
         if (a.hide && !a.track.downloadable) throw "the artist only allows streaming this song, so Sono can't make a copy of it with a message inside. You can still look inside it";
         // a moment, like a real download; ?fetch=slow keeps it going for screenshots

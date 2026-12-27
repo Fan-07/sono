@@ -165,6 +165,18 @@ struct Answer {
     on: bool,
 }
 
+/// When Sono was installed and when it was last updated (the same moment if it never was).
+#[cfg(target_os = "android")]
+pub fn install_times(app: &AppHandle) -> Option<(i64, i64)> {
+    #[derive(Deserialize)]
+    struct Times {
+        first: i64,
+        last: i64,
+    }
+    let phone = app.try_state::<Phone<tauri::Wry>>()?;
+    phone.0.run_mobile_plugin::<Times>("installTimes", ()).ok().map(|t| (t.first, t.last))
+}
+
 /// Ask the phone's home screen to add a Sono widget. False: it can't be asked, so it has to be
 /// added by hand.
 #[tauri::command]
@@ -280,9 +292,8 @@ fn run(app: &AppHandle) {
             send(app, &now);
             shown = now;
         }
-        // the wave on Android's player and on the widgets, once a second
+        // the wave on Android's player and on the widgets
         if shown.playing
-            && ticks.is_multiple_of(2)
             && let Some(engine) = st.engine_if_open()
         {
             let wave = ear.hear(&engine.window(4096), engine.sample_rate);
@@ -321,7 +332,7 @@ impl Ear {
             let average = b.iter().sum::<f32>() / b.len() as f32;
             (((loudest + average) / 2.0 - floor) / 0.5).clamp(0.0, 1.0)
         };
-        let fall = |new: f32, old: f32| if new > old { new } else { old + (new - old) * 0.6 };
+        let fall = |new: f32, old: f32| if new > old { new } else { old + (new - old) * 0.4 };
         self.last = Wave {
             low: fall(level(&bands[..4], 0.42), self.last.low),
             mid: fall(level(&bands[4..8], 0.35), self.last.mid),
@@ -368,7 +379,7 @@ fn write_cover(app: &AppHandle, dir: &Path, id: &str, album_id: &str, track: &Pa
         base64::engine::general_purpose::STANDARD.decode(b64).ok()
     };
     // (a downloaded song has its cover inside it: that shows on the lock screen offline too)
-    let jpeg = if album_id.starts_with("web:") { fetched().or_else(|| sono_core::library::cover_thumb(track, 512))? } else { sono_core::library::cover_thumb(track, 512)? };
+    let jpeg = if album_id.starts_with("web:") { fetched().or_else(|| sono_core::library::cover_thumb(track, 800))? } else { sono_core::library::cover_thumb(track, 800)? };
     std::fs::create_dir_all(dir).ok()?;
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
     let path = dir.join(format!("{safe}.jpg"));

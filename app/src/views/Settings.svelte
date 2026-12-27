@@ -10,6 +10,7 @@
   import { narrow } from "../lib/narrow.svelte";
   import { net } from "../lib/net.svelte";
   import { isPhonesOwn, standalone } from "../lib/standalone";
+  import { welcome } from "../lib/welcome.svelte";
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
@@ -107,6 +108,12 @@
       <span>Themes<br /><span class="faint small">Colours, buttons, tabs, animations{standalone ? "" : " and ready-made versions"}</span></span>
       <button class="btn tonal small" onclick={() => app.openThemes()}><Icon name="themes" size={16} />Open Themes</button>
     </div>
+    {#if !standalone}
+      <div class="row">
+        <span>Welcome screen<br /><span class="faint small">Pick your genres again</span></span>
+        <button class="btn tonal small" onclick={() => welcome.show()}>Show it</button>
+      </div>
+    {/if}
     {#if !skin.has("themes") && !narrow.on}
       <div class="row">
         <span>The Themes tab is hidden</span>
@@ -124,6 +131,13 @@
         <button aria-pressed={!app.blend} onclick={() => app.setBlend(false)}>Off</button>
       </div>
     </div>
+    <div class="row">
+      <span>Keep playing similar songs<br /><span class="faint small">When what you picked ends, songs {standalone ? "from your library " : ""}that go with the last one follow. Playlists and albums keep their own order.</span></span>
+      <div class="seg" role="group" aria-label="Keep playing similar songs">
+        <button aria-pressed={app.similar} onclick={() => app.setSimilar(true)}>On</button>
+        <button aria-pressed={!app.similar} onclick={() => app.setSimilar(false)}>Off</button>
+      </div>
+    </div>
   </div>
 
   {#if !standalone}
@@ -131,7 +145,7 @@
     <h2>Internet</h2>
     <div class="row">
       <span>Offline mode<br /><span class="faint small">Sono never goes online: no searching, streaming, lyrics or update checks. Your own and downloaded songs play as always.</span></span>
-      <div class="seg" role="group" aria-label="Offline mode">
+      <div class="seg onoff" role="group" aria-label="Offline mode">
         <button aria-pressed={net.offlineMode} onclick={() => app.setOfflineMode(true)}>On</button>
         <button aria-pressed={!net.offlineMode} onclick={() => app.setOfflineMode(false)}>Off</button>
       </div>
@@ -305,6 +319,10 @@ sono graph song.sono.wav</code></pre>
 </section>
 
 <style>
+  /* offline mode: green when it's on, red when it's off (the same in every theme) */
+  .onoff button[aria-pressed="true"] { color: #fff; }
+  .onoff button::before { background: #1a7f37; }
+  .onoff button:last-child::before { background: #cf222e; }
   .settings { height: 100%; padding: 28px 36px 36px; }
   .row > .seg, .row > .btn { flex: none; }
   .widgets { margin-top: 12px; }

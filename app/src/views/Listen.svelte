@@ -2,6 +2,8 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/store.svelte";
   import { api } from "../lib/api";
+  import { drag } from "../lib/drag";
+  import { words } from "../lib/words.svelte";
   import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   import Squiggle from "../lib/Squiggle.svelte";
@@ -11,6 +13,7 @@
   import PlayerButtons from "../lib/PlayerButtons.svelte";
   import { needsBack } from "../lib/layout";
   import SpeedControl from "../lib/SpeedControl.svelte";
+  import OfflineButton from "../lib/OfflineButton.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import * as sp from "../lib/speed";
@@ -18,31 +21,22 @@
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
   import { skin } from "../lib/skin.svelte";
-  import { net } from "../lib/net.svelte";
   import { css, tint } from "../lib/tint.svelte";
   import { leavePlayer, zoomTo } from "../lib/zoom";
   import { fly } from "svelte/transition";
   import { enter, leave, spring } from "../lib/motion";
 
   let queueOpen = $state(false);
-  /** Lyrics in place of the visualizer (remembered). */
-  let showLyrics = $state(localStorage.getItem("sono.lyrics") === "on");
-  $effect(() => localStorage.setItem("sono.lyrics", showLyrics ? "on" : "off"));
-  /** Offline, only words that are already here count (in the song or beside it). A song without
-   *  any has no Lyrics button, instead of one that can only say no. */
-  let words = $state(!net.offlineMode);
-  $effect(() => {
-    const song = t;
-    if (!net.offlineMode) return void (words = true);
-    if (!song) return;
-    let live = true;
-    api.lyricsGet(song).then((l) => live && (words = !!l), () => live && (words = false));
-    return () => (live = false);
-  });
-  const canLyrics = $derived(skin.has("lyrics") && words);
-  const lyricsOn = $derived(showLyrics && canLyrics);
+  $effect(() => words.follow());
   let fullBtn = $state<HTMLButtonElement>();
   const openFull = () => zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
+  /** Pulling the visualizer open: how far, and what grows into the fullscreen one. */
+  let stage = $state<HTMLDivElement>();
+  let grown = $state(0);
+  const pullFull = {
+    onmove: (dy: number) => (grown = Math.min(1, Math.abs(dy) / 220)),
+    onpull: () => (buzz(), zoomTo(stage, "fullscreen", () => (app.fullscreenVis = true), "reveal")),
+  };
   /** Phones: how far the song's name is being swiped (to skip). */
   let pull = $state(0);
   closeOnBack(() => queueOpen, () => (queueOpen = false));
@@ -81,21 +75,27 @@
 
 <svelte:window onkeydown={onkey} />
 
-<section class="listen" class:empty={!t} class:tinted={!!tint.colors} style:--glow={tint.colors ? css(tint.colors[0], app.dark ? 0.3 : 0.24) : undefined} data-zoom="player">
+<section class="listen" class:empty={!t} class:tinted={!!tint.colors} class:growing={grown > 0} style:--grown={grown} style:--glow={tint.colors ? css(tint.colors[0], app.dark ? 0.3 : 0.24) : undefined} data-zoom="player">
   <div class="top">
     {#if away}
       <button class="icon-btn down" onclick={() => leavePlayer(() => app.back())} aria-label="Close player" title="Back"><Icon name="down" /></button>
     {/if}
+    <div class="net"><OfflineButton /></div>
     {#if t && skin.has("sleep")}<SleepControl drop="down" />{/if}
-    {#if t && canLyrics}
-      <button class="icon-btn" class:on={showLyrics} aria-pressed={showLyrics} onclick={() => (showLyrics = !showLyrics)} aria-label="Lyrics" title={showLyrics ? "Hide lyrics" : "Lyrics"}>
+    {#if words.can}
+      <button class="icon-btn" class:on={words.on} aria-pressed={words.on} onclick={() => words.set(!words.on)} aria-label="Lyrics" title={words.on ? "Hide lyrics" : "Lyrics"}>
         <Icon name="lyrics" />
       </button>
     {/if}
     {#if skin.has("fullscreen")}
-    <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen visualizer" title="Fullscreen visualizer (F)">
+    <button class="icon-btn" bind:this={fullBtn} onclick={openFull} aria-label="Fullscreen" title="Fullscreen (F)">
       <Icon name="expand" />
     </button>
+    {/if}
+    {#if t && skin.has("different")}
+      <button class="icon-btn" class:finding={app.finding} disabled={app.finding} onclick={() => app.playDifferent()} aria-label="Play something different" title="Something different: another genre, another artist">
+        <Icon name="dice" />
+      </button>
     {/if}
     {#if t && skin.has("queue")}
       <!-- speed lives in the queue; when it isn't normal the button says so -->
@@ -106,17 +106,21 @@
     {/if}
   </div>
 
-  <div class="stage" class:bleed={skin.vis.style === "wave" && !lyricsOn && skin.s.player.stage !== "cover"}>
+  <div class="stage" class:bleed={["wave", "dots", "mirror"].includes(skin.vis.style) && !words.on && skin.s.player.stage !== "cover"} bind:this={stage}
+    class:pulling={grown > 0} style:transform={grown ? `scale(${1 + grown * 0.08})` : undefined} use:drag={{ ...pullFull, off: words.on || !skin.has("fullscreen") }}>
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && lyricsOn}<Lyrics track={t} {position} />{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && words.on}{#if !app.fullscreenVis}<Lyrics track={t} {position} duration={s.duration} />{/if}{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
+    {#if skin.has("fullscreen")}
+      <button class="grab" use:drag={pullFull} onclick={openFull} aria-label="Pull to fill the screen" title="Pull to fill the screen"></button>
+    {/if}
     <div class="now" use:swipe={{ onswipe: (d) => (buzz(), app.skip(d)), onmove: (dx) => (pull = dx) }} style:translate={pull ? `${pull * 0.6}px 0` : undefined} class:pulling={pull !== 0}>
       <!-- the next song slides in from the side it was skipped to -->
       {#key t.id}
       <div class="song" in:enter={{ x: 48 * app.skipped }}>
-      {#if skin.s.player.stage !== "cover" || lyricsOn}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
+      {#if skin.s.player.stage !== "cover" || words.on}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
         <h1 class="title" class:long={t.title.length > 26} class:longer={t.title.length > 52}>{t.title}</h1>
         <div class="by"><span>{t.artist}</span>{#if t.album}<span class="alb">{t.album}</span>{/if}</div>
@@ -164,6 +168,7 @@
       </div>
       <div class="scroll qlist">
         {#each s.up_next as item, i (item.id + i)}
+          {#if i === s.similar_from}<p class="muted qsim">Similar songs, picked by Sono</p>{/if}
           <div class="qitem">
             <button class="qrow" onclick={() => app.apply(api.playIndex(s.index + 1 + i))}>
               <Cover id={item.album_id} size="40px" radius="10px" />
@@ -176,7 +181,7 @@
             <button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>
           </div>
         {:else}
-          <p class="muted qempty">This is the last song in the queue.</p>
+          <p class="muted qempty">{app.similar && s.repeat === "off" ? "This is the last song you picked. Similar ones follow." : "This is the last song in the queue."}</p>
         {/each}
       </div>
       <div class="qfoot">
@@ -202,11 +207,21 @@
      phone's own bars above and below still match the page */
   .tinted { background: radial-gradient(95% 42% at 50% 36%, var(--glow), transparent) var(--surface); }
   .stage.bleed { padding: 0; margin: 0 -44px; }
-  .down { margin: 0 auto 0 -8px; }
+  .down { margin-left: -8px; }
+  .net { margin: 0 auto 0 -8px; }
+  .down + .net, .net:has(:global(.btn)) { margin-left: 0; }
   /* the album cover in place of the visualizer: as big a square as fits */
   .bigcover { height: 100%; container-type: size; display: grid; place-items: center; }
   .bigcover > div { width: min(100cqw, 100cqh); }
   .stage { flex: 1; min-height: 140px; padding: 0 8px; }
+  /* pulled towards fullscreen: the picture grows and everything else steps back */
+  .stage { transition: transform var(--spring-time) var(--spring); }
+  .stage.pulling { transition: none; }
+  .growing > :global(:not(.stage, .grab)) { opacity: calc(1 - var(--grown) * 0.8); }
+  .grab { align-self: center; flex: none; width: 96px; height: 24px; margin: -12px 0 -14px; display: grid; place-items: center; cursor: grab; border-radius: var(--pill); }
+  .grab::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ink-3); transition: width var(--spring-time) var(--spring), background 160ms var(--ease); }
+  .grab:hover::before, .growing .grab::before { width: 56px; background: var(--ink); }
+  .grab:active { cursor: grabbing; }
   .listen.empty .stage { flex: 1.2; opacity: 0.9; }
 
   .now { display: flex; align-items: center; gap: 20px; min-width: 0; }
@@ -293,9 +308,15 @@
   .qa { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qd { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
   .qempty { padding: 8px 14px; }
+  .qsim { margin: 0; padding: 14px 14px 6px; font-size: 13px; }
+  /* rolling while a song is looked for */
+  .finding :global(svg) { animation: roll 0.9s var(--ease) infinite; }
+  @keyframes roll { to { rotate: 180deg; } }
+  @media (prefers-reduced-motion: reduce) { .finding :global(svg) { animation: none; opacity: 0.5; } }
 
   @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .listen { padding: 12px 16px 18px; gap: 14px; }
+    .top { gap: 0; } /* room for every button on a narrow phone */
     .title { font-size: 28px; }
     /* long names get smaller letters instead of pushing the buttons off the screen */
     .title.long { font-size: 22px; }
@@ -319,6 +340,7 @@
       column-gap: 28px; row-gap: 10px; padding: 8px 20px 10px; overflow-y: auto;
     }
     .listen > :global(*) { grid-column: 2; }
+    .grab { display: none; } /* the picture itself can still be pulled */
     .queue { grid-column: 1 / -1; left: auto; width: min(420px, 55%); }
     .stage { grid-column: 1; grid-row: 1 / span 4; height: 100%; min-height: 0; padding: 0; }
     .top { min-height: 0; margin-bottom: -6px; }

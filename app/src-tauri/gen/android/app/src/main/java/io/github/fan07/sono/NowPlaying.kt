@@ -112,6 +112,21 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  /** When this copy of Sono was installed, and last updated: how a new install is told from an
+   *  update, also when Android has put old data back from its backup. */
+  @Command
+  fun installTimes(invoke: Invoke) {
+    try {
+      val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+      invoke.resolve(JSObject().apply {
+        put("first", info.firstInstallTime)
+        put("last", info.lastUpdateTime)
+      })
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: "no install times")
+    }
+  }
+
   // ---------------------------------------------------------------- "Open with Sono" and sharing to Sono
 
   override fun load(webView: WebView) {
@@ -245,6 +260,8 @@ object NowPlaying {
   private var artColors = CoverColors.PLAIN
   /** What Android's player gets as the cover: the cover with the wave on it. */
   private var shownArt: Bitmap? = null
+  /** That picture without the wave, kept so only the wave is drawn again each time. */
+  private var artBack: Bitmap? = null
   private var shownPlaying: Boolean? = null
   private var loud = Loudness.USUAL
   private var waveAt = 0f
@@ -329,6 +346,7 @@ object NowPlaying {
       artPath = args.art
       artBitmap = args.art?.let { path -> try { BitmapFactory.decodeFile(path) } catch (_: Exception) { null } }
       artColors = CoverColors.from(artBitmap)
+      artBack = null
       loud = Loudness.USUAL
       redraw = true
     }
@@ -388,7 +406,7 @@ object NowPlaying {
   // ------------------------------------------------------------------ the wave
   // Android draws the player in the notification shade and on the lock screen itself; an app
   // only hands it a cover, a name and buttons. So the wave is painted onto the cover, and the
-  // cover is swapped about once a second while somebody could be looking. Android fades from
+  // cover is swapped twice a second while somebody could be looking. Android fades from
   // one to the next, which is what makes it move.
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences("sono-player", Context.MODE_PRIVATE)
@@ -407,16 +425,21 @@ object NowPlaying {
   private fun paintArt(ctx: Context) {
     shownPlaying = current.playing
     shownArt = if (!waveOn(ctx)) artBitmap else {
-      WavePaint.onCover(artBitmap, artColors, if (current.playing) loud else Loudness.CALM, waveAt)
+      val back = artBack ?: WavePaint.background(artBitmap, artColors, artSize(ctx)).also { artBack = it }
+      WavePaint.onCover(back, artColors, if (current.playing) loud else Loudness.CALM, waveAt)
     }
   }
+
+  /** As sharp as Android shows it: it makes anything over 320 dp smaller, and most phones
+   *  stretch it across the whole player. */
+  private fun artSize(ctx: Context) = (320 * ctx.resources.displayMetrics.density).toInt().coerceIn(480, 960)
 
   private fun swapArt(ctx: Context) {
     session(ctx).setMetadata(metadata())
     if (service != null) (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(ctx))
   }
 
-  /** About once a second while music plays. */
+  /** Twice a second while music plays. */
   @Synchronized
   fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean) {
     if (!hasTrack || !current.playing) return
@@ -424,14 +447,14 @@ object NowPlaying {
     val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     if (!power.isInteractive || power.isPowerSaveMode) return
     if (sonoInFront) return
-    waveAt = (waveAt + 0.17f) % 1f
+    waveAt = (waveAt + 0.045f) % 1f // small steps: Android's fade between them then looks like flowing
     if (service != null && waveOn(ctx)) {
       paintArt(ctx)
       swapArt(ctx)
     }
     val t = SystemClock.elapsedRealtime()
     val locked = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
-    if (!locked && t - widgetsAt > 10_000 && Widgets.any(ctx)) {
+    if (!locked && t - widgetsAt > Widgets.followEvery && Widgets.any(ctx)) {
       widgetsAt = t
       Widgets.follow(ctx, now)
     }

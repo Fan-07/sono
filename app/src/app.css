@@ -168,7 +168,11 @@ input, textarea {
   transition: background 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring);
 }
 .icon-btn:active { transform: scale(0.84); transition-duration: 90ms; }
-.icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+/* only where there's a mouse: on a touch screen "hover" sticks after a tap, and a button that was
+   just switched off would still look on */
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+}
 .icon-btn.on { color: var(--ink); background: var(--surface-3); }
 .icon-btn.tonal { background: var(--surface-3); color: var(--ink); }
 
@@ -252,6 +256,35 @@ h1 {
 .stagger > * { animation: tile-in var(--spring-time) var(--spring) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(22px) scale(0.94); } }
 :root[data-motion="calm"] .stagger > * { animation-delay: 0s; }
+
+/* Themes → Animations → Max: a bouncier spring, and things never quite sit still: names and the
+   player float, buttons breathe. Uses `translate` and `scale` rather than `transform`, which
+   presses and entrances already move. Only a few things per screen, never whole lists. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root[data-motion="max"] {
+    --spring: linear(0, 0.0629, 0.2131, 0.4016, 0.5925, 0.7626, 0.8995, 0.9991, 1.063, 1.0966, 1.1068, 1.1008, 1.0852, 1.0652, 1.0447, 1.0264, 1.0115, 1.0006, 0.9936, 0.9898, 0.9886, 0.9892, 0.9908, 0.9929, 1);
+    --spring-time: 520ms;
+  }
+}
+@keyframes float { from { translate: 0 2px; } to { translate: 0 -4px; } }
+@keyframes float-side { from { translate: -1.5px 1px; } to { translate: 1.5px -2px; } }
+@keyframes breathe { from { scale: 1; } to { scale: 1.035; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion="max"] {
+    & h1 { animation: float 3.4s ease-in-out infinite alternate; }
+    & .listen .by { animation: float 3.4s ease-in-out -1.1s infinite alternate; }
+    & .listen :is(.song .cover, .bigcover > div) { animation: float 4.2s ease-in-out -2s infinite alternate; }
+    & .mini { animation: float 3.8s ease-in-out infinite alternate; }
+    & .btn:not(.small, :disabled) { animation: breathe 2.6s ease-in-out infinite alternate; }
+    & :is(.controls, .mini) .play { animation: breathe 1.9s ease-in-out infinite alternate; }
+    & :is(.skip:not(.busy), .mode, .listen .top .icon-btn, .dest[aria-current="page"] .pill) svg { animation: float-side 2.8s ease-in-out infinite alternate; }
+    & :is(.skip, .mode, .icon-btn):nth-child(even) svg { animation-delay: -1.7s; }
+    & .brand .mark { animation: breathe 1.4s ease-in-out infinite alternate; }
+    & .moods .mood { animation: float-side 3.6s ease-in-out infinite alternate; }
+    & .moods .mood:nth-child(3n) { animation-duration: 4.4s; animation-delay: -1.3s; }
+    & .moods .mood:nth-child(3n + 1) { animation-duration: 3.1s; animation-delay: -2.2s; }
+  }
+}
 
 /* no movement: asked for in the system's settings, or in Themes → Animations → Off */
 @media (prefers-reduced-motion: reduce) {

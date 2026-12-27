@@ -10,6 +10,7 @@
   import { skin } from "../lib/skin.svelte";
   import { web } from "../lib/web.svelte";
   import { webapi, type DownloadsView, type Playlist } from "../lib/webapi";
+  import OfflineButton from "../lib/OfflineButton.svelte";
   import Playlists from "./Playlists.svelte";
   import PlaylistArt from "../lib/PlaylistArt.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
@@ -234,6 +235,7 @@
         </button>
         {/if}
       </div>
+      <OfflineButton />
       <!-- settings live here, top right of Library -->
       {#if skin.gear}
       <button class="icon-btn gear" onclick={() => (app.screen = "settings")} aria-label="Settings"

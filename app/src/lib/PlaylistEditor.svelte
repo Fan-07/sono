@@ -5,7 +5,7 @@
   import type { Playlist } from "./webapi";
   import { web, squareImage } from "./web.svelte";
   import { app } from "./store.svelte";
-  import { webapi } from "./webapi";
+  import { webapi, otherPictures } from "./webapi";
   import Icon from "./Icon.svelte";
   import PlaylistArt from "./PlaylistArt.svelte";
 
@@ -14,6 +14,9 @@
   let name = $state("");
   let description = $state("");
   let picture = $state<string | null>(null);
+  /** Every picture it has had, also the ones picked just now: a removed one can come back. */
+  let had = $state<(string | null)[]>([]);
+  const others = $derived(otherPictures(picture, had));
   let sureDelete = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
@@ -21,6 +24,7 @@
     name = playlist.name;
     description = playlist.description;
     picture = playlist.picture;
+    had = [playlist.picture, ...(playlist.pictures ?? [])];
   });
 
   async function pick(e: Event) {
@@ -30,6 +34,7 @@
     if (!f) return;
     try {
       picture = await squareImage(f);
+      had = [picture, ...had];
     } catch (err) {
       app.oops(String((err as Error).message ?? err));
     }
@@ -73,6 +78,13 @@
         {#if picture}
           <button type="button" class="btn tonal small" onclick={() => (picture = null)}>Remove picture</button>
         {/if}
+        {#if others.length}
+          <div class="had" role="group" aria-label="Pictures from before">
+            {#each others.slice(0, 5) as p, n (p)}
+              <button type="button" onclick={() => (picture = p)} aria-label="Use picture {n + 1} from before" title="Use this picture again"><img src={p} alt="" draggable="false" /></button>
+            {/each}
+          </div>
+        {/if}
         <input type="file" accept="image/*" hidden bind:this={fileInput} onchange={pick} />
       </div>
       <div class="fields">
@@ -109,6 +121,10 @@
     border-radius: var(--r-l); background: rgb(0 0 0 / 0.5); color: #fff; font-weight: 600; font-size: 13px; opacity: 0; transition: opacity 140ms var(--ease);
   }
   .picbtn:hover .over, .picbtn:focus-visible .over { opacity: 1; }
+  .had { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 148px; }
+  .had button { width: 44px; height: 44px; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); transition: transform var(--spring-time) var(--spring); }
+  .had button:hover { transform: scale(1.06); }
+  .had img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .fields { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
   label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 13px; }
   textarea.field { min-height: 80px; }

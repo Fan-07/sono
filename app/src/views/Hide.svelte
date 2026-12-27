@@ -7,7 +7,7 @@
   import { net } from "../lib/net.svelte";
   import * as fmt from "../lib/format";
 
-  let { incoming = $bindable(null) }: { incoming?: string | null } = $props();
+  let { incoming = $bindable(null), onlibrary }: { incoming?: string | null; onlibrary: () => void } = $props();
 
   let carrier = $state<CarrierInfo | null>(null);
   let opening = $state(false);
@@ -134,6 +134,7 @@
             <div class="strong">{carrier.name}</div>
             <div class="muted">{fmt.time(carrier.duration)}, holds up to {fmt.bytes(carrier.capacity[band])}</div>
           </div>
+          {#if app.library.tracks.length}<button class="icon-btn" onclick={onlibrary} disabled={opening} aria-label="Choose from your library" title="Choose from your library"><Icon name="library" size={20} /></button>{/if}
           <button class="btn tonal small" onclick={chooseCarrier} disabled={opening}>Change</button>
         </div>
       {:else}
@@ -141,6 +142,7 @@
           <Icon name="plus" size={20} />
           {opening ? "Opening…" : "Choose a track to hide your message in"}
         </button>
+        {#if app.library.tracks.length}<button class="btn tonal fromlib" onclick={onlibrary} disabled={opening}><Icon name="library" size={18} />Choose from your library</button>{/if}
         {#if !net.offlineMode}<WebPick mode="hide" />{/if}
       {/if}
     </div>
@@ -267,6 +269,7 @@
     display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 20px;
     border-radius: var(--r-m); border: 2px dashed var(--line); color: var(--ink-2); font-weight: 500;
   }
+  .fromlib { justify-content: center; height: 44px; }
   .pick:hover { border-color: var(--ink-3); color: var(--ink); }
   .picked {
     display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px;
