@@ -91,6 +91,7 @@ export const api = {
   queueRemove: (index: number) => invoke<Status>("queue_remove", { index }),
   queueClear: () => invoke<Status>("queue_clear"),
   toggle: () => invoke<Status>("toggle"),
+  pause: () => invoke<Status>("pause"),
   next: () => invoke<Status>("next"),
   prev: () => invoke<Status>("prev"),
   /** Whether to send "sono://beat" for each beat (Max animations). */

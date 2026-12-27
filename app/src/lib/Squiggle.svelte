@@ -12,7 +12,8 @@
     playing,
     onseek,
     look = "wave",
-  }: { position: number; duration: number; playing: boolean; onseek: (s: number) => void; look?: "wave" | "line" } = $props();
+    live = false,
+  }: { position: number; duration: number; playing: boolean; onseek: (s: number) => void; look?: "wave" | "line"; /** radio: there's no end to show */ live?: boolean } = $props();
   /** line: how big the knob is now (it grows while held or pointed at). */
   let knob = 5;
 
@@ -29,7 +30,7 @@
   let painted = ""; // what's on the canvas now, so a still bar isn't redrawn every frame
   const H = 40;
 
-  const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
+  const frac = $derived(live ? 1 : dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
   const shown = $derived(dragging !== null ? dragging * duration : position);
 
 
@@ -195,7 +196,7 @@
       <span class="tip" style="left:{6 + (w - 12) * (dragging ?? hover ?? 0)}px">{fmt.time((dragging ?? hover ?? 0) * duration)}</span>
     {/if}
   </div>
-  <span class="t right">{fmt.time(duration)}</span>
+  <span class="t right">{live ? "Live" : fmt.time(duration)}</span>
 </div>
 
 <style>

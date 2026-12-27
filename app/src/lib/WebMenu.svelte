@@ -7,7 +7,7 @@
   import { narrow } from "./narrow.svelte";
   import { tick } from "svelte";
   import { web } from "./web.svelte";
-  import { webapi, sourceNames } from "./webapi";
+  import { isRadio, webapi, sourceNames } from "./webapi";
   import { skin } from "./skin.svelte";
   import { app } from "./store.svelte";
   import { net } from "./net.svelte";
@@ -82,7 +82,9 @@
     {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if one}
       {#if !net.offlineMode}
-      {#if one.downloadable || (one.preview && !one.mine && !one.missing && !web.missing.has(one.id))}
+      {#if isRadio(one)}
+        <!-- (live: nothing to save) -->
+      {:else if one.downloadable || (one.preview && !one.mine && !one.missing && !web.missing.has(one.id))}
         <button role="menuitem" disabled={web.saved.has(one.id) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
         </button>
@@ -92,7 +94,7 @@
           <Icon name={web.kept.has(one.id) ? "check" : "save"} size={20} />{web.kept.has(one.id) ? "Saved for offline (remove)" : web.saving.has(one.id) ? "Saving…" : "Save for offline"}
         </button>
       {/if}
-      {#if skin.has("menu-cipher")}
+      {#if skin.has("menu-cipher") && !isRadio(one)}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ web: one }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       {#if one.downloadable}
@@ -100,7 +102,7 @@
       {/if}
       {/if}
       {#if one.page}
-        <button role="menuitem" onclick={() => then(() => app.run(webapi.open(one.page!)))}><Icon name="link" size={20} />Open on {sourceNames[one.source] ?? one.source}</button>
+        <button role="menuitem" onclick={() => then(() => app.run(webapi.open(one.page!)))}><Icon name="link" size={20} />{isRadio(one) ? "Open the station's page" : `Open on ${sourceNames[one.source] ?? one.source}`}</button>
       {/if}
       {/if}
     {:else if oneFile && skin.has("menu-cipher") && !net.offlineMode}

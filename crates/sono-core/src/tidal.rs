@@ -184,6 +184,7 @@ fn parse_track(v: &Value) -> Option<WebTrack> {
         mine: None,
         quality,
         missing: false,
+        firsts: 0,
     })
 }
 

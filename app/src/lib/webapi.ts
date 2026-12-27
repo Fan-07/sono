@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Status } from "./api";
 
-export type Source = "tidal" | "saavn" | "ytm" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "deezer" | "itunes" | "musicbrainz" | "discogs";
+export type Source = "tidal" | "saavn" | "ytm" | "youtube" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "radio" | "deezer" | "itunes" | "musicbrainz" | "discogs";
 export type WebTrack = {
   id: string; source: Source; title: string; artist: string; album: string; duration: number;
   art: string | null; stream: string; downloadable: boolean; license: string | null; page: string | null; genre: string | null; plays?: number | null;
@@ -68,6 +68,17 @@ export type ArtistHit = { name: string; art: string | null; songs: number; plays
 export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; id?: string };
 /** All of an album's songs, and who listed them: [name, page]. */
 export type AlbumSongs = { tracks: WebTrack[]; from: [string, string | null][] };
+/** A public playlist a search found. */
+export type PlaylistHit = { id: string; title: string; by: string; art: string | null };
+/** A song in one, by name only: saving the playlist is what looks its songs up. */
+export type ListedSong = { title: string; artist: string; duration: number };
+/** `mixes`: long videos. They have no audio of their own, so they stay out of the queue
+ *  (`web.watch` opens one). */
+export type Extras = { playlists: PlaylistHit[]; mixes: WebTrack[] };
+/** Things to leave on: free mixes that play like any song, and radio stations. */
+export type Lasting = { mixes: WebTrack[]; stations: WebTrack[] };
+/** Live radio: it has no length, and there's nothing to jump in or save. */
+export const isRadio = (t: { id: string } | null | undefined) => !!t?.id.startsWith("radio:");
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
 export type Top = ({ kind: "artist" } & ArtistHit) | ({ kind: "song" } & WebTrack) | { kind: "local"; id: string };
 export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: ArtistHit[]; albums: AlbumHit[]; local: string[] };
@@ -82,7 +93,7 @@ export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: s
 export type Played = { item: QItem; plays: number; last: number };
 export type QItem = { id: string; path: string; title: string; artist: string; album: string; album_id: string; duration: number; url?: string | null; art?: string | null };
 
-export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", deezer: "Catalog", itunes: "Catalog", musicbrainz: "Catalog", discogs: "Catalog" };
+export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", saavn: "JioSaavn", ytm: "YouTube Music", youtube: "YouTube", audius: "Audius", archive: "Internet Archive", jamendo: "Jamendo", openverse: "Openverse", ccmixter: "ccMixter", radio: "Live radio", deezer: "Catalog", itunes: "Catalog", musicbrainz: "Catalog", discogs: "Catalog" };
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
@@ -105,6 +116,16 @@ export const webapi = {
   album: (al: AlbumHit, quick = false) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks, quick }),
   /** Albums for a search, best match first, with how many songs each has. */
   albums: (query: string) => invoke<AlbumHit[]>("web_albums", { query }),
+  /** What someone still typing probably means to search for. */
+  complete: (input: string) => invoke<string[]>("web_complete", { input }),
+  /** Playlists for a search, and long mixes when it asks for something long. */
+  extras: (query: string) => invoke<Extras>("web_extras", { query }),
+  /** Free long mixes (`always`: even if the words don't ask for something long) and radio
+   *  stations. No words: the most listened-to stations. */
+  lasting: (query: string, always = false) => invoke<Lasting>("web_lasting", { query, always }),
+  /** Where YouTube's player can sit, if not in the window itself. */
+  youtubePage: () => invoke<string | null>("youtube_page"),
+  listed: (id: string) => invoke<ListedSong[]>("web_playlist", { id }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
   topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
   history: () => invoke<SearchEntry[]>("search_history"),
@@ -210,6 +231,18 @@ export function artistArtId(a: { name: string }): string {
 /** The cover-art id for an album: its own (web.rs keeps it under this), or a song's. */
 export function albumArtId(a: AlbumHit): string {
   return a.tracks.length && !a.count ? "web:" + a.tracks[0].id : `web:album:${squashName(a.title)}|${squashName(a.artist)}`;
+}
+
+/** The cover-art id for a playlist a search found. */
+export function playlistArtId(p: { id: string }): string {
+  return "web:ytlist:" + p.id;
+}
+
+/** Suggestions worth showing: not what's typed already, and a few at most. */
+export function worthSuggesting(q: string, found: string[], most = 6): string[] {
+  const same = squashName(q);
+  const seen = new Set([same]);
+  return found.filter((s) => !seen.has(squashName(s)) && seen.add(squashName(s))).slice(0, most);
 }
 
 /** The albums a search for albums found, then the ones only its songs know of. One entry

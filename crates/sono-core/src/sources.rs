@@ -352,6 +352,9 @@ pub fn source_of(t: &WebTrack, keys: &Keys) -> Option<Box<dyn MusicSource>> {
 /// Turn a stored stream address into one to fetch now. Placeholders ("tidal:…")
 /// become real addresses; 30-second previews are rejected.
 pub fn resolve_url(url: &str) -> Result<String, String> {
+    if crate::long::is_live(url) {
+        return Err("live radio can only be listened to, not saved".into());
+    }
     if url.starts_with(crate::tidal::STREAM_PREFIX) {
         return crate::tidal::resolve_stream(url);
     }

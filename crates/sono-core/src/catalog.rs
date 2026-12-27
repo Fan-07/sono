@@ -92,6 +92,7 @@ pub fn track(v: &Value) -> Option<WebTrack> {
         mine: None,
         quality: None,
         missing: false,
+        firsts: 0,
     })
 }
 

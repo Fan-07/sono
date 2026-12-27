@@ -307,6 +307,7 @@ fn parse_song(item: &Value) -> Option<WebTrack> {
         mine: None,
         quality: Some(if has_320 { "320 kbps" } else { "160 kbps" }.to_string()),
         missing: false,
+        firsts: 0,
     })
 }
 

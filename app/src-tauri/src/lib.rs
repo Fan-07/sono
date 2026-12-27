@@ -20,6 +20,7 @@ mod sleep;
 mod state;
 mod transfer;
 mod web;
+mod youtube;
 
 use tauri::{Manager, RunEvent};
 
@@ -148,6 +149,12 @@ pub fn run() {
             web::web_artist,
             web::web_album,
             web::web_albums,
+            web::web_complete,
+            web::web_extras,
+            web::web_lasting,
+            youtube::youtube_page,
+            commands::pause,
+            web::web_playlist,
             web::web_top_artists,
             history::search_history,
             history::search_history_add,

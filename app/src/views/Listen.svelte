@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isRadio } from "../lib/webapi";
   import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/store.svelte";
   import { api } from "../lib/api";
@@ -145,7 +146,7 @@
       {#if skin.has("download")}<SaveButton {t} />{/if}
     </div>
 
-    <Squiggle {position} duration={s.duration} playing={s.playing} look={skin.s.player.progress} onseek={(x) => api.seek(x)} />
+    <Squiggle {position} live={isRadio(t)} duration={s.duration} playing={s.playing} look={skin.s.player.progress} onseek={(x) => api.seek(x)} />
 
     <PlayerButtons />
   {:else}
@@ -178,7 +179,7 @@
                 <span class="qt">{item.title}</span>
                 <span class="qa">{item.artist}</span>
               </span>
-              <span class="qd">{fmt.time(item.duration)}</span>
+              <span class="qd">{isRadio(item) ? "Live" : fmt.time(item.duration)}</span>
             </button>
             <button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>
           </div>

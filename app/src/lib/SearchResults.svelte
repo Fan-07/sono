@@ -1,10 +1,10 @@
 <script lang="ts">
   // Search results, laid out like Spotify's: a big top result beside the best songs, then
-  // artists, albums, your own songs and every other song. Chips narrow it to one kind.
+  // artists, albums, playlists, your own songs and every other song. Chips narrow it to one kind.
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { albumArtId, artistArtId, webapi, fame, type SearchUpdate, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, playlistArtId, webapi, fame, type PlaylistHit, type SearchUpdate, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -20,14 +20,22 @@
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
   const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
   const albums = $derived(search.albums);
+  const playlists = $derived(search.extras.playlists);
+  const videos = $derived(search.extras.mixes);
+  /** Free mixes, which play in Sono like any song. */
+  const free = $derived(search.lasting.mixes);
+  const stations = $derived(search.lasting.stations);
   const chips: [Filter, string, number][] = $derived([
     ["all", "All", 1],
     ["songs", "Songs", r.tracks.length],
     ["artists", "Artists", r.artists.length],
     ["albums", "Albums", albums.length],
+    ["playlists", "Playlists", playlists.length],
+    ["mixes", "Long mixes", free.length + videos.length],
+    ["radio", "Radio", stations.length],
     ["yours", "Your library", local.length],
   ]);
-  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !videos.length && !free.length && !stations.length);
   const f = $derived(search.filter);
 
   function plays(n: number | null | undefined) {
@@ -36,6 +44,11 @@
   }
   function playLocalIds(i: number) {
     search.playLocal(local.map((t) => t!.id), i);
+  }
+  async function savePlaylist(l: { id: string }) {
+    app.libraryTab = "playlists";
+    app.screen = "library";
+    await web.importFrom("https://music.youtube.com/playlist?list=" + l.id);
   }
   function playTopSong(t: WebTrack) {
     const i = r.tracks.findIndex((x) => x.id === t.id);
@@ -79,6 +92,33 @@
         <div class="list">
           {#each p.tracks as t, i (t.id)}
             <WebRow {t} onplay={() => search.playSong(p.tracks!, i, true)} />
+          {/each}
+        </div>
+      {/if}
+    {:else if p.kind === "playlist"}
+      <div class="hero">
+        <Cover id={playlistArtId(p.list)} name={p.list.title} size="132px" />
+        <div>
+          <p class="kicker">Playlist</p>
+          <h2 class="big">{p.list.title}</h2>
+          <p class="muted">{p.list.by}{p.list.by && p.tracks?.length ? " · " : ""}{p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          {#if p.tracks?.length}
+            <button class="btn" onclick={() => savePlaylist(p.list)} disabled={!!web.importing}><Icon name="plus" size={18} />Add to my playlists</button>
+          {/if}
+        </div>
+      </div>
+      {#if !p.tracks}
+        <div class="loading"><span class="spin"></span>Getting the playlist…</div>
+      {:else if !p.tracks.length}
+        <p class="muted pad">{p.failed ? "Couldn't get this playlist just now." : "This playlist is empty."}</p>
+      {:else}
+        <p class="muted pad">Tap a song to search for it, or add the whole playlist to yours to play it.</p>
+        <div class="list">
+          {#each p.tracks as t, i (i)}
+            <button class="lrow" onclick={() => search.pick(`${t.title} ${t.artist}`.trim())}>
+              <span class="text"><span class="title">{t.title}</span><span class="artist">{t.artist}</span></span>
+              <span class="len end">{t.duration ? fmt.time(t.duration) : ""}</span>
+            </button>
           {/each}
         </div>
       {/if}
@@ -178,6 +218,14 @@
       {/if}
     </div>
 
+    {#if free.length || videos.length}
+      <h3>Long mixes</h3>
+      <div class="list">
+        {#each free.slice(0, 4) as t, i (t.id)}<WebRow {t} onplay={() => web.play(free, i)} />{/each}
+        {#each videos.slice(0, 4) as t (t.id)}{@render mixRow(t)}{/each}
+      </div>
+    {/if}
+
     {#if local.length}
       <h3>From your library</h3>
       <div class="list">
@@ -210,6 +258,20 @@
             <span class="cmeta">{al.artist}</span>
           </button>
         {/each}
+      </div>
+    {/if}
+
+    {#if stations.length}
+      <h3>Radio</h3>
+      <div class="list">
+        {#each stations.slice(0, 4) as t, i (t.id)}<WebRow {t} onplay={() => web.play(stations, i)} />{/each}
+      </div>
+    {/if}
+
+    {#if playlists.length}
+      <h3>Playlists</h3>
+      <div class="shelf">
+        {#each playlists.slice(0, 10) as l (l.id)}{@render playlistCard(l, "120px")}{/each}
       </div>
     {/if}
 
@@ -257,6 +319,19 @@
         </button>
       {/each}
     </div>
+  {:else if f === "playlists"}
+    <div class="grid">
+      {#each playlists as l (l.id)}{@render playlistCard(l, "140px")}{/each}
+    </div>
+  {:else if f === "mixes"}
+    <div class="list">
+      {#each free as t, i (t.id)}<WebRow {t} onplay={() => web.play(free, i)} />{/each}
+      {#each videos as t (t.id)}{@render mixRow(t)}{/each}
+    </div>
+  {:else if f === "radio"}
+    <div class="list">
+      {#each stations as t, i (t.id)}<WebRow {t} onplay={() => web.play(stations, i)} />{/each}
+    </div>
   {:else}
     <div class="list">
       {#each local as t, i (t!.id)}
@@ -265,6 +340,22 @@
     </div>
   {/if}
 {/if}
+
+{#snippet playlistCard(l: PlaylistHit, size: string)}
+  <button class="card" onclick={() => search.openPlaylist(l)}>
+    <Cover id={playlistArtId(l)} name={l.title} {size} />
+    <span class="cname">{l.title}</span>
+    <span class="cmeta">{l.by || "Playlist"}</span>
+  </button>
+{/snippet}
+
+{#snippet mixRow(t: WebTrack)}
+  <button class="lrow" onclick={() => web.watch(t)} title="Play the video">
+    <Cover id={"web:" + t.id} size="44px" radius="12px" />
+    <span class="text"><span class="title">{t.title}</span><span class="artist">YouTube video · {t.artist}</span></span>
+    <span class="len end">{fmt.time(t.duration)}</span>
+  </button>
+{/snippet}
 
 {#snippet localRow(t: { id: string; title: string; artist: string; album_id: string; duration: number }, i: number)}
   <button class="lrow" class:current={app.status.track?.id === t.id} onclick={() => playLocalIds(i)} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
@@ -318,6 +409,7 @@
   .lrow .artist { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lrow .src { flex: 0.6; color: var(--ink-3); font-size: 12px; }
   .lrow .len { width: 44px; text-align: right; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 122px; }
+  .lrow .len.end { width: auto; min-width: 44px; margin-right: 10px; }
   .loading { display: flex; align-items: center; gap: 12px; padding: 24px 10px; color: var(--ink-2); }
   .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-3); border-top-color: var(--ink); animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

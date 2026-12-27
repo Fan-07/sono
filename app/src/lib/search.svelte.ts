@@ -8,11 +8,11 @@ import { net } from "./net.svelte";
 import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
-import { webapi, searchDelay, mergeAlbums, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
-export type Filter = "all" | "songs" | "artists" | "albums" | "yours";
-/** A page opened from the results: an artist's songs or an album's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean };
+export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
+/** A page opened from the results: an artist's songs, an album's or a playlist's. */
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -20,6 +20,14 @@ class Search {
   update = $state<SearchUpdate | null>(null);
   /** The albums a search for albums found, and for which words. */
   private asked = $state<{ q: string; albums: AlbumHit[] } | null>(null);
+  /** The playlists and long mixes found, and for which words. */
+  private more = $state<({ q: string } & Extras) | null>(null);
+  /** The free mixes and radio stations found, and for which words. */
+  private leftOn = $state<({ q: string } & Lasting) | null>(null);
+  /** What the words typed so far could become. Gone once a search is picked or sent. */
+  suggestions = $state<string[]>([]);
+  private suggestSeq = 0;
+  private suggestTimer: ReturnType<typeof setTimeout> | undefined;
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
   history = $state<SearchEntry[]>([]);
@@ -57,6 +65,40 @@ class Search {
     return mergeAlbums(this.asked?.q === u.query.trim() ? this.asked.albums : [], u.results.albums);
   }
 
+  get extras(): Extras {
+    return this.update && this.more?.q === this.update.query.trim() ? this.more : { playlists: [], mixes: [] };
+  }
+
+  get lasting(): Lasting {
+    return this.update && this.leftOn?.q === this.update.query.trim() ? this.leftOn : { mixes: [], stations: [] };
+  }
+
+  /** Ask what's being typed. The last suggestions stay up meanwhile when they still fit. */
+  private suggest(q: string, sources?: Sources) {
+    clearTimeout(this.suggestTimer);
+    const seq = ++this.suggestSeq;
+    const typed = q.trim().toLowerCase();
+    this.suggestions = this.suggestions.filter((s) => typed && s !== typed && s.startsWith(typed));
+    if (typed.length < 2 || sources?.ytm === false || !net.online || net.offlineMode) return;
+    this.suggestTimer = setTimeout(async () => {
+      const found = await webapi.complete(q.trim()).catch(() => null);
+      if (found && seq === this.suggestSeq) this.suggestions = worthSuggesting(q, found);
+    }, 120);
+  }
+
+  private stopSuggesting() {
+    clearTimeout(this.suggestTimer);
+    this.suggestSeq++;
+    this.suggestions = [];
+  }
+
+  /** A suggestion was picked: search for it. */
+  pick(s: string, sources?: Sources) {
+    this.query = s;
+    sessionStorage.setItem("sono.discover.q", s);
+    this.submit(sources);
+  }
+
   get searching() {
     return !!this.update && !this.update.done;
   }
@@ -68,6 +110,7 @@ class Search {
     sessionStorage.setItem("sono.discover.q", q);
     clearTimeout(this.timer);
     clearTimeout(this.saveTimer);
+    this.suggest(q, sources);
     if (!q.trim()) {
       this.seq++;
       this.update = null;
@@ -82,6 +125,7 @@ class Search {
   submit(sources?: Sources) {
     clearTimeout(this.timer);
     clearTimeout(this.saveTimer);
+    this.stopSuggesting();
     this.page = null;
     this.run(false, sources);
     this.remember({ kind: "query", text: this.query.trim() });
@@ -92,6 +136,12 @@ class Search {
     if (!q) return;
     const seq = ++this.seq;
     app.run(webapi.searchLive(seq, q, sources, typing));
+    // (typing on would leave a filter with nothing in it, and no chip to get out by)
+    if (["playlists", "mixes", "radio"].includes(this.filter) && this.more?.q !== q) this.filter = "all";
+    if (this.leftOn?.q !== q && !net.offlineMode)
+      webapi.lasting(q).then((x) => { if (seq === this.seq) this.leftOn = { q, ...x }; }).catch(() => {});
+    if (this.more?.q !== q && sources?.ytm !== false && !net.offlineMode)
+      webapi.extras(q).then((x) => { if (seq === this.seq) this.more = { q, ...x }; }).catch(() => {});
     if (this.asked?.q === q) return;
     webapi.albums(q).then((albums) => { if (seq === this.seq) this.asked = { q, albums }; }).catch(() => {});
   }
@@ -196,6 +246,14 @@ class Search {
       tracks = await webapi.artist(who.name, null).catch(() => null);
     }
     if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks };
+  }
+
+  /** A public playlist's page: the names of its songs. */
+  async openPlaylist(list: PlaylistHit) {
+    this.page = { kind: "playlist", list, tracks: null };
+    const opened = this.page;
+    const tracks = await webapi.listed(list.id).catch(() => null);
+    if (this.page === opened) this.page = { kind: "playlist", list, tracks: tracks ?? [], failed: !tracks };
   }
 
   /** The search found some of the album's songs: get them all. One place's list shows at

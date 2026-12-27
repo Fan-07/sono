@@ -31,6 +31,7 @@ const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/
 
 const FILTER_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
 const FILTER_VIDEOS: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
+const FILTER_PLAYLISTS: &str = "EgWKAQIoAWoKEAkQBRAKEAMQBA%3D%3D";
 
 const MIN_DURATION_TOLERANCE_MS: i64 = 10_000;
 const SHORT_TRACK_THRESHOLD_MS: i64 = 90_000;
@@ -505,6 +506,7 @@ fn make_track(video_id: &str, title: String, artist: String, album: String, dura
         mine: None,
         quality: None,
         missing: false,
+        firsts: 0,
     }
 }
 
@@ -647,6 +649,106 @@ pub fn search_videos(query: &str, limit: usize) -> Result<Vec<WebTrack>, String>
         }
     }
     Ok(tracks)
+}
+
+/// What someone typing `input` probably means to search for, likeliest first.
+pub fn suggestions(input: &str) -> Result<Vec<String>, String> {
+    let v = post_json(
+        "music/get_search_suggestions",
+        WEB_REMIX,
+        json!({ "context": client_context(WEB_REMIX), "input": input }),
+        Duration::from_secs(4),
+    )?;
+    Ok(suggested(&v))
+}
+
+fn suggested(v: &Value) -> Vec<String> {
+    let mut rows = Vec::new();
+    find_all(v, "searchSuggestionRenderer", &mut rows);
+    let mut out: Vec<String> = Vec::new();
+    for r in rows {
+        let q = r["navigationEndpoint"]["searchEndpoint"]["query"].as_str().map(|s| s.trim().to_string()).unwrap_or_else(|| runs_text(&r["suggestion"]));
+        if !q.is_empty() && !out.contains(&q) {
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// A public playlist a search found: only its name and who made it, not its songs.
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+pub struct PlaylistHit {
+    pub id: String,
+    pub title: String,
+    pub by: String,
+    pub art: Option<String>,
+}
+
+pub fn search_playlists(query: &str, limit: usize) -> Result<Vec<PlaylistHit>, String> {
+    let v = post_json(
+        "search",
+        WEB_REMIX,
+        json!({ "context": client_context(WEB_REMIX), "query": query, "params": FILTER_PLAYLISTS }),
+        Duration::from_secs(12),
+    )?;
+    Ok(playlists_in(&v, limit))
+}
+
+fn playlists_in(v: &Value, limit: usize) -> Vec<PlaylistHit> {
+    let mut rows = Vec::new();
+    find_all(v, "musicResponsiveListItemRenderer", &mut rows);
+    let mut seen = HashSet::new();
+    rows.into_iter()
+        .filter_map(|r| {
+            let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?.strip_prefix("VL")?.to_string();
+            let title = flex_runs(r, 0)?.iter().filter_map(|x| x["text"].as_str()).collect::<String>().trim().to_string();
+            // "someone • 294K views", sometimes with "Playlist •" in front
+            let by = flex_runs(r, 1)
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["text"].as_str().map(str::trim))
+                .find(|t| !is_separator(t) && !is_plays_or_views(t) && !t.eq_ignore_ascii_case("playlist"))
+                .unwrap_or_default()
+                .to_string();
+            (!title.is_empty() && seen.insert(id.clone())).then(|| PlaylistHit { id, title, by, art: best_thumb(r) })
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Whether a search is for something long to leave on ("3 hours of chill lofi", "rain
+/// sounds for sleep"), rather than a song.
+pub fn wants_mix(query: &str) -> bool {
+    const LONG: &[&str] = &[
+        "hour", "hours", "hr", "hrs", "minutes", "mins", "mix", "mixes", "mixtape", "megamix", "nonstop", "jukebox", "compilation", "sleep", "sleeping", "study", "studying", "relaxing",
+        "meditation", "ambience", "ambient", "asmr", "noise", "lofi", "sounds", "set", "concert",
+    ];
+    let q = norm(query);
+    q.split(' ').any(|w| LONG.contains(&w)) || q.contains("lo fi")
+}
+
+/// The shortest thing that counts as a long mix, in seconds.
+const MIX_AT_LEAST: f64 = 15.0 * 60.0;
+
+/// Long mixes for a search, as what they are: videos. They carry no audio address (`stream`
+/// is empty): whoever shows them opens `page`, or plays the video itself.
+pub fn search_mixes(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
+    Ok(search_with_filter(query, FILTER_VIDEOS, 40)?.into_iter().filter_map(as_mix).take(limit).collect())
+}
+
+fn as_mix(t: WebTrack) -> Option<WebTrack> {
+    let id = t.id.strip_prefix("ytm:")?.to_string();
+    if t.duration < MIX_AT_LEAST {
+        return None;
+    }
+    Some(WebTrack {
+        id: format!("youtube:{id}"),
+        source: "youtube".into(),
+        stream: String::new(),
+        downloadable: false,
+        page: Some(format!("https://www.youtube.com/watch?v={id}")),
+        ..t
+    })
 }
 
 /// Browse a YouTube / YouTube Music playlist via InnerTube. Returns `(name, picture, tracks)`.
@@ -1210,6 +1312,35 @@ mod tests {
         let names: Vec<_> = songs.iter().map(|w| (w.title.as_str(), w.artist.as_str(), w.duration)).collect();
         assert_eq!(names, [("Stand by Me", "Ben E. King", 200.0), ("Higher", "Creed", 0.0), ("Stand by Me", "Ben E. King", 200.0)]);
         assert_eq!(next.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn reads_suggestions_playlists_and_mixes() {
+        let v = json!({ "contents": [
+            { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "blinding li" }, { "text": "ghts" }] }, "navigationEndpoint": { "searchEndpoint": { "query": "blinding lights" } } } },
+            { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "blinding li" }, { "text": "ght" }] } } },
+            { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "blinding light" }] } } }
+        ] });
+        assert_eq!(suggested(&v), ["blinding lights", "blinding light"]);
+
+        let row = |id: &str, title: &str, by: &str| {
+            json!({ "musicResponsiveListItemRenderer": {
+                "navigationEndpoint": { "browseEndpoint": { "browseId": id } },
+                "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": title }] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": by }, { "text": " • " }, { "text": "294K views" }] } } }
+                ]
+            } })
+        };
+        let v = json!([row("VLPLabc", "Lofi", "someone"), row("VLPLabc", "Lofi again", "someone"), row("UCchannel", "Not a playlist", "x")]);
+        assert_eq!(playlists_in(&v, 10), [PlaylistHit { id: "PLabc".into(), title: "Lofi".into(), by: "someone".into(), art: None }]);
+
+        let long = |secs| make_track("abc", "Rain".into(), "Someone".into(), String::new(), secs, None, None);
+        assert!(as_mix(long(200.0)).is_none());
+        let mix = as_mix(long(3.0 * 3600.0)).unwrap();
+        assert_eq!((mix.id.as_str(), mix.stream.as_str(), mix.source.as_str()), ("youtube:abc", "", "youtube"));
+        assert!(wants_mix("3 hours of chill lofi music for deep sleep") && wants_mix("Lo-Fi beats"));
+        assert!(!wants_mix("blinding lights") && !wants_mix("setfire to the rain"));
     }
 
     #[test]

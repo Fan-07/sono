@@ -125,6 +125,41 @@ pub fn open(url: &str, user_agent: &str) -> Result<(Box<dyn Read + Send>, Option
     Ok((Box::new(Stoppable(res.into_body().into_reader())), len))
 }
 
+/// An answer that's read from the middle on (see `open_from`).
+pub struct Part {
+    pub body: Box<dyn Read + Send>,
+    /// It starts where it was asked to. (Servers that can't do that start at the beginning.)
+    pub ranged: bool,
+    /// How big the whole thing is, when the server says.
+    pub len: Option<u64>,
+    /// Where it was in the end, after any redirects.
+    pub url: String,
+    pub content_type: String,
+}
+
+/// `open`, starting `from` bytes in, for something long. It may take hours to read (a mix
+/// that's paused, a radio station), so only a server that goes quiet is given up on.
+pub fn open_from(url: &str, from: u64, user_agent: &str) -> Result<Part, String> {
+    use ureq::ResponseExt;
+    allowed()?;
+    let res = agent()
+        .get(url)
+        .header("User-Agent", user_agent)
+        .header("Range", format!("bytes={from}-"))
+        .config()
+        .timeout_global(None)
+        // (Audius takes up to twelve seconds to find a mix nobody asked for lately)
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(20)))
+        .build()
+        .call()
+        .map_err(|e| why(url, &e))?;
+    let head = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let ranged = res.status().as_u16() == 206;
+    let len = if ranged { head("content-range").rsplit('/').next().and_then(|n| n.trim().parse().ok()) } else { head("content-length").parse().ok() };
+    Ok(Part { ranged, len, url: res.get_uri().to_string(), content_type: head("content-type"), body: Box::new(Stoppable(res.into_body().into_reader())) })
+}
+
 /// POST a JSON body and read the answer.
 pub fn post_json(url: &str, body: &[u8], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
     post_json_with(url, body, &[], user_agent, timeout)

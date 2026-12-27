@@ -2,7 +2,7 @@
   // One online song in a list: cover, name, where it's from, and quick buttons to
   // download it or add it to a playlist.
   import type { WebTrack } from "./webapi";
-  import { sourceNames } from "./webapi";
+  import { isRadio, sourceNames } from "./webapi";
   import { web } from "./web.svelte";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
@@ -33,12 +33,14 @@
     {:else if t.preview}
       <span class="src" title="Catalog metadata only — Sono looks for a full copy when played (30-second previews are disabled)"><span class="pv">Full lookup</span></span>
     {:else}
-      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{#if t.quality} · {t.quality}{/if}</span>
+      <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{t.quality ? ` · ${t.quality}` : ""}</span>
     {/if}
-    <span class="len">{t.duration ? fmt.time(t.duration) : ""}</span>
+    <span class="len">{isRadio(t) ? "Live" : t.duration ? fmt.time(t.duration) : ""}</span>
   </button>
   <div class="acts">
-    {#if t.mine}
+    {#if isRadio(t)}
+      <!-- (nothing to save: it never ends) -->
+    {:else if t.mine}
       <span class="icon-btn off done" title="Already in your library"><Icon name="check" size={20} /></span>
     {:else if t.downloadable || (t.preview && !unavailable)}
       <!-- a catalog entry: Sono looks for a full copy on demand when downloaded, and says if there's none -->

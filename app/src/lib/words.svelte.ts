@@ -4,6 +4,7 @@ import { api } from "./api";
 import { net } from "./net.svelte";
 import { skin } from "./skin.svelte";
 import { app } from "./store.svelte";
+import { isRadio } from "./webapi";
 
 const KEY = "sono.lyrics";
 
@@ -13,7 +14,7 @@ class Words {
   private here = $state(true);
   /** There's something to open. Offline, only words that are already here count (in the song or
    *  beside it): a song without any has no Lyrics button, instead of one that can only say no. */
-  can: boolean = $derived(!!app.status.track && skin.has("lyrics") && (!net.offlineMode || this.here));
+  can: boolean = $derived(!!app.status.track && !isRadio(app.status.track) && skin.has("lyrics") && (!net.offlineMode || this.here));
   /** Lyrics are what's on screen. */
   on: boolean = $derived(this.show && this.can);
 

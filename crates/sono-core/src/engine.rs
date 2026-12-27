@@ -110,6 +110,13 @@ impl State {
         }
     }
 
+    /// Tell whoever fills a long song where in it we are.
+    fn mark(&self) {
+        if let Some(t) = &self.track {
+            t.heard.store(self.pos as usize, Ordering::Relaxed);
+        }
+    }
+
     /// Stop the song before, if it's still sounding.
     fn drop_tail(&mut self) {
         if let Some(t) = self.tail.take() {
@@ -157,7 +164,8 @@ impl State {
                     song = now.unwrap();
                 }
                 // a song still downloading: wait for it rather than run off the end
-                if !song.done && self.pos + 1.0 >= song.have as f64 {
+                // (or, in a long one, for the part that was jumped to)
+                if (!song.done && self.pos + 1.0 >= song.have as f64) || self.pos < song.from as f64 {
                     waiting = true;
                 } else {
                     (l, r) = song.at(self.pos);
@@ -206,6 +214,7 @@ impl State {
             }
         }
         self.buffering = waiting;
+        self.mark();
         if self.playing && self.next.is_none() && now.is_some_and(|s| s.done && self.pos >= s.have as f64) {
             self.finished = true;
             self.playing = false;
@@ -216,18 +225,24 @@ impl State {
 /// A song while the audio thread reads it.
 struct Held<'a> {
     pieces: std::sync::RwLockReadGuard<'a, Vec<Vec<f32>>>,
+    /// The first frame that's here (only in a long song can it be past the start).
+    from: usize,
     have: usize,
     done: bool,
 }
 
 impl<'a> Held<'a> {
     fn new(p: &'a Pcm) -> Held<'a> {
-        // (`done` first: once it's set, `frames` is final)
-        let done = p.is_done();
+        // (`done` before `frames`: once it's set, `frames` is final. Both behind the lock: a
+        // long song that's jumped back in is taken out of `done` behind it)
         let pieces = p.pieces.read().unwrap();
-        Held { pieces, have: p.frames(), done }
+        let done = p.is_done();
+        Held { from: p.floor.load(Ordering::Acquire), have: p.frames(), done, pieces }
     }
     fn at(&self, pos: f64) -> (f32, f32) {
+        if pos < self.from as f64 {
+            return (0.0, 0.0);
+        }
         sample_at(&self.pieces, self.have, pos)
     }
 }
@@ -246,6 +261,10 @@ const CHUNK: usize = 1 << 16;
 /// plays: a song streams in as it downloads, and playback waits (silently) if it catches
 /// up with the download. Kept in fixed-size pieces, so adding to it never moves what's
 /// already there (the audio thread reads it at the same time).
+///
+/// A long one (`windowed`: an hour's mix, a radio station) is only here around the spot that's
+/// playing: unpacked, it would take over a gigabyte an hour. What has been heard is let go
+/// again (its pieces are left empty), and jumping elsewhere starts it over from there.
 pub struct Pcm {
     pieces: std::sync::RwLock<Vec<Vec<f32>>>,
     frames: AtomicUsize,
@@ -255,11 +274,22 @@ pub struct Pcm {
     /// Nothing is listening any more (another song started): stop fetching.
     abandoned: std::sync::atomic::AtomicBool,
     failed: Mutex<Option<String>>,
+    windowed: bool,
+    /// A radio station: it has no length and no end, and there's no jumping in it.
+    live: bool,
+    /// The first frame that's still here.
+    floor: AtomicUsize,
+    /// The frame that's playing, for whoever fills a long song.
+    heard: AtomicUsize,
 }
 
 impl Pcm {
     fn new(expected: usize) -> Pcm {
         Pcm {
+            windowed: false,
+            live: false,
+            floor: AtomicUsize::new(0),
+            heard: AtomicUsize::new(0),
             pieces: std::sync::RwLock::new(Vec::new()),
             frames: AtomicUsize::new(0),
             expected: AtomicUsize::new(expected),
@@ -280,7 +310,7 @@ impl Pcm {
     pub fn push(&self, mut samples: &[f32]) {
         let mut pieces = self.pieces.write().unwrap();
         while samples.len() >= 2 {
-            if pieces.last().is_none_or(|p| p.len() >= CHUNK * 2) {
+            if pieces.len() <= self.frames.load(Ordering::Relaxed) / CHUNK {
                 pieces.push(Vec::with_capacity(CHUNK * 2));
             }
             let last = pieces.last_mut().unwrap();
@@ -290,6 +320,40 @@ impl Pcm {
             samples = &samples[n..];
             self.frames.fetch_add(n / 2, Ordering::Release);
         }
+    }
+
+    /// Let go of what's well before frame `keep`.
+    fn trim(&self, keep: usize) {
+        let (from, to) = (self.floor.load(Ordering::Relaxed) / CHUNK, keep / CHUNK);
+        if to <= from {
+            return;
+        }
+        // (freed once the lock is open again: that takes a moment the audio thread doesn't have)
+        let mut old = Vec::with_capacity(to - from);
+        let mut pieces = self.pieces.write().unwrap();
+        let to = to.min(pieces.len());
+        old.extend(pieces[from.min(to)..to].iter_mut().map(std::mem::take));
+        self.floor.fetch_max(to * CHUNK, Ordering::Release);
+        drop(pieces);
+    }
+
+    /// Forget all of it and carry on from `frame`.
+    fn restart(&self, frame: usize) {
+        let mut fresh: Vec<Vec<f32>> = Vec::new();
+        fresh.resize_with(frame / CHUNK, Vec::new);
+        if !frame.is_multiple_of(CHUNK) {
+            let mut p = Vec::with_capacity(CHUNK * 2);
+            p.resize(frame % CHUNK * 2, 0.0);
+            fresh.push(p);
+        }
+        let mut pieces = self.pieces.write().unwrap();
+        let old = std::mem::replace(&mut *pieces, fresh);
+        self.done.store(false, Ordering::Release);
+        self.floor.store(frame, Ordering::Release);
+        self.frames.store(frame, Ordering::Release);
+        drop(pieces);
+        drop(old);
+        *self.failed.lock().unwrap() = None;
     }
 
     /// Everything has arrived.
@@ -332,6 +396,9 @@ impl Pcm {
     }
     /// Its length in frames: what's arrived once it's all in, the expected length before.
     fn length(&self) -> usize {
+        if self.live {
+            return 0;
+        }
         let have = self.frames();
         if self.is_done() { have } else { have.max(self.expected.load(Ordering::Relaxed)) }
     }
@@ -392,7 +459,29 @@ pub struct Feed {
     resampler: Option<audio::Rechunk>,
     stereo: Vec<f32>,
     rate: u32,
+    /// Where a long song was last jumped to, in frames.
+    jumped: usize,
 }
+
+/// What a long song needs next (see `Feed::room`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Room {
+    /// More of it.
+    More,
+    /// Nothing for now: there's enough ahead.
+    Enough,
+    /// To carry on from here instead, in seconds: someone jumped.
+    From(f64),
+    /// Nothing ever again: it was skipped.
+    Gone,
+}
+
+/// Seconds of a long song kept ready ahead of what's playing, and kept behind it (so a small
+/// step back is instant).
+const READY: f64 = 90.0;
+const BEHIND: f64 = 45.0;
+/// A jump this far (seconds) past what's here isn't waited for: it starts over from there.
+const FAR: f64 = 10.0;
 
 impl Feed {
     /// Add freshly decoded samples (any rate, any channel count).
@@ -412,11 +501,52 @@ impl Feed {
 
     /// The download and decode finished.
     pub fn finish(mut self) {
+        self.end();
+    }
+
+    /// `finish`, for a long song, which can still be jumped back in.
+    pub fn end(&mut self) {
         let pcm = self.pcm.clone();
-        if let Some(r) = self.resampler.as_mut() {
+        if let Some(mut r) = self.resampler.take() {
             let _ = r.finish(&mut |p| pcm.push(p));
         }
+        pcm.expected.store(pcm.frames(), Ordering::Relaxed);
         pcm.finish();
+    }
+
+    /// A long song stopped arriving: what's there plays, then it ends (unless it's jumped in).
+    pub fn cut_short(&mut self, why: String) {
+        self.pcm.fail(why);
+    }
+
+    /// What a long song needs now. Also lets go of what has been heard.
+    pub fn room(&self) -> Room {
+        let p = &self.pcm;
+        if p.is_abandoned() {
+            return Room::Gone;
+        }
+        let secs = |s: f64| (s * self.rate as f64) as usize;
+        let (heard, have, done) = (p.heard.load(Ordering::Relaxed), p.frames(), p.is_done());
+        let ahead = !done && heard > have.max(self.jumped) + secs(FAR);
+        if !p.live && (heard < p.floor.load(Ordering::Acquire) || ahead) {
+            return Room::From(heard as f64 / self.rate as f64);
+        }
+        p.trim(heard.saturating_sub(secs(BEHIND)));
+        if done || have > heard + secs(READY) { Room::Enough } else { Room::More }
+    }
+
+    /// Someone jumped to `to` (seconds), and what's pushed from here on starts at `from`: there,
+    /// or a little before.
+    pub fn jump(&mut self, to: f64, from: f64) {
+        let frame = |s: f64| (s.max(0.0) * self.rate as f64) as usize;
+        self.jumped = frame(to);
+        self.resampler = None;
+        self.pcm.restart(frame(from.min(to)));
+    }
+
+    /// What's pushed from here on comes from another connection: it may sound different inside.
+    pub fn reconnected(&mut self) {
+        self.resampler = None;
     }
 
     pub fn fail(self, why: String) {
@@ -522,7 +652,15 @@ impl Engine {
     pub fn stream(&self, expected_secs: f64) -> (Prepared, Feed) {
         let expected = (expected_secs.max(0.0) * self.sample_rate as f64) as usize;
         let pcm = Arc::new(Pcm::new(expected));
-        (Prepared(pcm.clone(), self.sample_rate), Feed { pcm, resampler: None, stereo: Vec::new(), rate: self.sample_rate })
+        (Prepared(pcm.clone(), self.sample_rate), Feed { pcm, resampler: None, stereo: Vec::new(), rate: self.sample_rate, jumped: 0 })
+    }
+
+    /// `stream`, for something long (or, `live`, endless): only the part around what's playing
+    /// is kept, and the `Feed` says what it needs next (see `long::feed`).
+    pub fn stream_long(&self, expected_secs: f64, live: bool) -> (Prepared, Feed) {
+        let expected = (expected_secs.max(0.0) * self.sample_rate as f64) as usize;
+        let pcm = Arc::new(Pcm { windowed: true, live, ..Pcm::new(expected) });
+        (Prepared(pcm.clone(), self.sample_rate), Feed { pcm, resampler: None, stereo: Vec::new(), rate: self.sample_rate, jumped: 0 })
     }
 
     /// Swap in a prepared track and start playing it from the beginning.
@@ -556,7 +694,7 @@ impl Engine {
     /// other on one album). None if that song isn't all here yet.
     pub fn plan_blend(&self, next: &Prepared, album: bool) -> Option<Plan> {
         let now = self.shared.state.lock().unwrap().track.clone()?;
-        if !now.is_done() || now.failed().is_some() || !next.0.is_done() {
+        if !now.is_done() || now.failed().is_some() || !next.0.is_done() || now.windowed || next.0.windowed {
             return None;
         }
         let rate = self.sample_rate as f64;
@@ -592,9 +730,9 @@ impl Engine {
         n
     }
 
-    /// Whether the whole song is here (not still downloading, or cut short).
+    /// Whether the whole song is here (not still downloading, cut short, or too long to be).
     pub fn has_whole_track(&self) -> bool {
-        self.shared.state.lock().unwrap().track.as_ref().is_some_and(|t| t.is_done() && t.failed().is_none())
+        self.shared.state.lock().unwrap().track.as_ref().is_some_and(|t| t.is_done() && t.failed().is_none() && !t.windowed)
     }
 
     /// Fade out over `secs`, then pause. It counts as paused from the start of the fade.
@@ -647,6 +785,7 @@ impl Engine {
         if s.finished {
             s.pos = 0.0;
             s.finished = false;
+            s.mark();
         }
         s.playing = s.track.is_some();
         // (caught while fading out: come back up instead)
@@ -720,10 +859,14 @@ impl Engine {
     }
     pub fn seek_to(&self, secs: f64) {
         let mut s = self.shared.state.lock().unwrap();
+        if s.track.as_ref().is_some_and(|t| t.live) {
+            return;
+        }
         let frames = s.track.as_ref().map_or(0, |t| t.length());
         s.drop_tail();
         s.pos = (secs.max(0.0) * self.sample_rate as f64).min(frames as f64);
         s.finished = s.pos >= frames as f64 && frames > 0;
+        s.mark();
         if s.finished {
             s.playing = false;
         }
@@ -1000,6 +1143,95 @@ mod tests {
     fn only_what_would_clip_is_bent() {
         assert_eq!((soften(0.5), soften(-0.9)), (0.5, -0.9));
         assert!(soften(1.6) <= 1.0 && soften(-1.6) >= -1.0 && soften(1.2) > soften(1.0));
+    }
+
+    /// A long song's feed, and the player playing it, one frame a millisecond.
+    fn long(expected: usize, live: bool) -> (State, Feed) {
+        let pcm = Arc::new(Pcm { windowed: true, live, ..Pcm::new(expected) });
+        let feed = Feed { pcm: pcm.clone(), resampler: None, stereo: Vec::new(), rate: RATE as u32, jumped: 0 };
+        (playing(pcm), feed)
+    }
+    /// Push frames `from..to`, each one its own number (over a million).
+    fn count(f: &mut Feed, from: usize, to: usize) {
+        let bit: Vec<f32> = (from..to).flat_map(|i| [i as f32 / 1e6; 2]).collect();
+        f.push(RATE as u32, 2, &bit).unwrap();
+    }
+    fn held(p: &Pcm) -> usize {
+        p.pieces.read().unwrap().iter().map(|p| p.len() / 2).sum()
+    }
+
+    #[test]
+    fn a_long_song_is_only_kept_around_what_plays() {
+        let (mut s, mut f) = long(1_000_000, false);
+        let (mut have, mut at) = (0, 0);
+        while at < 600_000 {
+            while f.room() == Room::More {
+                count(&mut f, have, have + 5000);
+                have += 5000;
+            }
+            assert_eq!(f.room(), Room::Enough);
+            let out = hear(&mut s, 10_000);
+            assert!((out[9_999] - (at + 9_999) as f32 / 1e6).abs() < 1e-6, "the right part plays at {at}");
+            at += 10_000;
+            assert!(held(&f.pcm) < 300_000, "{} frames kept at {at}", held(&f.pcm));
+        }
+        assert_eq!(f.pcm.length(), 1_000_000);
+    }
+
+    #[test]
+    fn a_long_song_can_be_jumped_in() {
+        let (mut s, mut f) = long(1_000_000, false);
+        count(&mut f, 0, 20_000);
+        for to in [700_123usize, 65_536, 12] {
+            s.pos = to as f64;
+            s.mark();
+            assert_eq!(f.room(), if to == 12 && f.pcm.floor.load(Ordering::Relaxed) == 0 { Room::More } else { Room::From(to as f64 / RATE) });
+            assert_eq!(hear(&mut s, 10), [0.0; 10], "quiet until it's there");
+            assert!(s.buffering && !s.finished);
+            // (a seek lands a little early)
+            let from = to.saturating_sub(300);
+            f.jump(to as f64 / RATE, from as f64 / RATE);
+            assert_eq!(f.room(), Room::More);
+            count(&mut f, from, from + 5000);
+            assert!((hear(&mut s, 1)[0] - to as f32 / 1e6).abs() < 1e-6, "plays from {to}");
+        }
+    }
+
+    #[test]
+    fn a_long_song_ends_and_starts_over() {
+        let (mut s, mut f) = long(250_000, false);
+        for i in 0..20 {
+            count(&mut f, i * 10_000, (i + 1) * 10_000);
+            hear(&mut s, 9_000);
+            f.room();
+        }
+        f.end();
+        assert_eq!(f.pcm.length(), 200_000, "its real length, once that's known");
+        assert_eq!(f.room(), Room::Enough);
+        hear(&mut s, 30_000);
+        assert!(s.finished);
+        // round again
+        (s.pos, s.finished, s.playing) = (0.0, false, true);
+        s.mark();
+        hear(&mut s, 10);
+        assert!(!s.finished && s.buffering);
+        assert_eq!(f.room(), Room::From(0.0));
+        f.jump(0.0, 0.0);
+        hear(&mut s, 10);
+        assert!(!s.finished, "it isn't over just because none of it is here yet");
+        count(&mut f, 0, 100);
+        assert_eq!(hear(&mut s, 2)[1], 1.0 / 1e6);
+    }
+
+    #[test]
+    fn radio_has_no_length() {
+        let (mut s, mut f) = long(0, true);
+        count(&mut f, 0, 200_000);
+        assert_eq!((f.pcm.length(), f.room()), (0, Room::Enough));
+        hear(&mut s, 199_999);
+        assert_eq!(f.room(), Room::More);
+        hear(&mut s, 10);
+        assert!(s.buffering && !s.finished, "it waits for more");
     }
 
     #[test]
