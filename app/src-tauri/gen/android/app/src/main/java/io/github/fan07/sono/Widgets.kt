@@ -5,7 +5,7 @@ package io.github.fan07.sono
 //  - Cover: the cover itself, with a play button
 // Both have Sono's wave. A widget can't draw by itself, so Sono hands the launcher the wave's
 // three hills as long strips, and the launcher slides them along (res/anim/widget_wave_*.xml).
-// While music plays Sono only tells it, about once a second, how tall the hills should be.
+// While music plays Sono only tells it, every second or so, how tall the hills should be.
 // Before Android 12 a widget couldn't round off moving things or change their height: there it's
 // one loop of the wave as a few pictures that the launcher flips through.
 
@@ -87,7 +87,8 @@ object Widgets {
       ease(now)
       val wm = AppWidgetManager.getInstance(ctx) ?: return@execute
       try {
-        // (only the heights: the pictures stay, and so does the sliding)
+        // (only the heights. Android adds them to what the widget already had and hands the
+        // launcher all of it again, so the wave has to be a "stable" view: see build)
         for ((id, layout) in shown) {
           val v = RemoteViews(ctx.packageName, layout)
           heights(v, tall)
@@ -99,8 +100,8 @@ object Widgets {
     }
   }
 
-  /** How often to call [follow]: heights are nothing, whole pictures are a lot. */
-  val followEvery = if (slides) 900L else 10_000L
+  /** How often to call [follow]. */
+  val followEvery = if (slides) 1_400L else 10_000L
 
   private fun ease(now: Loudness) {
     for ((i, l) in floatArrayOf(now.low, now.mid, now.high).withIndex()) {
@@ -204,9 +205,10 @@ object Widgets {
         wave.setFloat(hills[i], "setPivotY", h * part * density)
       }
       heights(wave, if (s.playing) this.tall else floatArrayOf(0.3f, 0.27f, 0.24f))
-      // put in fresh each time, which is also what starts it sliding
+      // Going in is what starts it sliding. "Stable" with the same number means the launcher
+      // keeps the one it has when there's news, so it slides on instead of starting over.
       v.removeAllViews(R.id.widget_wave)
-      v.addView(R.id.widget_wave, wave)
+      v.addStableView(R.id.widget_wave, wave, if (s.playing) 1 else 2)
     } else flipbook(v, s, colors, loud, tall, w, h, density)
 
     if (cover) {
