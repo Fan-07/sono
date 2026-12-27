@@ -1,5 +1,6 @@
 // Typed wrappers around the backend commands (app/src-tauri/src/commands.rs).
 import { invoke } from "@tauri-apps/api/core";
+import type { FirstRun } from "./firsttime";
 import { plain } from "./plain";
 
 export type Track = {
@@ -126,6 +127,7 @@ export const api = {
   /** Empties the stream cache (saved songs stay). */
   storageClearCache: () => invoke<Storage>("storage_clear_cache"),
   /** Phones: a song opened with Sono or shared to it (a content:// link), once. */
+  firstRun: () => invoke<FirstRun>("first_run"),
   phoneTakeOpened: () => invoke<string | null>("phone_take_opened"),
   /** Computers: songs opened with Sono (Finder, the Dock icon, a file manager), once. */
   /** Mac: frost what's behind the see-through window. False where there's no such thing. */
