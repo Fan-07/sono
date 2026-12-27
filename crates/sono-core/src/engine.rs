@@ -38,6 +38,8 @@ struct State {
     /// doesn't have, so another one does it.
     spent: Vec<Arc<Pcm>>,
     fade: Fade,
+    /// Another one on top, for falling asleep: picking or pausing a song doesn't end it.
+    lull: Fade,
 }
 
 struct Next {
@@ -104,6 +106,7 @@ impl State {
             blends: 0,
             spent: Vec::with_capacity(8),
             fade: Fade::new(),
+            lull: Fade::new(),
         }
     }
 
@@ -175,6 +178,11 @@ impl State {
                     }
                 }
                 let level = self.fade.advance();
+                // squared, since ears hear loudness that way: a straight line sounds like it
+                // drops late
+                let lull = self.lull.advance();
+                l *= lull * lull;
+                r *= lull * lull;
                 l *= level;
                 r *= level;
                 if self.fade.pausing && level <= 0.0 {
@@ -610,6 +618,17 @@ impl Engine {
         s.fade.to(base, secs * self.sample_rate as f64);
     }
 
+    /// Head for `level` (1: normal, 0: silent) over `secs`, whatever is playing, for the sleep
+    /// timer. The volume setting stays as it is. While paused it jumps there.
+    pub fn lull(&self, level: f32, secs: f64) {
+        let mut s = self.shared.state.lock().unwrap();
+        let level = level.clamp(0.0, 1.0);
+        s.lull.to(level, secs * self.sample_rate as f64);
+        if !s.playing {
+            s.lull.level = level;
+        }
+    }
+
     /// Play at `level` (0 to 1) of the normal loudness from now on, getting there over `secs`.
     /// The volume setting stays as it is.
     pub fn duck(&self, level: f32, secs: f64) {
@@ -964,6 +983,17 @@ mod tests {
         s.fade.base = 1.0;
         s.fade.to(1.0, 100.0);
         assert_eq!(hear(&mut s, 200)[199], 0.5);
+    }
+
+    #[test]
+    fn the_lull_goes_on_into_another_song() {
+        let mut s = playing(flat(1000, 0.4));
+        s.lull.to(0.5, 100.0);
+        assert!((hear(&mut s, 200)[199] - 0.1).abs() < 1e-6, "half way down sounds like a quarter");
+        s.track = Some(flat(1000, 0.8));
+        s.fade.settle();
+        assert!((hear(&mut s, 1)[0] - 0.2).abs() < 1e-6);
+        assert_eq!(s.volume, 1.0, "the volume setting isn't touched");
     }
 
     #[test]

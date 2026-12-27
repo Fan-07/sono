@@ -7,7 +7,7 @@
   import { api, type SleepView } from "./api";
   import Icon from "./Icon.svelte";
   import { onscreen } from "./fit";
-  import { CHOICES, left } from "./sleep";
+  import { CHOICES, left, span, step, total } from "./sleep";
 
   /** Which way the panel opens: up (from a bar at the bottom) or down (from the top of a screen). */
   let { drop = "up" }: { drop?: "up" | "down" } = $props();
@@ -28,9 +28,28 @@
     };
   });
 
+  // your own time, remembered for the next night
+  const saved = total(0, localStorage.getItem("sono.sleep.own")) || 20;
+  let hours = $state<number | string | null>(Math.floor(saved / 60));
+  let mins = $state<number | string | null>(saved % 60);
+  const own = $derived(total(hours, mins));
+  const stopsAt = $derived(new Date(now + own * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  function show(minutes: number) {
+    hours = Math.floor(minutes / 60);
+    mins = minutes % 60;
+  }
+  function setOwn(e: SubmitEvent) {
+    e.preventDefault();
+    if (!own) return;
+    show(own);
+    localStorage.setItem("sono.sleep.own", String(own));
+    set(own);
+  }
+
   async function set(minutes: number | null, endOfSong = false) {
     open = false;
     view = await api.sleepSet(minutes, endOfSong).catch(() => view);
+    now = Date.now(); // (or it would say a minute too many until the next second)
   }
   function outside(e: PointerEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;
@@ -72,10 +91,20 @@
       </p>
       <div class="chips">
         {#each CHOICES as m}
-          <button class="chip" onclick={() => set(m)}>{m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${m / 60} hours`}</button>
+          <button class="chip" onclick={() => set(m)}>{span(m)}</button>
         {/each}
         <button class="chip" aria-pressed={view.end_of_song} onclick={() => set(null, true)}>End of this song</button>
       </div>
+      <form class="own" onsubmit={setOwn}>
+        <span class="ownhead"><span>Your own time</span><span class="at">{own ? `Stops at ${stopsAt}` : ""}</span></span>
+        <div class="ownrow">
+          <button type="button" class="nudge" onclick={() => show(step(own, -1))} aria-label="5 minutes less"><i></i></button>
+          <label><input type="number" inputmode="numeric" min="0" max="24" bind:value={hours} onfocus={(e) => e.currentTarget.select()} aria-label="Hours" />h</label>
+          <label><input type="number" inputmode="numeric" min="0" max="1440" bind:value={mins} onfocus={(e) => e.currentTarget.select()} aria-label="Minutes" />min</label>
+          <button type="button" class="nudge plus" onclick={() => show(step(own, 1))} aria-label="5 minutes more"><i></i></button>
+          <button class="btn small start" disabled={!own}>Start</button>
+        </div>
+      </form>
     </div>
   {/if}
 </div>
@@ -111,6 +140,23 @@
     min-height: 32px; padding: 4px 12px; border-radius: var(--pill); font-size: 13px; font-weight: 500;
     background: var(--surface-3); color: var(--ink-2);
   }
+  .own { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .ownhead { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+  .at { font-weight: 400; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ownrow { display: flex; align-items: center; gap: 5px; margin-top: 8px; }
+  .ownrow label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); }
+  .ownrow input {
+    width: 40px; height: 36px; padding: 0; border-radius: var(--r-s, 10px); border: 1px solid transparent;
+    background: var(--surface-3); color: var(--ink); text-align: center; font: inherit; font-size: 16px; font-weight: 600;
+    font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield;
+  }
+  .ownrow input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+  .ownrow input:focus { outline: none; border-color: var(--ink); }
+  .nudge { position: relative; flex: none; width: 32px; height: 36px; border-radius: var(--pill); color: var(--ink-2); }
+  .nudge:hover { background: var(--surface-3); color: var(--ink); }
+  .nudge i, .nudge.plus i::after { position: absolute; left: 50%; top: 50%; width: 12px; height: 2px; translate: -50% -50%; background: currentColor; border-radius: 1px; }
+  .nudge.plus i::after { content: ""; rotate: 90deg; }
+  .start { margin-left: auto; }
   .chip:hover { color: var(--ink); }
   .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
 </style>

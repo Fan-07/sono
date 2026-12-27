@@ -1,8 +1,8 @@
 //! The sleep timer: stop the music after a while, or when this song ends.
 //!
 //! It lives here rather than in the interface because a phone with its screen off may hold
-//! the page's timers back, while the player's own ticker keeps running. For the last few
-//! seconds the volume slides down, so it fades out instead of cutting off.
+//! the page's timers back, while the player's own ticker keeps running. For the last half
+//! minute the music gets quieter and quieter, so it fades away instead of cutting off.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,8 +13,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::{self, AppState};
 
-/// How long the fade at the end takes.
-const FADE: Duration = Duration::from_secs(12);
+/// How long the fade at the end takes, at most (see `fade_for`).
+const FADE: Duration = Duration::from_secs(30);
+/// The longest timer: a day.
+const LONGEST: u32 = 24 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Timer {
@@ -26,8 +28,8 @@ enum Timer {
 
 struct Sleep {
     timer: Timer,
-    /// The volume from before the fade began, put back after the music stops.
-    volume: Option<f32>,
+    /// How long before the end the music starts to fade.
+    fade: Duration,
 }
 
 static SLEEP: Mutex<Option<Sleep>> = Mutex::new(None);
@@ -56,24 +58,30 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Sleep>> {
     SLEEP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Put the volume back if a fade had lowered it, and forget the timer.
+/// Forget the timer, and come back up if it was fading.
 fn clear(engine: Option<&Engine>) {
-    if let Some(s) = lock().take()
-        && let (Some(v), Some(e)) = (s.volume, engine)
+    if lock().take().is_some()
+        && let Some(e) = engine
     {
-        e.set_volume(v);
+        e.lull(1.0, 0.5);
     }
 }
 
-/// How loud to play with `left` to go: 1 until the fade starts, then down to 0.
-pub fn fade_level(left: Duration) -> f32 {
-    if left >= FADE {
-        1.0
-    } else {
-        // a curve, since ears hear loudness that way: a straight line sounds like it drops late
-        let x = left.as_secs_f32() / FADE.as_secs_f32();
-        x * x
-    }
+/// How long to fade for at the end of something this long: a short one isn't all fade.
+fn fade_for(whole: Duration) -> Duration {
+    FADE.min(whole / 4)
+}
+
+/// How far up to be with `left` to go: 1 until the fade starts, then evenly down to 0.
+fn fade_level(left: Duration, fade: Duration) -> f32 {
+    if left >= fade { 1.0 } else { left.as_secs_f32() / fade.as_secs_f32() }
+}
+
+/// Follow the fade. Asked for several times a second, so it's always on its way to where it
+/// should be a moment from now.
+fn follow(engine: &Engine, left: Duration, fade: Duration) {
+    const STEP: Duration = Duration::from_millis(150);
+    engine.lull(fade_level(left.saturating_sub(STEP), fade), STEP.as_secs_f64());
 }
 
 /// Set the timer: `minutes` from now, or the end of this song, or neither (off).
@@ -82,12 +90,15 @@ pub fn sleep_set(app: AppHandle, minutes: Option<u32>, end_of_song: bool) -> Sle
     let st = app.state::<AppState>();
     clear(st.engine_if_open().as_deref());
     let timer = match (minutes, end_of_song) {
-        (_, true) => Some(Timer::EndOfSong),
-        (Some(m), false) if m > 0 => Some(Timer::At(Instant::now() + Duration::from_secs(u64::from(m) * 60))),
+        (_, true) => Some(Sleep { timer: Timer::EndOfSong, fade: FADE }),
+        (Some(m), false) if m > 0 => {
+            let whole = Duration::from_secs(u64::from(m.min(LONGEST)) * 60);
+            Some(Sleep { timer: Timer::At(Instant::now() + whole), fade: fade_for(whole) })
+        }
         _ => None,
     };
     let mut s = lock();
-    *s = timer.map(|timer| Sleep { timer, volume: None });
+    *s = timer;
     let v = view(&s);
     drop(s);
     let _ = app.emit("sono://sleep", v.clone());
@@ -99,15 +110,6 @@ pub fn sleep_get() -> SleepView {
     view(&lock())
 }
 
-/// The volume was changed by hand during the fade: that's the one to go back to.
-pub fn volume_set(volume: f32) {
-    if let Some(s) = lock().as_mut()
-        && s.volume.is_some()
-    {
-        s.volume = Some(volume);
-    }
-}
-
 /// Whether the music stops when this song does (so no other should come in under it).
 pub fn ends_with_song() -> bool {
     matches!(lock().as_ref().map(|s| s.timer), Some(Timer::EndOfSong))
@@ -115,15 +117,23 @@ pub fn ends_with_song() -> bool {
 
 /// Called by the player's ticker several times a second. Fades, and pauses when it's time.
 pub fn tick(app: &AppHandle, engine: &Engine) {
-    let mut s = lock();
-    let Some(sleep) = s.as_mut() else { return };
-    let Timer::At(at) = sleep.timer else { return };
+    let s = lock();
+    let Some(sleep) = s.as_ref() else { return };
+    let at = match sleep.timer {
+        Timer::At(at) => at,
+        Timer::EndOfSong => {
+            // (while a song still downloads, where it ends is only a guess)
+            if engine.has_whole_track() {
+                let secs = |s: f64| Duration::try_from_secs_f64(s.max(0.0)).unwrap_or(Duration::MAX);
+                let whole = secs(engine.duration() / engine.speed());
+                follow(engine, secs((engine.duration() - engine.position()) / engine.speed()), fade_for(whole));
+            }
+            return;
+        }
+    };
     let left = at.saturating_duration_since(Instant::now());
     if !left.is_zero() {
-        if left < FADE && engine.is_playing() {
-            let base = *sleep.volume.get_or_insert(engine.volume());
-            engine.set_volume(base * fade_level(left));
-        }
+        follow(engine, left, sleep.fade);
         return;
     }
     drop(s);
@@ -156,26 +166,32 @@ mod tests {
 
     #[test]
     fn fades_only_at_the_end() {
-        assert_eq!(fade_level(Duration::from_secs(600)), 1.0);
-        assert_eq!(fade_level(FADE), 1.0);
-        assert_eq!(fade_level(Duration::ZERO), 0.0);
-        let half = fade_level(FADE / 2);
-        assert!(half > 0.2 && half < 0.3, "{half}");
+        assert_eq!(fade_level(Duration::from_secs(600), FADE), 1.0);
+        assert_eq!(fade_level(FADE, FADE), 1.0);
+        assert_eq!(fade_level(FADE / 2, FADE), 0.5);
+        assert_eq!(fade_level(Duration::ZERO, FADE), 0.0);
+        assert_eq!(fade_level(Duration::ZERO, Duration::ZERO), 1.0, "nothing to fade in");
         // always getting quieter
         let mut last = 1.0;
         for ms in (0..=FADE.as_millis() as u64).rev().step_by(500) {
-            let v = fade_level(Duration::from_millis(ms));
+            let v = fade_level(Duration::from_millis(ms), FADE);
             assert!(v <= last);
             last = v;
         }
     }
 
     #[test]
+    fn a_short_timer_isnt_all_fade() {
+        assert_eq!(fade_for(Duration::from_secs(60)), Duration::from_secs(15));
+        assert_eq!(fade_for(Duration::from_secs(3600)), FADE);
+    }
+
+    #[test]
     fn view_counts_down() {
         assert_eq!(view(&None), SleepView::default());
-        let eos = Some(Sleep { timer: Timer::EndOfSong, volume: None });
+        let eos = Some(Sleep { timer: Timer::EndOfSong, fade: FADE });
         assert_eq!(view(&eos), SleepView { ends_at: None, end_of_song: true });
-        let soon = Some(Sleep { timer: Timer::At(Instant::now() + Duration::from_secs(60)), volume: None });
+        let soon = Some(Sleep { timer: Timer::At(Instant::now() + Duration::from_secs(60)), fade: FADE });
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         let ends = view(&soon).ends_at.unwrap();
         assert!(ends >= now + 59_000 && ends <= now + 61_000);
