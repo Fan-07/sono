@@ -220,7 +220,19 @@ mockIPC(
       // ?offline=1: no internet. The online bits fail the way the real backend does.
       case "net_check": case "net_online": return !offline && !offlineMode;
       case "offline_mode_get": return offlineMode;
-      case "offline_mode_set": offlineMode = a.on; return a.on;
+      // &gone=1: the playing song isn't downloaded, so going offline stops it
+      case "offline_mode_set":
+        offlineMode = a.on;
+        if (a.on) {
+          const was = status.track;
+          status.playing = false;
+          if (q.get("gone") && was) {
+            Object.assign(status, { track: null, up_next: [], count: 0 });
+            emit("sono://toast", `You're offline, and “${was.title}” isn't in your downloads, so it stopped.`);
+          }
+          emit("sono://status", { ...status });
+        }
+        return a.on;
       case "library_edit_tags":
         for (const t of library.tracks.filter((t) => a.ids.includes(t.id)))
           for (const k of ["title", "artist", "album", "album_artist", "year"] as const) if (a.edit[k] != null) (t as any)[k] = a.edit[k];

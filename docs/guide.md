@@ -24,7 +24,7 @@ Everything is in the rail on the left. Nothing important is hidden in menus. Don
 
 ## Offline mode
 
-Tap the crossed-out wifi button at the top of **Listen**, **Library** or **Discover** (or **Settings → Offline mode → On**) and Sono immediately cuts off the internet: every in-flight request and download stops, **Discover**, **Cipher**, updates, transfers, and other online-only controls disappear completely, and every connection in the app is refused until you turn it off. Your own songs, downloaded albums, downloaded playlists, and **Library → Downloads** keep playing like always. **Go online** at the top turns it off again. (`sono update` in a terminal is separate: that only goes online when you run it.)
+Tap the crossed-out wifi button at the top of **Listen**, **Library** or **Discover** (or **Settings → Offline mode → On**) and Sono pauses, opens your **Library** and immediately cuts off the internet: every in-flight request and download stops, **Discover**, **Cipher**, updates, transfers, and other online-only controls disappear completely, and every connection in the app is refused until you turn it off. Your own songs, downloaded albums, downloaded playlists, and **Library → Downloads** keep playing like always. **Go online** at the top turns it off again. A song you were streaming that isn't downloaded stops, and Sono says so. (`sono update` in a terminal is separate: that only goes online when you run it.)
 
 ## Fix song info, one or a hundred at once
 
