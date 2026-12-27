@@ -140,6 +140,11 @@ check("the song with a cover plays", wait_state(3, 40), state())
 adb("cmd", "media_session", "dispatch", "pause")
 check("it pauses", wait_state(2), state())
 
+# a Sono released while this test runs brings the update pop-up back ("Later" was about the one
+# before it), and the next tap would only close it
+if any(re.fullmatch("Later", n[1], re.I) for n in screen()):
+    tap("Later", "the update pop-up closes")
+
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
 for button, name in (("Add player", "player"), ("Add cover", "cover")):
