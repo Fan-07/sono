@@ -140,6 +140,7 @@ pub fn run() {
             web::web_search_live,
             web::web_artist,
             web::web_album,
+            web::web_albums,
             web::web_top_artists,
             history::search_history,
             history::search_history_add,

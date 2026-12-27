@@ -249,7 +249,7 @@ pub fn as_web(q: &QItem) -> WebTrack {
         art: q.art.clone(),
         stream: q.url.clone().unwrap_or_default(),
         preview: q.id.starts_with("itunes:") || q.url.as_deref().is_some_and(|u| u.starts_with(sono_core::catalog::PREVIEW_PREFIX)),
-        canonical: ["deezer:", "itunes:", "musicbrainz:"].iter().any(|p| q.id.starts_with(p)),
+        canonical: ["deezer:", "itunes:", "musicbrainz:", "discogs:"].iter().any(|p| q.id.starts_with(p)),
         ..Default::default()
     }
 }

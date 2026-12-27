@@ -804,7 +804,16 @@ pub struct AlbumHit {
     pub title: String,
     pub artist: String,
     pub art: Option<String>,
+    /// The songs of it a search found; the album's page gets them all.
     pub tracks: Vec<WebTrack>,
+    /// How many songs it has, when that's known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    /// "deezer:287798"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(skip)]
     pub score: f64,
 }

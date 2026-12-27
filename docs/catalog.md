@@ -29,6 +29,30 @@ Code: `crates/sono-core/src/catalog.rs` (catalog, matching), `search.rs` (rankin
 `online.rs` (libraries, playlist reading), `app/src-tauri/src/web.rs` (import),
 `transfer.rs` (codes), `supabase/` (shared index).
 
+## Albums and who knows what
+
+Searching asks for albums as albums (`/albums` in the shared index, `catalog::albums` in the
+app), so a card says how many songs the album has and an album shows even when none of its
+songs came up. Opening one gets its whole song list (`/album`, `catalog::album_page`).
+
+| asked | for |
+|---|---|
+| Sono's database (ListenBrainz + MusicBrainz) | songs and artists, how famous an artist is |
+| Deezer | songs, artists, albums, covers, song lists |
+| Apple | songs, albums, song lists |
+| MusicBrainz | songs when few turn up, albums, song lists |
+| Discogs | albums, song lists |
+
+They're asked at the same time and one being slow or down is left out. The same album from
+two places is one entry. A song list is Deezer's (else the next place's), and a song it lacks
+is added where it belongs when at least two others have it. Discogs needs the secret
+`DISCOGS_TOKEN`, wants its name and a link shown next to its data, and nothing kept longer
+than six hours. `/sources` says which places answer.
+
+The function on the server is one line that loads `index.ts` from this repository at a fixed
+commit, so what runs is always something that's in here. To update it, push, then deploy that
+line with the new commit.
+
 ## Search ranking
 
 For every search Sono asks the catalog and the free libraries at once, then:
