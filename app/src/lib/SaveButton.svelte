@@ -5,7 +5,7 @@
   import type { QItem } from "./api";
   import { net } from "./net.svelte";
   import { web } from "./web.svelte";
-  import { webapi } from "./webapi";
+  import { isRadio, webapi } from "./webapi";
   import Icon from "./Icon.svelte";
 
   let { t }: { t: QItem } = $props();
@@ -35,7 +35,9 @@
   const label = $derived(have ? "On this device" : saving ? "Downloading" : "Download");
 </script>
 
-{#if have}
+{#if isRadio(t)}
+  <!-- (live: nothing to save) -->
+{:else if have}
   <span class="save have" role="img" aria-label={label} title={label}><Icon name="check" size={24} /></span>
 {:else if online && net.online && !net.offlineMode}
   <button class="save icon-btn" onclick={save} disabled={saving} aria-label={label} title={label}>

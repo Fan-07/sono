@@ -8,9 +8,9 @@ import { net } from "./net.svelte";
 import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
-import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
-export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "yours";
+export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
 export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean };
 
@@ -22,6 +22,8 @@ class Search {
   private asked = $state<{ q: string; albums: AlbumHit[] } | null>(null);
   /** The playlists and long mixes found, and for which words. */
   private more = $state<({ q: string } & Extras) | null>(null);
+  /** The free mixes and radio stations found, and for which words. */
+  private leftOn = $state<({ q: string } & Lasting) | null>(null);
   /** What the words typed so far could become. Gone once a search is picked or sent. */
   suggestions = $state<string[]>([]);
   private suggestSeq = 0;
@@ -65,6 +67,10 @@ class Search {
 
   get extras(): Extras {
     return this.update && this.more?.q === this.update.query.trim() ? this.more : { playlists: [], mixes: [] };
+  }
+
+  get lasting(): Lasting {
+    return this.update && this.leftOn?.q === this.update.query.trim() ? this.leftOn : { mixes: [], stations: [] };
   }
 
   /** Ask what's being typed. The last suggestions stay up meanwhile when they still fit. */
@@ -131,7 +137,9 @@ class Search {
     const seq = ++this.seq;
     app.run(webapi.searchLive(seq, q, sources, typing));
     // (typing on would leave a filter with nothing in it, and no chip to get out by)
-    if ((this.filter === "playlists" || this.filter === "mixes") && this.more?.q !== q) this.filter = "all";
+    if (["playlists", "mixes", "radio"].includes(this.filter) && this.more?.q !== q) this.filter = "all";
+    if (this.leftOn?.q !== q && !net.offlineMode)
+      webapi.lasting(q).then((x) => { if (seq === this.seq) this.leftOn = { q, ...x }; }).catch(() => {});
     if (this.more?.q !== q && sources?.ytm !== false && !net.offlineMode)
       webapi.extras(q).then((x) => { if (seq === this.seq) this.more = { q, ...x }; }).catch(() => {});
     if (this.asked?.q === q) return;

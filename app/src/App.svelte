@@ -38,6 +38,7 @@
   import { needsBack, TABS } from "./lib/layout";
   import WelcomeScreen from "./lib/WelcomeScreen.svelte";
   import { welcome } from "./lib/welcome.svelte";
+  import YouTubePlayer from "./lib/YouTubePlayer.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
   // elsewhere, nothing while the window is hidden
@@ -325,6 +326,7 @@
   <FullscreenVisualizer onclose={() => (app.fullscreenVis = false)} />
 {/if}
 
+{#if web.video}<YouTubePlayer t={web.video} />{/if}
 <TrackMenu />
 <WebMenu />
 <PlaylistPicker />

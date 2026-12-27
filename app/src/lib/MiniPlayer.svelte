@@ -4,6 +4,7 @@
   import * as fmt from "./format";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
+  import { isRadio } from "./webapi";
   import VolumeControl from "./VolumeControl.svelte";
   import { buzz, phone } from "./platform";
   import { swipe } from "./swipe";
@@ -24,7 +25,7 @@
   let box = $state<HTMLDivElement>();
   let dragging = $state<number | null>(null);
   let hover = $state<number | null>(null);
-  const frac = $derived(dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
+  const frac = $derived(isRadio(t) ? 1 : dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0));
 
   // the progress bar is also a seek bar: click or drag along it, or scroll over it
   function at(e: PointerEvent) {

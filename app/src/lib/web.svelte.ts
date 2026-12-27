@@ -47,6 +47,8 @@ class Web {
   private refreshing = 0;
   /** The ⋯ menu on an online song, when open. */
   menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[] } | null>(null);
+  /** What YouTube's own player is showing, when it's open. */
+  video = $state<WebTrack | null>(null);
   forYou = $state<Found | null>(null);
   forYouFor = "";
   private started = false;
@@ -282,8 +284,11 @@ class Web {
   }
 
   /** Open a long mix (source "youtube"). It's a video, not a song Sono has the audio of. */
-  watch(t: WebTrack) {
-    if (t.page) app.run(webapi.open(t.page));
+  async watch(t: WebTrack) {
+    if (net.offlineMode || !net.online) return app.say("You're offline, and YouTube needs the internet");
+    const s = await app.run(api.pause());
+    if (s) app.status = s;
+    this.video = t;
   }
 
   /** Bring a playlist over. It's there by name at once; its songs are looked up after that. */

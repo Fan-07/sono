@@ -21,17 +21,21 @@
   const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
   const albums = $derived(search.albums);
   const playlists = $derived(search.extras.playlists);
-  const mixes = $derived(search.extras.mixes);
+  const videos = $derived(search.extras.mixes);
+  /** Free mixes, which play in Sono like any song. */
+  const free = $derived(search.lasting.mixes);
+  const stations = $derived(search.lasting.stations);
   const chips: [Filter, string, number][] = $derived([
     ["all", "All", 1],
     ["songs", "Songs", r.tracks.length],
     ["artists", "Artists", r.artists.length],
     ["albums", "Albums", albums.length],
     ["playlists", "Playlists", playlists.length],
-    ["mixes", "Long mixes", mixes.length],
+    ["mixes", "Long mixes", free.length + videos.length],
+    ["radio", "Radio", stations.length],
     ["yours", "Your library", local.length],
   ]);
-  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !mixes.length);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !videos.length && !free.length && !stations.length);
   const f = $derived(search.filter);
 
   function plays(n: number | null | undefined) {
@@ -214,10 +218,11 @@
       {/if}
     </div>
 
-    {#if mixes.length}
+    {#if free.length || videos.length}
       <h3>Long mixes</h3>
       <div class="list">
-        {#each mixes.slice(0, 4) as t (t.id)}{@render mixRow(t)}{/each}
+        {#each free.slice(0, 4) as t, i (t.id)}<WebRow {t} onplay={() => web.play(free, i)} />{/each}
+        {#each videos.slice(0, 4) as t (t.id)}{@render mixRow(t)}{/each}
       </div>
     {/if}
 
@@ -253,6 +258,13 @@
             <span class="cmeta">{al.artist}</span>
           </button>
         {/each}
+      </div>
+    {/if}
+
+    {#if stations.length}
+      <h3>Radio</h3>
+      <div class="list">
+        {#each stations.slice(0, 4) as t, i (t.id)}<WebRow {t} onplay={() => web.play(stations, i)} />{/each}
       </div>
     {/if}
 
@@ -313,7 +325,12 @@
     </div>
   {:else if f === "mixes"}
     <div class="list">
-      {#each mixes as t (t.id)}{@render mixRow(t)}{/each}
+      {#each free as t, i (t.id)}<WebRow {t} onplay={() => web.play(free, i)} />{/each}
+      {#each videos as t (t.id)}{@render mixRow(t)}{/each}
+    </div>
+  {:else if f === "radio"}
+    <div class="list">
+      {#each stations as t, i (t.id)}<WebRow {t} onplay={() => web.play(stations, i)} />{/each}
     </div>
   {:else}
     <div class="list">
@@ -333,9 +350,9 @@
 {/snippet}
 
 {#snippet mixRow(t: WebTrack)}
-  <button class="lrow" onclick={() => web.watch(t)} title="Open on YouTube">
+  <button class="lrow" onclick={() => web.watch(t)} title="Play the video">
     <Cover id={"web:" + t.id} size="44px" radius="12px" />
-    <span class="text"><span class="title">{t.title}</span><span class="artist">Opens YouTube · {t.artist}</span></span>
+    <span class="text"><span class="title">{t.title}</span><span class="artist">YouTube video · {t.artist}</span></span>
     <span class="len end">{fmt.time(t.duration)}</span>
   </button>
 {/snippet}

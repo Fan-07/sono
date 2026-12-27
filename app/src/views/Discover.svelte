@@ -3,7 +3,7 @@
   // artist allows. With no search, "For you" shows songs picked from your taste.
   import { app } from "../lib/store.svelte";
   import { web } from "../lib/web.svelte";
-  import { webapi, type Found, type Sources } from "../lib/webapi";
+  import { webapi, type Found, type Lasting, type Sources, type WebTrack } from "../lib/webapi";
   import Icon from "../lib/Icon.svelte";
   import { keys, phone } from "../lib/platform";
   import WebRow from "../lib/WebRow.svelte";
@@ -36,11 +36,20 @@
   const loadArtists = () => webapi.topArtists().then((a) => (artists = a), () => {});
   loadArtists();
 
+  /** The most listened-to radio stations. */
+  let stations = $state<WebTrack[]>([]);
+  const loadStations = () => webapi.lasting("").then((l) => (stations = l.stations), () => {});
+  loadStations();
+
   /** The mood that's open, and its songs once they're in. */
   let mood = $state<{ is: Mood; found: Found | null; failed?: boolean } | null>(null);
+  /** The long mixes and radio stations that go with it. */
+  let lasting = $state<Lasting>({ mixes: [], stations: [] });
   closeOnBack(() => !!mood, () => (mood = null));
   async function openMood(m: Mood) {
     mood = { is: m, found: null };
+    lasting = { mixes: [], stations: [] };
+    webapi.lasting(m.lasting ?? m.words[0], true).then((l) => { if (mood?.is.name === m.name) lasting = l; }, () => {});
     const found = await webapi.suggest(m.words).catch(() => null);
     if (mood?.is.name === m.name) mood = { is: m, found: found ?? { tracks: [], failed: [] }, failed: !found?.tracks.length };
   }
@@ -59,6 +68,7 @@
     net.onBack(() => {
       if (web.forYou && !web.forYou.tracks.length) web.loadForYou(true);
       loadArtists();
+      if (!stations.length) loadStations();
       if (mood?.failed) openMood(mood.is);
       if (query.trim() && (!search.update || search.update.offline)) search.run(false, sources);
     }),
@@ -73,7 +83,7 @@
         const until = Date.now() + 8000;
         do await new Promise((ok) => setTimeout(ok, 200));
         while (search.searching && Date.now() < until);
-      } else await Promise.all([web.loadForYou(true), loadArtists(), search.loadRecent(), mood && openMood(mood.is)]);
+      } else await Promise.all([web.loadForYou(true), loadArtists(), loadStations(), search.loadRecent(), mood && openMood(mood.is)]);
     }),
   );
 
@@ -196,6 +206,14 @@
           {/each}
         </div>
       {/if}
+      {#each [["Long mixes", lasting.mixes], ["Radio", lasting.stations]] as [string, WebTrack[]][] as [name, list] (name)}
+        {#if list.length}
+          <div class="head more"><h2>{name}</h2></div>
+          <div class="list">
+            {#each list as t, i (t.id)}<WebRow {t} onplay={() => web.play(list, i)} />{/each}
+          </div>
+        {/if}
+      {/each}
     {:else}
       {#if artists.length}
         <div class="head"><h2>Top artists</h2></div>
@@ -244,6 +262,21 @@
           <button class="mood" style="--h:{m.hue}" onclick={() => openMood(m)}>{m.name}</button>
         {/each}
       </div>
+
+      {#if stations.length}
+        <div class="head"><h2>Live radio</h2></div>
+        <div class="shelf">
+          {#each stations as t, i (t.id)}
+            <div class="pcard">
+              <button class="pmain" onclick={() => web.play(stations, i)} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play {t.title}">
+                <Cover id={"web:" + t.id} name={t.title} size="132px" />
+                <span class="pt">{t.title}</span>
+                <span class="ps">{t.artist}</span>
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
 
       {#if search.recent.length}
         <div class="head">
@@ -316,7 +349,7 @@
         </div>
       {/if}
     {/if}
-    <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it. Song and album details come from Deezer, Apple, MusicBrainz, ListenBrainz and Discogs. Suggestions, playlists and long mixes come from YouTube Music. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. Discogs is a trademark of Zink Media, LLC.</p>
+    <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it. Song and album details come from Deezer, Apple, MusicBrainz, ListenBrainz and Discogs. Suggestions, playlists and videos come from YouTube, and radio stations from Radio Browser. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. Discogs is a trademark of Zink Media, LLC.</p>
   </div>
 </section>
 
@@ -393,6 +426,7 @@
   }
   .mood:active { transform: scale(0.98); }
   @media (hover: hover) { .mood:hover { border-color: hsl(var(--h) 60% 50%); } }
+  .more { margin-top: 22px; }
   .mback { margin: 0 6px 12px; }
   .mname { font-size: 26px; font-weight: 700; }
   .retry { text-decoration: underline; color: var(--ink); }
