@@ -44,14 +44,19 @@ pub fn station(v: &Value) -> Option<WebTrack> {
     if v["hls"].as_i64() == Some(1) || v["lastcheckok"].as_i64() == Some(0) || !matches!(codec.as_str(), "MP3" | "AAC" | "OGG" | "FLAC") {
         return None;
     }
-    let (id, name) = (text("stationuuid"), text("name").split_whitespace().collect::<Vec<_>>().join(" "));
-    let url = Some(text("url_resolved")).filter(|u| !u.is_empty()).unwrap_or_else(|| text("url"));
-    if id.is_empty() || name.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+    let id = text("stationuuid");
+    let name = text("name").replace("__", " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name.trim_matches(|c: char| c.is_whitespace() || "-_#*<>|=~.,".contains(c)).to_string();
+    let url = address(text("url"), text("url_resolved"));
+    // (some list every kind of music there is as their name, to turn up in every search)
+    let stuffed = name.chars().count() > 60 && name.matches([',', '|', '/']).count() >= 3;
+    if id.is_empty() || name.is_empty() || stuffed || !(url.starts_with("https://") || url.starts_with("http://")) {
         return None;
     }
     let tags: Vec<String> = text("tags").split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && t.chars().count() <= 24).collect();
     let mut about: Vec<String> = tags.iter().take(2).cloned().collect();
-    about.extend(Some(text("country")).filter(|c| !c.is_empty()));
+    let country = text("country");
+    about.extend(Some(country.trim_start_matches("The ").replace("United States Of America", "United States")).filter(|c| !c.is_empty()));
     let bitrate = v["bitrate"].as_u64().unwrap_or(0);
     Some(WebTrack {
         id: format!("radio:{id}"),
@@ -67,6 +72,16 @@ pub fn station(v: &Value) -> Option<WebTrack> {
         quality: (bitrate > 0).then(|| format!("{bitrate} kbps")),
         ..Default::default()
     })
+}
+
+/// Where a station really plays. The list follows its links to the end (`resolved`), but some
+/// stations end at an address that's only good for a while; those are asked anew each time.
+/// A link to a playlist file isn't sound, so then the end it is.
+fn address(url: String, resolved: String) -> String {
+    let path = url.split('?').next().unwrap_or_default().to_ascii_lowercase();
+    let playlist = [".pls", ".m3u", ".m3u8", ".asx", ".xspf"].iter().any(|e| path.ends_with(e));
+    let passing = resolved.split_once('?').is_some_and(|(_, q)| q.len() > 40);
+    if resolved.is_empty() || (passing && !playlist && url.starts_with("http")) { url } else { resolved }
 }
 
 /// Stations, each once: the same one is often listed at several qualities.
@@ -96,7 +111,7 @@ pub fn stations(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     if words.chars().count() < 2 {
         return Ok(Vec::new());
     }
-    let ask_for = |by: &str, what: &str| ask(&format!("/json/stations/search?{by}={}&{PICK}&limit={}", enc(what), limit * 2));
+    let ask_for = |by: &str, what: &str| ask(&format!("/json/stations/search?{by}={}&{PICK}&limit={}", enc(what), limit * 3));
     let (named, tagged) = std::thread::scope(|s| {
         let named = s.spawn(|| ask_for("name", &words));
         let tagged = ask_for("tag", genre_tag(&words));
@@ -104,8 +119,26 @@ pub fn stations(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     });
     match (named, tagged) {
         (Err(e), Err(_)) => Err(e),
-        (a, b) => Ok(stations_in(&[a.unwrap_or_default(), b.unwrap_or_default()], limit)),
+        (a, b) => {
+            let l = stations_in(&[a.unwrap_or_default(), b.unwrap_or_default()], limit);
+            match kind(query).filter(|_| l.is_empty()) {
+                Some(kind) => Ok(stations_in(&[ask_for("tag", &kind)?], limit)),
+                None => Ok(l),
+            }
+        }
     }
+}
+
+/// The kind of music a longer search names, when no station goes by all of it: "chill lofi
+/// music for deep sleep" is after lofi. Only words that are surely that, or every song's name
+/// would turn up stations.
+fn kind(query: &str) -> Option<String> {
+    const KINDS: &[&str] = &[
+        "lofi", "jazz", "classical", "ambient", "techno", "house", "trance", "reggae", "blues", "metal", "bollywood", "chillout", "chillhop", "synthwave", "vaporwave", "piano", "sleep",
+        "meditation", "relax", "study", "workout", "chill",
+    ];
+    let words = mix_words(query);
+    KINDS.iter().find(|k| words.iter().any(|w| w == *k)).map(|k| k.to_string())
 }
 
 /// Tell the list a station is being played.
@@ -171,20 +204,27 @@ pub fn pick_mixes(found: Vec<WebTrack>, words: &[String], limit: usize) -> Vec<W
     l.into_iter().map(|(_, t)| t).take(limit).collect()
 }
 
+/// What to ask Audius for. It only finds what has every word, which few mixes have of a long
+/// search, so that's asked for two words at a time.
+fn mix_searches(words: &[String]) -> Vec<String> {
+    if words.len() <= 2 {
+        let q = words.join(" ");
+        return vec![q.clone(), format!("{q} mix")];
+    }
+    let words = &words[..words.len().min(4)];
+    words.iter().enumerate().flat_map(|(i, a)| words[i + 1..].iter().map(move |b| format!("{a} {b}"))).collect()
+}
+
 /// Free mixes of 15 minutes and up that go with these words.
 pub fn mixes(query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let words = mix_words(query);
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let q = words.join(" ");
-    let with_mix = format!("{q} mix");
+    let asks = mix_searches(&words);
     let lists: Vec<Result<Vec<WebTrack>, String>> = std::thread::scope(|s| {
-        let jobs = [
-            s.spawn(|| online::audius_search(&q, 100)),
-            s.spawn(|| online::audius_search(&with_mix, 100)),
-            s.spawn(|| online::archive_long(&words, 8)),
-        ];
+        let mut jobs: Vec<_> = asks.iter().map(|q| s.spawn(|| online::audius_search(q, 100))).collect();
+        jobs.push(s.spawn(|| online::archive_long(&words, 8)));
         jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("crashed".into()))).collect()
     });
     if let Some(Err(e)) = lists.iter().all(Result::is_err).then(|| lists[0].clone()) {
@@ -219,6 +259,18 @@ mod tests {
     }
 
     #[test]
+    fn tidies_what_people_typed_into_the_list() {
+        let name = |n: &str| station(&raw("1", n, "MP3")).map(|t| t.title);
+        assert_eq!(name("__WORKOUT__ by rautemusik (rm.fm)").as_deref(), Some("WORKOUT by rautemusik (rm.fm)"));
+        assert_eq!(name(">> *TOP 100* << || Pop, Rock, Dance, House, Techno, Trance, Electro, Hip-Hop, Rap"), None);
+        let at = |u: &str, r: &str| address(u.into(), r.into());
+        let passing = format!("http://a/s?token={}", "x".repeat(50));
+        assert_eq!(at("http://a/s", &passing), "http://a/s");
+        assert_eq!(at("http://a/s.pls", &passing), passing);
+        assert_eq!(at("http://a/s.pls", "http://a/s?id=1"), "http://a/s?id=1");
+    }
+
+    #[test]
     fn a_station_is_listed_once() {
         let l = stations_in(&[json!([raw("1", "Lofi FM", "MP3"), raw("2", "LOFI fm", "AAC")]), json!([raw("1", "Lofi FM", "MP3"), raw("3", "Jazz", "MP3")])], 9);
         assert_eq!(l.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["radio:1", "radio:3"]);
@@ -238,6 +290,10 @@ mod tests {
         assert_eq!(mix_words("3 hours of chill lofi music for deep sleep"), ["chill", "lofi", "deep", "sleep"]);
         assert_eq!(mix_words("Lo-Fi mix"), ["lofi"]);
         assert!(mix_words("10 hours").is_empty());
+        assert_eq!(mix_searches(&mix_words("lofi for sleep")), ["lofi sleep", "lofi sleep mix"]);
+        assert_eq!(mix_searches(&mix_words("chill lofi for deep sleep")).len(), 6);
+        assert_eq!(kind("3 hours of chill lofi music for deep sleep").as_deref(), Some("lofi"));
+        assert_eq!(kind("one last breath"), None);
         assert_eq!(station_words("BBC Radio 1 live"), "BBC 1");
         assert_eq!(station_words("radio"), "");
     }

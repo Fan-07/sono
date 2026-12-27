@@ -209,6 +209,11 @@ pub fn clock_secs(t: &str) -> f64 {
 
 // ---------------------------------------------------------------- audius
 
+/// Text a website prepared for its pages ("Study &amp; Sleep"), as it was typed.
+fn plain(t: &str) -> String {
+    [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&amp;", "&")].iter().fold(t.to_string(), |t, (a, b)| t.replace(a, b))
+}
+
 pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
     let id = s(&t["id"]);
     if id.is_empty() || t["is_streamable"] == Value::Bool(false) || t["is_delete"] == Value::Bool(true) {
@@ -225,8 +230,8 @@ pub fn audius_track(t: &Value, host: &str) -> Option<WebTrack> {
     Some(WebTrack {
         id: format!("audius:{id}"),
         source: "audius".into(),
-        title: s(&t["title"]),
-        artist: s(&t["user"]["name"]),
+        title: plain(&s(&t["title"])),
+        artist: plain(&s(&t["user"]["name"])),
         album: String::new(),
         duration: f(&t["duration"]),
         art,
@@ -496,7 +501,13 @@ pub fn archive_search(query: &str, items: usize, per_item: usize) -> Result<Vec<
 
 /// Long recordings on the Internet Archive about these words: netlabel mixes, whole sets.
 pub fn archive_long(words: &[String], items: usize) -> Result<Vec<WebTrack>, String> {
-    let q = words.iter().map(|w| format!("\"{}\"", w.replace('"', ""))).collect::<Vec<_>>().join(" AND ");
+    let words: Vec<String> = words.iter().take(4).map(|w| format!("\"{}\"", w.replace('"', ""))).collect();
+    // (any two of a longer search: hardly anything has them all)
+    let q = if words.len() <= 2 {
+        words.join(" AND ")
+    } else {
+        words.iter().enumerate().flat_map(|(i, a)| words[i + 1..].iter().map(move |b| format!("({a} AND {b})"))).collect::<Vec<_>>().join(" OR ")
+    };
     let found = archive_items(&format!("({q}) AND NOT collection:(librivoxaudio OR audio_bookspoetry OR podcasts OR audio_religion)"), items)?;
     Ok(archive_open(&found, "", usize::MAX).into_iter().filter(|t| t.duration >= crate::long::LONG).collect())
 }
