@@ -151,5 +151,5 @@ export const api = {
   /** Phones: whether Android's own player shows Sono's wave; pass true or false to change it. */
   phoneWave: (on: boolean | null = null) => invoke<boolean>("phone_wave", { on }),
   /** Phones: ask the home screen to add a Sono widget. False: it has to be added by hand. */
-  phoneAddWidget: (cover: boolean) => invoke<boolean>("phone_add_widget", { cover }),
+  phoneAddWidget: (which: "player" | "cover" | "mono") => invoke<boolean>("phone_add_widget", { which }),
 };

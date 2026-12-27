@@ -64,6 +64,12 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cover" />
         </receiver>
+        <receiver android:name=".MonoWidget" android:label="@string/widget_mono_name" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mono" />
+        </receiver>
         <receiver android:name=".WidgetButtons" android:exported="false" />
 
         <provider

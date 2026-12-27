@@ -85,7 +85,7 @@ class WaveSettingArgs {
 
 @InvokeArg
 class AddWidgetArgs {
-  var cover: Boolean = false
+  var which: String = "player"
 }
 
 @InvokeArg
@@ -211,11 +211,24 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun wave(invoke: Invoke) {
     val args = invoke.parseArgs(WaveArgs::class.java)
+    val out = JSObject()
+    out.put("on", false)
     try {
       // (Sono in front and nothing pulled down over it: Android's player can't be seen)
-      NowPlaying.wave(activity.applicationContext, Loudness(args.low, args.mid, args.high), activity.hasWindowFocus())
+      out.put("on", NowPlaying.wave(activity.applicationContext, Loudness(args.low, args.mid, args.high), activity.hasWindowFocus()))
     } catch (e: Exception) {
       Log.w("Sono", "no wave: $e")
+    }
+    invoke.resolve(out)
+  }
+
+  /** The music has a beat. */
+  @Command
+  fun beat(invoke: Invoke) {
+    try {
+      NowPlaying.beat(activity.applicationContext)
+    } catch (e: Exception) {
+      Log.w("Sono", "missed a beat: $e")
     }
     invoke.resolve()
   }
@@ -225,7 +238,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   fun addWidget(invoke: Invoke) {
     val args = invoke.parseArgs(AddWidgetArgs::class.java)
     val out = JSObject()
-    out.put("on", Widgets.ask(activity, args.cover))
+    out.put("on", Widgets.ask(activity, Kind.values().first { it.id == args.which }))
     invoke.resolve(out)
   }
 
@@ -248,6 +261,7 @@ object NowPlaying {
   const val ACTION_TOGGLE = "io.github.fan07.sono.TOGGLE"
   const val ACTION_NEXT = "io.github.fan07.sono.NEXT"
   const val ACTION_PREV = "io.github.fan07.sono.PREV"
+  const val ACTION_SEEK = "io.github.fan07.sono.SEEK"
 
   @Volatile var channel: Channel? = null
   @Volatile var service: PlaybackService? = null
@@ -265,6 +279,11 @@ object NowPlaying {
   private var shownPlaying: Boolean? = null
   private var loud = Loudness.USUAL
   private var waveAt = 0f
+  /** How the picture leans, and where to: a new direction on every beat, left, up, right, down. */
+  private var lean = 0f
+  private var nod = 0f
+  private var beats = 0
+  private var beatAt = 0L
   private var widgetsAt = 0L
 
   private var focus: AudioFocusRequest? = null
@@ -312,6 +331,14 @@ object NowPlaying {
     send("toggle")
   }
 
+  /** A tap on a widget's slider, 0 to 1 along the song. */
+  fun pressedSlider(ctx: Context, to: Float) {
+    if (!hasTrack || current.duration <= 0) return
+    val position = to * current.duration
+    send("seek", position)
+    Widgets.at(ctx, position, current.duration, current.speed, current.playing) // (don't wait to hear it back)
+  }
+
   /** Tell Sono's Rust side about a button press. */
   fun send(cmd: String, position: Double = 0.0) {
     Log.i("Sono", "button: $cmd" + (if (channel == null) " (Sono isn't listening yet)" else ""))
@@ -357,6 +384,7 @@ object NowPlaying {
       widgetsAt = SystemClock.elapsedRealtime()
       Widgets.show(ctx, WidgetSong(args.title, args.artist ?: "", artBitmap, args.playing))
     }
+    Widgets.at(ctx, args.position, args.duration, args.speed, args.playing)
     s.setMetadata(metadata())
 
     val state = if (args.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
@@ -426,7 +454,7 @@ object NowPlaying {
     shownPlaying = current.playing
     shownArt = if (!waveOn(ctx)) artBitmap else {
       val back = artBack ?: WavePaint.background(artBitmap, artColors, artSize(ctx)).also { artBack = it }
-      WavePaint.onCover(back, artColors, if (current.playing) loud else Loudness.CALM, waveAt)
+      WavePaint.onCover(back, artColors, if (current.playing) loud else Loudness.CALM, waveAt, if (current.playing) lean else 0f, if (current.playing) nod else 0f)
     }
   }
 
@@ -439,15 +467,38 @@ object NowPlaying {
     if (service != null) (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(ctx))
   }
 
-  /** Twice a second while music plays. */
+  /** The music has a beat. Only told while [wave] says somebody could be looking. */
   @Synchronized
-  fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean) {
-    if (!hasTrack || !current.playing) return
+  fun beat(ctx: Context) {
+    val t = SystemClock.elapsedRealtime()
+    if (!hasTrack || !current.playing || t - beatAt < 700) return
+    beatAt = t
+    beats++
+    val locked = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+    if (!locked && Widgets.any(ctx) && Widgets.beat(ctx)) widgetsAt = t
+  }
+
+  /** Twice a second while music plays. True: somebody could be looking, so beats matter too. */
+  @Synchronized
+  fun wave(ctx: Context, now: Loudness, sonoInFront: Boolean): Boolean {
+    if (!hasTrack || !current.playing) return false
     loud = now
     val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-    if (!power.isInteractive || power.isPowerSaveMode) return
-    if (sonoInFront) return
+    if (!power.isInteractive || sonoInFront) return false
+    if (power.isPowerSaveMode) {
+      // no wave then, but the widgets' slider still says where the song is
+      if (SystemClock.elapsedRealtime() - widgetsAt > 10_000 && Widgets.any(ctx)) {
+        widgetsAt = SystemClock.elapsedRealtime()
+        Widgets.calm(ctx)
+      }
+      return false
+    }
     waveAt = (waveAt + 0.045f) % 1f // small steps: Android's fade between them then looks like flowing
+    // Android fades from one picture to the next, so the way to a new direction is a few small
+    // steps: one big one would show the cover twice
+    val still = SystemClock.elapsedRealtime() - beatAt > 4_000
+    lean += ((if (still) 0f else floatArrayOf(-1.8f, 0f, 1.8f, 0f)[beats % 4]) - lean) * 0.5f
+    nod += ((if (still) 0f else floatArrayOf(0f, -0.014f, 0f, 0.014f)[beats % 4]) - nod) * 0.5f
     if (service != null && waveOn(ctx)) {
       paintArt(ctx)
       swapArt(ctx)
@@ -458,6 +509,7 @@ object NowPlaying {
       widgetsAt = t
       Widgets.follow(ctx, now)
     }
+    return true
   }
 
   fun session(ctx: Context): MediaSession {

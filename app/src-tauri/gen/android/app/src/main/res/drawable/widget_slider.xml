@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the song's slider: a line, the part that's been played, and a knob at the end of that -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background" android:gravity="center_vertical|fill_horizontal" android:height="4dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#4DFFFFFF" />
+            <corners android:radius="2dp" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <scale android:scaleWidth="100%" android:scaleGravity="start">
+            <layer-list>
+                <item android:gravity="center_vertical|fill_horizontal" android:height="4dp">
+                    <shape android:shape="rectangle">
+                        <solid android:color="#FFE8E8E8" />
+                        <corners android:radius="2dp" />
+                    </shape>
+                </item>
+                <item android:gravity="center_vertical|end" android:width="10dp" android:height="10dp">
+                    <shape android:shape="oval">
+                        <solid android:color="#FFE8E8E8" />
+                    </shape>
+                </item>
+            </layer-list>
+        </scale>
+    </item>
+</layer-list>

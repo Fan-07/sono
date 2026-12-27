@@ -55,7 +55,7 @@ It's the same app, made to fit your hand. Swipe the song to skip it, lock the ph
 
 <p align="center"><img src="docs/phone.webp" width="900" alt="Four phone screens: a song playing with the wave, its lyrics, a playlist, and a search in Discover"></p>
 
-There are two home screen widgets, a player and a cover, and Android's own player (in your notifications and on the lock screen) gets the wave too.
+There are three home screen widgets, a player, a cover and a black and white player, and Android's own player (in your notifications and on the lock screen) gets the wave too.
 
 <p align="center">
   <img src="docs/widgets.webp" width="38%" alt="An Android home screen with Sono's player widget and cover widget">

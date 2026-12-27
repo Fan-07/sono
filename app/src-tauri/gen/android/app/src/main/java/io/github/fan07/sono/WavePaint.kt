@@ -8,6 +8,8 @@ package io.github.fan07.sono
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -37,6 +39,9 @@ class CoverColors(val back: Int, val accent: Int, val waves: IntArray) {
   companion object {
     /** For a song without a cover. */
     val PLAIN = of(listOf(352f, 268f, 28f), 0.75f)
+
+    /** The black and white widget: only grays, and none of them far from the next. */
+    val SOFT = CoverColors(Color.rgb(30, 30, 30), Color.rgb(206, 206, 206), intArrayOf(Color.rgb(112, 112, 112), Color.rgb(146, 146, 146), Color.rgb(182, 182, 182)))
 
     /** Black and white covers get a white wave, not a made-up colour. */
     private val GREY = CoverColors(Color.rgb(24, 24, 27), Color.rgb(240, 240, 244), IntArray(3) { Color.rgb(236, 236, 242) })
@@ -199,11 +204,19 @@ object WavePaint {
     return out
   }
 
-  /** The cover with the wave over its lower part, for Android's own player. */
-  fun onCover(background: Bitmap, colors: CoverColors, loud: Loudness, at: Float): Bitmap {
+  /** The cover with the wave over its lower part, for Android's own player. `lean` tilts it all
+   *  (in degrees) and `nod` moves it up or down (as a part of its height); it's made just big
+   *  enough for that not to show any edges. */
+  fun onCover(background: Bitmap, colors: CoverColors, loud: Loudness, at: Float, lean: Float = 0f, nod: Float = 0f): Bitmap {
     val size = background.width
-    val out = background.copy(Bitmap.Config.ARGB_8888, true)
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
+    val bigger = 1f + 1.1f * abs(lean) * (PI / 180).toFloat() + 2.2f * abs(nod)
+    c.translate(size / 2f, size / 2f + nod * size)
+    c.rotate(lean)
+    c.scale(bigger, bigger)
+    c.translate(-size / 2f, -size / 2f)
+    c.drawBitmap(background, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
     val full = RectF(0f, 0f, size.toFloat(), size.toFloat())
     // Many phones show only the middle strip of the picture, as wide as the player: tall
     // enough that the wave is in that strip too.
@@ -236,6 +249,18 @@ object WavePaint {
       p.shader = LinearGradient(0f, h * 0.25f, 0f, box.bottom, withAlpha(colors.back, 0), withAlpha(colors.back, 235), Shader.TileMode.CLAMP)
       c.drawRoundRect(box, corner, corner, p)
     }
+    return out
+  }
+
+  /** A picture in black and white, with the darks lifted and the lights turned down. */
+  fun faded(b: Bitmap): Bitmap {
+    val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
+    val m = ColorMatrix()
+    m.setSaturation(0f)
+    m.postConcat(ColorMatrix(floatArrayOf(0.68f, 0f, 0f, 0f, 34f, 0f, 0.68f, 0f, 0f, 34f, 0f, 0f, 0.68f, 0f, 34f, 0f, 0f, 0f, 1f, 0f)))
+    val p = Paint()
+    p.colorFilter = ColorMatrixColorFilter(m)
+    Canvas(out).drawBitmap(b, 0f, 0f, p)
     return out
   }
 
