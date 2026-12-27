@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -8,6 +8,7 @@ import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src
 const q = new URLSearchParams(location.search);
 if (q.get("theme")) localStorage.setItem("sono.theme", q.get("theme")!);
 localStorage.setItem("sono.volume", "0.7");
+if (q.get("welcome")) localStorage.setItem("sono.welcome", '{"state":"due"}');
 
 const albums = [
   { id: "a1", title: "Glass Rooms", artist: "Mira Vale", year: 2026 },
@@ -168,6 +169,7 @@ mockIPC(
     switch (cmd) {
       case "status": return status;
       case "library_get": return hidden ? { folders: [], albums: [], tracks: [] } : library;
+      case "first_run": return { hadData: false, installed: null, updated: false };
       case "library_import": return library;
       case "library_rescan": if (!q.get("fail")) return library; throw { code: "error", message: 'task 119 panicked with message "end byte index 18 is not a char boundary"' }; // to see how errors look
       // &nosongs=1: a phone that hasn't shown its music yet

@@ -112,6 +112,21 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  /** When this copy of Sono was installed, and last updated: how a new install is told from an
+   *  update, also when Android has put old data back from its backup. */
+  @Command
+  fun installTimes(invoke: Invoke) {
+    try {
+      val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+      invoke.resolve(JSObject().apply {
+        put("first", info.firstInstallTime)
+        put("last", info.lastUpdateTime)
+      })
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: "no install times")
+    }
+  }
+
   // ---------------------------------------------------------------- "Open with Sono" and sharing to Sono
 
   override fun load(webView: WebView) {

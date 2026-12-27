@@ -165,6 +165,18 @@ struct Answer {
     on: bool,
 }
 
+/// When Sono was installed and when it was last updated (the same moment if it never was).
+#[cfg(target_os = "android")]
+pub fn install_times(app: &AppHandle) -> Option<(i64, i64)> {
+    #[derive(Deserialize)]
+    struct Times {
+        first: i64,
+        last: i64,
+    }
+    let phone = app.try_state::<Phone<tauri::Wry>>()?;
+    phone.0.run_mobile_plugin::<Times>("installTimes", ()).ok().map(|t| (t.first, t.last))
+}
+
 /// Ask the phone's home screen to add a Sono widget. False: it can't be asked, so it has to be
 /// added by hand.
 #[tauri::command]

@@ -380,7 +380,7 @@
   <!-- animations -->
   <div class="group" id="t-motion">
     {@render head("Animations", "motion")}
-    {@render choose("Movement", [["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]], s.motion.style, (v) => skin.set((x) => (x.motion.style = v as typeof s.motion.style)), "off also saves a little battery")}
+    {@render choose("Movement", [["max", "Max"], ["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]], s.motion.style, (v) => skin.set((x) => (x.motion.style = v as typeof s.motion.style)), "max: names and the player float, buttons breathe. Off saves a little battery")}
   </div>
 
   <!-- background -->

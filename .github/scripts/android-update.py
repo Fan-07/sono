@@ -81,9 +81,23 @@ adb("input", "keyevent", "KEYCODE_WAKEUP")
 adb("wm", "dismiss-keyguard")
 adb("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 
+# with Android's animations off Sono keeps still too, whatever its own setting: reading what's on
+# screen waits for it to stop moving. (Stays off for the tests after this one)
+adb("settings", "put", "global", "animator_duration_scale", "0")
+
+# a new install starts with the welcome screen, once
+reopen()
+tap("Get started", "a new install shows the welcome screen")
+shot("0-genres")
+tap("Rock", "the genres are there")
+tap("Continue", "a genre can be picked")
+tap("Start listening", "the welcome screen ends")
+check("a new install shows the welcome screen", True)
+
 reopen()
 popup = find(POPUP, 60)
 shot("1-popup")
+check("the welcome screen doesn't come back", not find("Get started", 2))
 check("an older Sono shows the update pop-up when it opens", popup)
 if not popup:
     print(run("adb", "logcat", "-d", "-t", "300"))

@@ -66,6 +66,9 @@ export type LyricsLook = {
   backdrop: boolean;
 };
 
+/** max: like lively, and things also float and breathe while nothing is happening. */
+export type Motion = { v: number; style: "max" | "lively" | "calm" | "off" };
+
 export type FontChoice = "inter" | "system" | "serif" | "mono" | "doto" | "custom" | "file";
 
 export type Settings = {
@@ -96,8 +99,8 @@ export type Settings = {
   layout: Layout;
   /** How the player's buttons and progress bar look. */
   player: PlayerLook;
-  /** How much things move. */
-  motion: { style: "lively" | "calm" | "off" };
+  /** How much things move (`v`: which generation of defaults this came from, see readMotion). */
+  motion: Motion;
   /** How things were before a whole version ("Just my library") was picked, to go back to. */
   before: { layout: Layout; player: PlayerLook; offline: boolean } | null;
 };
@@ -147,7 +150,7 @@ export function defaults(): Settings {
     css: { custom: "", folder: null, on: true },
     layout: defaultLayout(),
     player: defaultPlayer(),
-    motion: { style: "lively" },
+    motion: { v: 2, style: "max" },
     before: null,
   };
 }
@@ -173,7 +176,7 @@ function load(): Settings {
       css: { ...d.css, ...s.css },
       layout: readLayout(s.layout),
       player: { ...d.player, ...s.player },
-      motion: { ...d.motion, ...s.motion },
+      motion: readMotion(d.motion, s.motion),
       before: s.before ? { layout: readLayout(s.before.layout), player: { ...d.player, ...s.before.player }, offline: !!s.before.offline } : null,
     };
   } catch {
@@ -188,6 +191,15 @@ export function readVis(d: VisSettings, saved?: Partial<VisSettings>, onPhone = 
   if (saved && saved.v === undefined && onPhone && v.style === "dots") v.style = "wave";
   v.v = 2;
   return v;
+}
+
+/** Max became the default after Lively had been: settings saved before then move to it once.
+ *  Calm and Off were picked on purpose and stay, and so does Lively when it's picked again. */
+export function readMotion(d: Motion, saved?: Partial<Motion>): Motion {
+  const m = { ...d, ...saved };
+  if (saved && saved.v === undefined && m.style === "lively") m.style = "max";
+  m.v = 2;
+  return m;
 }
 
 // ---- colour helpers ----
