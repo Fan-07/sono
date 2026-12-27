@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sono_core::beat::{self, BeatFinder};
 use sono_core::audio::Audio;
 use sono_core::dsp::{BandMapper, Smoother};
 use sono_core::engine::{Engine, Prepared};
@@ -203,6 +204,8 @@ pub struct AppState {
     /// Whether songs that have been played carry a hidden message, by path (with the file's
     /// modified time, so an edited file gets scanned again).
     pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
+    /// Whether the interface moves with the beat (Max animations), so beats are worth looking for.
+    pub beats: AtomicBool,
     /// What the interface needs from the ticker: see `VISUALS_*`.
     pub visuals: AtomicU8,
     /// Who gets to change the song: the newest request to start one (see `Starts`).
@@ -233,6 +236,7 @@ impl AppState {
             loading: AtomicBool::new(false),
             coming: Mutex::new(None),
             hidden: Mutex::new(HashMap::new()),
+            beats: AtomicBool::new(false),
             visuals: AtomicU8::new(VISUALS_FULL),
             starts: Starts::default(),
             advancing: AtomicBool::new(false),
@@ -912,6 +916,7 @@ pub fn spawn_ticker(app: AppHandle) {
         .spawn(move || {
             let mut mapper: Option<BandMapper> = None;
             let mut smoother = Smoother::new(BANDS);
+            let mut beats = BeatFinder::default();
             let mut last = Instant::now();
             let mut idle_frames = 0u32;
             let mut saved: Option<(Option<String>, usize, usize, bool, Repeat, bool)> = None;
@@ -992,6 +997,14 @@ pub fn spawn_ticker(app: AppHandle) {
                 } else {
                     still_since = None;
                 }
+                // Max animations: one small message a beat, never one a frame
+                if playing && st.beats.load(Ordering::Relaxed) {
+                    nap = Duration::from_millis(33);
+                    if let Some(hard) = beats.look(&engine.window(beat::WINDOW), engine.sample_rate, dt, engine.volume()) {
+                        let _ = app.emit("sono://beat", hard);
+                    }
+                }
+
                 // keep animating briefly after pausing so the bars can fall
                 idle_frames = if playing { 0 } else { idle_frames.saturating_add(1) };
                 let falling = idle_frames <= 45;
