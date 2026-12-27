@@ -48,6 +48,24 @@ export type VisSettings = {
   fps: 30 | 60;
 };
 
+/** flow: lines rise past, words light up. one: a line at a time, huge. dots: flow in the dotted
+ *  font. simple: just readable. */
+export type LyricsStyle = "flow" | "one" | "dots" | "simple";
+
+export type LyricsLook = {
+  style: LyricsStyle;
+  align: "left" | "center";
+  size: number;
+  /** null = white (or black) words with the cover's colour as their glow */
+  color: string | null;
+  /** words light up one after another instead of a line at a time */
+  words: boolean;
+  /** lines further away go out of focus */
+  blur: boolean;
+  /** fullscreen: the cover's colours drift behind the words */
+  backdrop: boolean;
+};
+
 export type FontChoice = "inter" | "system" | "serif" | "mono" | "doto" | "custom" | "file";
 
 export type Settings = {
@@ -72,6 +90,7 @@ export type Settings = {
   window: { opacity: number; blur: boolean };
   widgets: { clock: boolean; date: boolean; nowPlaying: boolean; miniVis: boolean };
   vis: VisSettings;
+  lyrics: LyricsLook;
   css: { custom: string; folder: { name: string; css: string } | null; on: boolean };
   /** Which buttons show, tab names, start page, corners (see layout.ts). */
   layout: Layout;
@@ -124,6 +143,7 @@ export function defaults(): Settings {
     window: { opacity: 1, blur: true },
     widgets: { clock: false, date: false, nowPlaying: false, miniVis: false },
     vis: { v: 2, style: phone ? "wave" : "dots", color: null, peakColor: null, rows: 18, sensitivity: 1, smoothing: 0.2, showPeaks: true, glow: false, fps: 30 },
+    lyrics: { style: "flow", align: "left", size: 1, color: null, words: true, blur: true, backdrop: true },
     css: { custom: "", folder: null, on: true },
     layout: defaultLayout(),
     player: defaultPlayer(),
@@ -149,6 +169,7 @@ function load(): Settings {
       window: { ...d.window, ...s.window },
       widgets: { ...d.widgets, ...s.widgets },
       vis: readVis(d.vis, s.vis),
+      lyrics: { ...d.lyrics, ...s.lyrics },
       css: { ...d.css, ...s.css },
       layout: readLayout(s.layout),
       player: { ...d.player, ...s.player },
@@ -353,7 +374,7 @@ class Skin {
   }
 
   get anyChanged(): boolean {
-    return (["preset", "colors", "background", "font", "window", "widgets", "vis", "css", "layout", "player", "motion"] as Section[]).some((k) => this.changed(k));
+    return (["preset", "colors", "background", "font", "window", "widgets", "vis", "lyrics", "css", "layout", "player", "motion"] as Section[]).some((k) => this.changed(k));
   }
 
   /** Change settings, then save and repaint. */
