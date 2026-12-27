@@ -164,31 +164,6 @@ object WavePaint {
     canvas.drawPath(top, p)
   }
 
-  /** One of the three hills as a strip that can slide along forever: `w` is one round of it, and
-   *  the strip is two of them. It's drawn as tall as loud music makes it. */
-  fun strip(layer: Int, w: Int, h: Int, line: Float, strength: Float, colors: CoverColors): Bitmap {
-    val out = Bitmap.createBitmap(max(w, 1) * 2, max(h, 1), Bitmap.Config.ARGB_8888)
-    val box = RectF(0f, 0f, out.width.toFloat(), h.toFloat())
-    // (whole numbers of swells per round, so the end meets the beginning)
-    val slow = intArrayOf(1, 1, 2)[layer]
-    val fast = intArrayOf(2, 3, 3)[layer]
-    val shift = floatArrayOf(0.05f, 0.4f, 0.75f)[layer]
-    val middle = floatArrayOf(0.56f, 0.44f, 0.32f)[layer]
-    val swing = floatArrayOf(0.27f, 0.23f, 0.18f)[layer]
-    val top = Path()
-    var highest = 0f
-    val steps = 320
-    // a little past both ends, so the crest isn't cut off at the edge of the picture
-    for (s in -4..steps + 4) {
-      val x = 2f * s / steps
-      val up = h * (middle + swing * (0.62 * sin(2 * PI * (slow * x + shift)) + 0.38 * sin(2 * PI * (fast * x + shift * 1.7f)))).toFloat()
-      highest = max(highest, up)
-      if (s == -4) top.moveTo(x * w, h - up) else top.lineTo(x * w, h - up)
-    }
-    hill(Canvas(out), box, top, highest, colors.waves[layer], line, strength)
-    return out
-  }
-
   private fun lighter(c: Int) = Color.rgb(
     Color.red(c) + (255 - Color.red(c)) * 2 / 5, Color.green(c) + (255 - Color.green(c)) * 2 / 5, Color.blue(c) + (255 - Color.blue(c)) * 2 / 5,
   )

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- (layerType: the words and buttons are drawn once and then moved as one picture. Drawing soft
+     shadows under tilted words again for every frame is too much for many phones.) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layerType="hardware"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"

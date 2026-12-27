@@ -6,9 +6,10 @@ package io.github.fan07.sono
 //  - Black and white: the player again, all of it in soft grays
 // All have Sono's wave. A widget can't draw by itself, so Sono hands the launcher the wave's
 // three hills as long strips, and the launcher slides them along (res/anim/widget_wave_*.xml).
-// While music plays Sono only tells it, every second or so, how tall the hills should be
-// and where the song is.
-// On the beat it also tells them to tilt: a widget can't be animated from outside, but switching
+// While music plays Sono only tells it, every 2.5 seconds, which hills should be tall and where
+// the song is. Android sends the whole widget again each time, pictures included, so the hills
+// are files of Sono's (scripts/make-widget-wave.py) and only the cover is a picture.
+// They also sway slowly: a widget can't be animated from outside, but switching
 // a view "on" or "off" can set off an animation it brought along (res/animator-v31).
 // Before Android 12 a widget couldn't round off moving things or change their height: there it's
 // one loop of the wave as a few pictures that the launcher flips through.
@@ -28,6 +29,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.io.File
@@ -63,8 +65,9 @@ object Widgets {
 
   @Volatile private var song: WidgetSong? = null
   @Volatile private var loud = Loudness.USUAL
-  /** How tall the three hills are now, eased after the music so they never jump. */
-  private val tall = floatArrayOf(0.8f, 0.8f, 0.8f)
+  /** Which of the three hills are tall now: the ones the music has more of than it usually does. */
+  private val tall = booleanArrayOf(true, true, true)
+  private val usual = floatArrayOf(0.5f, 0.4f, 0.3f)
   /** The widgets there are, and the layout each one has now. */
   private val shown = HashMap<Int, Int>()
   private val slides = Build.VERSION.SDK_INT >= 31
@@ -97,15 +100,18 @@ object Widgets {
   // together they tilt it, against each other it's straight.
   private class Pose(val sideA: Boolean, val sideB: Boolean, val nodA: Boolean, val nodB: Boolean, val room: Boolean)
   private val straight = Pose(true, true, true, true, true)
+  // While music plays it sways: from side to side, and up and down half a swing later. Each way
+  // takes two [followEvery] and eases in and out (res/animator-v31), and only one of the two
+  // turns round at a time, while the other is at its fastest. So it's always on its way
+  // somewhere, in one slow round movement, and never stops or snaps.
   private val poses = arrayOf(
-    Pose(true, false, true, true, false), // left
-    Pose(true, true, true, false, false), // up
-    Pose(false, true, true, true, false), // right
-    Pose(true, true, false, true, false), // down
+    Pose(true, false, false, true, false), // left, coming from up
+    Pose(true, false, true, false, false), // down
+    Pose(false, true, true, false, false), // right
+    Pose(false, true, false, true, false), // up
   )
   @Volatile private var pose = straight
   private var turn = 0
-  private var tiltedAt = 0L
 
   private fun lean(v: RemoteViews, p: Pose) {
     v.setBoolean(R.id.widget_side_a, "setEnabled", p.sideA)
@@ -115,26 +121,12 @@ object Widgets {
     v.setBoolean(R.id.widget_room, "setEnabled", p.room)
   }
 
-  /** A beat: tilt the other way. Not on every one of a fast song, that's restless and costs
-   *  battery. False: not this one. */
-  fun beat(ctx: Context): Boolean {
-    val t = SystemClock.elapsedRealtime()
-    if (!slides || song?.playing != true || t - tiltedAt < 700) return false
+  /** On to the next of [poses]. */
+  private fun sway(ctx: Context) {
     // (someone who turned animations off on their phone doesn't want this either)
-    if (Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return false
-    tiltedAt = t
+    val still = Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     turn = (turn + 1) % poses.size
-    pose = poses[turn]
-    worker.execute {
-      if (song?.playing != true) return@execute
-      ease(loud)
-      nudge(ctx) {
-        lean(it, pose)
-        heights(it, tall)
-        slider(it)
-      }
-    }
-    return true
+    pose = if (still) straight else poses[turn]
   }
 
   /** Straight again, and only the slider goes on. */
@@ -173,6 +165,10 @@ object Widgets {
     R.id.widget_t5, R.id.widget_t6, R.id.widget_t7, R.id.widget_t8, R.id.widget_t9,
     R.id.widget_t10, R.id.widget_t11, R.id.widget_t12, R.id.widget_t13, R.id.widget_t14,
     R.id.widget_t15, R.id.widget_t16, R.id.widget_t17, R.id.widget_t18, R.id.widget_t19,
+    R.id.widget_t20, R.id.widget_t21, R.id.widget_t22, R.id.widget_t23, R.id.widget_t24,
+    R.id.widget_t25, R.id.widget_t26, R.id.widget_t27, R.id.widget_t28, R.id.widget_t29,
+    R.id.widget_t30, R.id.widget_t31, R.id.widget_t32, R.id.widget_t33, R.id.widget_t34,
+    R.id.widget_t35, R.id.widget_t36, R.id.widget_t37, R.id.widget_t38, R.id.widget_t39,
   )
 
   private val frameIds = intArrayOf(
@@ -193,7 +189,7 @@ object Widgets {
     redraw(ctx)
   }
 
-  /** How loud the music is now, for the next loop of the wave. */
+  /** Every [followEvery] while music plays, with how loud it is: the next bit of all that moves. */
   fun follow(ctx: Context, now: Loudness) {
     loud = now
     if (!slides) {
@@ -202,32 +198,31 @@ object Widgets {
     }
     worker.execute {
       if (song?.playing != true) return@execute
-      ease(now)
-      // (a quiet part without any beat)
-      if (SystemClock.elapsedRealtime() - tiltedAt > 4_000) pose = straight
+      listen(now)
+      sway(ctx)
       nudge(ctx) {
         lean(it, pose)
-        heights(it, tall)
+        hills(it)
         slider(it)
       }
     }
   }
 
   /** How often to call [follow]. */
-  val followEvery = if (slides) 1_400L else 10_000L
+  val followEvery = if (slides) 2_400L else 10_000L
 
-  private fun ease(now: Loudness) {
+  private fun listen(now: Loudness) {
     for ((i, l) in floatArrayOf(now.low, now.mid, now.high).withIndex()) {
-      val want = 0.42f + 0.58f * l.coerceIn(0f, 1f)
-      tall[i] += (want - tall[i]).coerceIn(-0.09f, 0.09f)
+      tall[i] = l > max(usual[i], 0.2f)
+      usual[i] += (l - usual[i]) * 0.15f
     }
   }
 
   private val strips = intArrayOf(R.id.widget_s0, R.id.widget_s1, R.id.widget_s2)
   private val hills = intArrayOf(R.id.widget_l0, R.id.widget_l1, R.id.widget_l2)
 
-  private fun heights(v: RemoteViews, of: FloatArray) {
-    for (i in hills.indices) v.setFloat(hills[i], "setScaleY", of[i])
+  private fun hills(v: RemoteViews) {
+    for (i in hills.indices) v.setBoolean(hills[i], "setEnabled", tall[i])
   }
 
   fun any(ctx: Context): Boolean = Kind.values().any { ids(ctx, it.of).isNotEmpty() }
@@ -300,10 +295,10 @@ object Widgets {
     val cover = kind == Kind.COVER
     val mono = kind == Kind.MONO
     val colors = if (mono) CoverColors.SOFT else coverColors
-    val tall = !cover && h >= 136
+    val card = !cover && h >= 136
     val layout = when {
       cover -> if (s.playing && !slides) R.layout.widget_cover_moving else R.layout.widget_cover_still
-      tall -> if (s.playing && !slides) R.layout.widget_card_moving else R.layout.widget_card_still
+      card -> if (s.playing && !slides) R.layout.widget_card_moving else R.layout.widget_card_still
       else -> if (s.playing && !slides) R.layout.widget_row_moving else R.layout.widget_row_still
     }
     val v = RemoteViews(ctx.packageName, layout)
@@ -312,36 +307,39 @@ object Widgets {
     val density = ctx.resources.displayMetrics.density
 
     if (slides) {
-      // as sharp as the screen, unless that's more than Android takes
-      val part = if (cover) 0.55f else if (tall) 0.7f else 0.8f // how much of the widget they reach over (layout-v31)
-      val scale = min(density, sqrt(pictureBytes * 0.75f / (2 * 3 * 4 * w.toFloat() * h * part)))
-      val strength = if (tall) 0.95f else 0.68f
-      val wave = RemoteViews(ctx.packageName, if (s.playing) R.layout.widget_strips_moving else R.layout.widget_strips_still)
-      val high = max(1, (h * part * scale).toInt())
+      val part = if (cover) 0.55f else if (card) 0.7f else 0.8f // how much of the widget it reaches over (layout-v31)
+      val wave = RemoteViews(ctx.packageName, when {
+        cover -> if (s.playing) R.layout.widget_strips_cover_moving else R.layout.widget_strips_cover_still
+        card -> if (s.playing) R.layout.widget_strips_card_moving else R.layout.widget_strips_card_still
+        else -> if (s.playing) R.layout.widget_strips_row_moving else R.layout.widget_strips_row_still
+      })
       for (i in strips.indices) {
-        wave.setImageViewBitmap(strips[i], WavePaint.strip(i, (w * scale).toInt(), high, max(1f, 1.5f * scale), strength, colors))
+        wave.setInt(strips[i], "setColorFilter", colors.waves[i])
         wave.setFloat(hills[i], "setPivotY", h * part * density)
+        if (!s.playing) wave.setFloat(hills[i], "setScaleY", 0.3f - 0.03f * i)
       }
-      heights(wave, if (s.playing) this.tall else floatArrayOf(0.3f, 0.27f, 0.24f))
       // Going in is what starts it sliding. "Stable" with the same number means the launcher
       // keeps the one it has when there's news, so it slides on instead of starting over.
       v.removeAllViews(R.id.widget_wave)
       v.addStableView(R.id.widget_wave, wave, if (s.playing) 1 else 2)
-    } else flipbook(v, s, colors, loud, tall, w, h, density)
+      if (s.playing) hills(v)
+    } else flipbook(v, s, colors, loud, card, w, h, density)
 
     if (cover) {
       val k = min(min(density, 900f / max(w, h)), sqrt(pictureBytes * 0.2f / (w.toFloat() * h * 4)))
       v.setImageViewBitmap(R.id.widget_back, WavePaint.rounded(s.cover, colors, (w * k).toInt(), (h * k).toInt(), CORNER * k, true))
     } else {
       if (mono) v.setImageViewResource(R.id.widget_back, R.drawable.widget_card_mono) else v.setInt(R.id.widget_back, "setColorFilter", colors.back)
-      val dp = if (tall) 60 else 40
+      val dp = if (card) 60 else 40
       val k = min(density, sqrt(pictureBytes * 0.2f / 4) / dp)
-      val small = WavePaint.rounded(s.cover, colors, (dp * k).toInt(), (dp * k).toInt(), (if (tall) 12 else 10) * k, false)
+      val small = WavePaint.rounded(s.cover, colors, (dp * k).toInt(), (dp * k).toInt(), (if (card) 12 else 10) * k, false)
       v.setImageViewBitmap(R.id.widget_cover, if (mono) WavePaint.faded(small) else small)
       // not enough room for a name and three buttons: keep the name
-      if (!tall) for (b in intArrayOf(R.id.widget_prev, R.id.widget_next)) v.setViewVisibility(b, if (w < 250) View.GONE else View.VISIBLE)
+      if (!card) for (b in intArrayOf(R.id.widget_prev, R.id.widget_next)) v.setViewVisibility(b, if (w < 250) View.GONE else View.VISIBLE)
       // (a slider needs some height too, and a song that has a length)
-      v.setViewVisibility(R.id.widget_slider, if (h < (if (tall) 160 else 64)) View.GONE else View.VISIBLE)
+      v.setViewVisibility(R.id.widget_slider, if (h < (if (card) 160 else 64)) View.GONE else View.VISIBLE)
+      // as much of the space that's left as it can have, to be easy to hit
+      if (slides) v.setViewLayoutHeight(R.id.widget_slider, (h - (if (card) 136 else 44)).coerceIn(20, 36).toFloat(), TypedValue.COMPLEX_UNIT_DIP)
       slider(v)
       for ((i, spot) in spots.withIndex()) v.setOnClickPendingIntent(spot, seek(ctx, i))
     }
@@ -386,7 +384,7 @@ object Widgets {
    *  press them on, so they open Sono, which starts playing. */
   private fun button(ctx: Context, action: String, code: Int): PendingIntent {
     if (NowPlaying.channel == null) return open(ctx, ACTION_PLAY)
-    val i = Intent(ctx, WidgetButtons::class.java).setAction(action)
+    val i = Intent(ctx, WidgetButtons::class.java).setAction(action).addFlags(Intent.FLAG_RECEIVER_FOREGROUND) // (or Android may take its time)
     return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
@@ -394,7 +392,7 @@ object Widgets {
     if (NowPlaying.channel == null) return open(ctx, ACTION_PLAY)
     // (the first one is the very start, the others the middle of where they are)
     val to = if (spot == 0) 0f else (spot + 0.5f) / spots.size
-    val i = Intent(ctx, WidgetButtons::class.java).setAction(NowPlaying.ACTION_SEEK).putExtra("to", to)
+    val i = Intent(ctx, WidgetButtons::class.java).setAction(NowPlaying.ACTION_SEEK).putExtra("to", to).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
     return PendingIntent.getBroadcast(ctx, 100 + spot, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
