@@ -305,7 +305,9 @@ jobs:
   # sure Sono's code keeps building for it, so the iPhone app is a small step later.
   ios:
     name: iPhone (code check)
-    runs-on: macos-latest
+    # (an Intel Mac, like the Mac app's: GitHub often has no Apple Silicon one free for hours,
+    # and what this checks is the same on either)
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
