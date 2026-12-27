@@ -93,8 +93,9 @@ export const api = {
   toggle: () => invoke<Status>("toggle"),
   next: () => invoke<Status>("next"),
   prev: () => invoke<Status>("prev"),
-  /** 2 = the visualizer is on screen, 1 = only a progress bar, 0 = window hidden. */
+  /** Whether to send "sono://beat" for each beat (Max animations). */
   setBeats: (on: boolean) => invoke<void>("set_beats", { on }),
+  /** 2 = the visualizer is on screen, 1 = only a progress bar, 0 = window hidden. */
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   lyricsGet: (track: QItem) => invoke<Lyrics | null>("lyrics_get", { track }),
