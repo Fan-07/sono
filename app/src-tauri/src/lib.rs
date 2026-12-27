@@ -104,6 +104,7 @@ pub fn run() {
             commands::prev,
             commands::seek,
             commands::set_visuals,
+            commands::set_beats,
             commands::set_volume,
             blend::set_blend,
             similar::set_similar,
