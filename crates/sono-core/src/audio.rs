@@ -213,6 +213,74 @@ pub fn decode_source(src: Box<dyn MediaSource>, ext: Option<&str>, name: &str, m
     Ok((rate, channels))
 }
 
+/// A long song being decoded a packet at a time, which can be jumped in.
+pub struct Reader {
+    format: Box<dyn symphonia::core::formats::FormatReader>,
+    decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
+    track: u32,
+    base: Option<symphonia::core::units::TimeBase>,
+    /// Its length in seconds, when the file says.
+    pub duration: Option<f64>,
+}
+
+impl Reader {
+    pub fn open(src: Box<dyn MediaSource>, ext: Option<&str>) -> Result<Reader, String> {
+        let mut hint = Hint::new();
+        if let Some(ext) = ext {
+            hint.with_extension(ext);
+        }
+        let why = |e: SymError| e.to_string();
+        let mss = MediaSourceStream::new(src, Default::default());
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).map_err(why)?;
+        let t = format.default_track(TrackType::Audio).ok_or("no audio track")?;
+        let params = t.codec_params.as_ref().and_then(|p| p.audio()).ok_or("no audio codec parameters")?;
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(why)?;
+        let duration = params.sample_rate.zip(t.num_frames).map(|(r, n)| n as f64 / r as f64).filter(|d| *d > 0.0);
+        Ok(Reader { track: t.id, base: t.time_base, duration, decoder, format })
+    }
+
+    /// The next bit of sound, into `out` (interleaved), with its rate and channels. `None` at
+    /// the end.
+    pub fn next(&mut self, out: &mut Vec<f32>) -> Result<Option<(u32, usize)>, String> {
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) | Err(SymError::ResetRequired) => return Ok(None),
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+                Err(e) => return Err(e.to_string()),
+            };
+            if packet.track_id != self.track {
+                continue;
+            }
+            match self.decoder.decode(&packet) {
+                Ok(buf) => {
+                    let (rate, ch) = (buf.spec().rate(), buf.spec().channels().count());
+                    if buf.frames() == 0 || ch == 0 || rate == 0 {
+                        continue;
+                    }
+                    out.resize(buf.samples_interleaved(), 0.0);
+                    buf.copy_to_slice_interleaved(&mut *out);
+                    return Ok(Some((rate, ch)));
+                }
+                Err(SymError::DecodeError(_)) => {} // skip a corrupt frame, keep going
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+
+    /// Go to about `secs`; where it really carries on comes back.
+    pub fn seek(&mut self, secs: f64) -> Result<f64, String> {
+        use symphonia::core::formats::{SeekMode, SeekTo};
+        use symphonia::core::units::Time;
+        let time = Time::try_from_secs_f64(secs.max(0.0)).ok_or("no such time")?;
+        // (coarse: an exact one reads through everything before it, which online means
+        // downloading it all)
+        let to = self.format.seek(SeekMode::Coarse, SeekTo::Time { time, track_id: Some(self.track) }).map_err(|e| e.to_string())?;
+        self.decoder.reset();
+        Ok(self.base.and_then(|b| b.calc_time(to.actual_ts)).map_or(secs, |t| t.as_secs_f64()))
+    }
+}
+
 /// Resampling a little at a time, for audio that arrives in pieces (same quality as
 /// `resample`). Pieces in, pieces out; `finish` once the input ends.
 pub struct Rechunk {

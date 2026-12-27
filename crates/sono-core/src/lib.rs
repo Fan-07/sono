@@ -34,6 +34,7 @@ pub enum Error {
 pub mod engine;
 pub mod known;
 pub mod library;
+pub mod long;
 pub mod online;
 pub mod catalog;
 pub mod sources;
