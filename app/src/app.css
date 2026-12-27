@@ -166,7 +166,11 @@ input, textarea {
   transition: background 160ms var(--ease), color 160ms var(--ease), transform var(--spring-time) var(--spring);
 }
 .icon-btn:active { transform: scale(0.84); transition-duration: 90ms; }
-.icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+/* only where there's a mouse: on a touch screen "hover" sticks after a tap, and a button that was
+   just switched off would still look on */
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+}
 .icon-btn.on { color: var(--ink); background: var(--surface-3); }
 .icon-btn.tonal { background: var(--surface-3); color: var(--ink); }
 
