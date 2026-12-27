@@ -252,10 +252,10 @@ h1 {
 @keyframes rise-in { from { opacity: 0; transform: translateY(var(--from-y, 24px)); } }
 @keyframes sheet-in { from { transform: translateY(100%); } }
 
-/* covers in a grid land one after another */
-.stagger > * { animation: tile-in var(--spring-time) var(--spring) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
+/* covers in a grid land one after another (the first ones: the rest are below the screen) */
+.stagger > :nth-child(-n + 40) { animation: tile-in var(--spring-time) var(--spring) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(22px) scale(0.94); } }
-:root[data-motion="calm"] .stagger > * { animation-delay: 0s; }
+:root[data-motion="calm"] .stagger > :nth-child(-n + 40) { animation-delay: 0s; }
 
 /* Themes → Animations → Max: a bouncier spring, and things never quite sit still: names and the
    player float, buttons breathe. Uses `translate` and `scale` rather than `transform`, which
