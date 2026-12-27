@@ -40,7 +40,7 @@ All of this is in **Themes**, and it happens the moment you tap it.
 - **Buttons and tabs**: every button has a label. Tap a label and the button is gone, tap again and it's back. Took away Themes itself? **Settings → Bring it back**. (There's always one way left into Settings, so you can't lock yourself out.)
 - **Open Sono on** picks the first screen, **Rename the tabs** calls them whatever you like, and there are sliders for cover size and rounded corners. **Page edges → Smooth** makes the page and the bars one colour.
 - **Player**: Sono's buttons, Spotify-like ones or wide ones, a wiggly or straight progress bar, and the visualizer or the album cover as the big picture.
-- **Animations**: lively, calm or off.
+- **Animations**: max (names and the player float, buttons breathe), lively, calm or off. If your computer or phone is set to reduce motion, Sono keeps still whatever you pick here.
 
 ## Online music, lyrics and imported playlists
 

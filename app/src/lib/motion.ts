@@ -12,7 +12,8 @@ export function springEase(t: number): number {
   return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
 }
 
-/** How much things should move right now: 1 lively, 0.5 calm, 0 not at all. */
+/** How much things should move right now: 1 lively or max, 0.5 calm, 0 not at all. (What max adds
+ *  on top, things floating while nothing happens, is all in app.css.) */
 export function moving(): 0 | 0.5 | 1 {
   if (typeof document === "undefined") return 1;
   const m = document.documentElement.dataset.motion;
