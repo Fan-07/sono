@@ -468,7 +468,7 @@ fn mark_mine(st: &AppState, tracks: &mut [WebTrack]) {
     }
 }
 
-fn local_qitem(t: library::Track) -> QItem {
+pub(crate) fn local_qitem(t: library::Track) -> QItem {
     QItem { id: t.id, path: t.path, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration: t.duration, url: None, art: None }
 }
 
@@ -485,6 +485,18 @@ fn play_item(st: &AppState, web: &WebState, t: &WebTrack) -> QItem {
         Some(full) => web_qitem(web, &full),
         None => web_qitem(web, t),
     }
+}
+
+/// A song Sono picked by itself, as something that can play: your own file of it, or its full
+/// copy (looked for now if need be). `None`: there isn't one.
+pub(crate) fn ready_to_play(app: &AppHandle, t: &WebTrack) -> Option<QItem> {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let item = play_item(&st, &web, t);
+    if item.url.is_none() || item.id != t.id {
+        return Some(item);
+    }
+    let keys = web.keys.lock().unwrap().clone();
+    full_version(&web, t, &keys).map(|full| web_qitem(&web, &full))
 }
 
 /// Whether there's a copy of this song here. A song that began as a preview is saved as the

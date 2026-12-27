@@ -48,6 +48,8 @@ pub struct Queue {
     pub at: usize,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// The songs Sono added by itself because they go with what was playing (see `similar`).
+    pub similar: Vec<String>,
 }
 
 impl Queue {
@@ -99,10 +101,13 @@ impl Queue {
         }
     }
 
-    /// Put tracks right after the current one ("Play next"), or at the very end.
+    /// Put tracks right after the current one ("Play next"), or at the end of what was picked:
+    /// before any similar songs Sono lined up after that.
     pub fn add(&mut self, new: Vec<QItem>, next: bool) {
         let first = self.items.len();
         let ids = first..first + new.len();
+        // (picked by hand now, even if Sono had chosen it before)
+        self.similar.retain(|id| !new.iter().any(|n| n.id == *id));
         self.items.extend(new);
         if first == 0 {
             self.order = ids.collect();
@@ -111,7 +116,8 @@ impl Queue {
             let at = (self.at + 1).min(self.order.len());
             self.order.splice(at..at, ids);
         } else {
-            self.order.extend(ids);
+            let at = self.similar_from().map_or(self.order.len(), |i| self.at + 1 + i);
+            self.order.splice(at..at, ids);
         }
     }
 
@@ -277,6 +283,8 @@ pub struct Status {
     pub count: usize,
     pub loading: bool,
     pub up_next: Vec<QItem>,
+    /// Where in `up_next` the songs Sono chose begin, if it chose any.
+    pub similar_from: Option<usize>,
     /// Set when the playing song carries a hidden message.
     pub hidden: Option<Hidden>,
 }
@@ -342,6 +350,7 @@ pub fn status(st: &AppState) -> Status {
         count: q.items.len(),
         loading: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_buffering()),
         up_next: q.order.iter().skip(q.at + 1).take(30).filter_map(|&i| q.items.get(i).cloned()).collect(),
+        similar_from: q.similar_from(),
         hidden: q.current().and_then(|i| st.hidden.lock().unwrap().get(&i.path).and_then(|(_, h)| *h)),
     }
 }
@@ -512,6 +521,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 }
                 spawn_scan(app, path);
                 crate::web::prefetch_next(app);
+                crate::similar::top_up(app);
                 if offline_skips > 0 {
                     let _ = app.emit("sono://toast", offline_skipped(offline_skips));
                 }
@@ -584,8 +594,8 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
 /// The song ran out: start the next one on a thread of its own, since an online song may
 /// have to be fetched first and the visualizer, the progress bar and the session saves
 /// mustn't stop meanwhile. If nothing can play, stop instead of trying again ten times a
-/// second.
-fn advance(app: &AppHandle, at: usize) {
+/// second. `None`: the queue is through, and a similar song is still being looked for.
+fn advance(app: &AppHandle, at: Option<usize>) {
     let st = app.state::<AppState>();
     if st.advancing.swap(true, Ordering::SeqCst) {
         return;
@@ -594,6 +604,26 @@ fn advance(app: &AppHandle, at: usize) {
     let spawned = std::thread::Builder::new().name("sono-advance".into()).spawn(move || {
         let app = worker;
         let st = app.state::<AppState>();
+        let at = match at {
+            Some(at) => at,
+            None => {
+                let ticket = st.starts.latest();
+                if crate::similar::wait_for_one(&app, ticket) && st.starts.is_current(ticket) {
+                    st.queue.lock().unwrap().at + 1
+                } else {
+                    // nothing goes with it: stop at the end (unless another song was picked)
+                    st.starts.if_current(ticket, || {
+                        if let Some(engine) = st.engine_if_open() {
+                            engine.seek_to(0.0);
+                            engine.pause();
+                        }
+                    });
+                    st.advancing.store(false, Ordering::SeqCst);
+                    let _ = app.emit("sono://status", status(&st));
+                    return;
+                }
+            }
+        };
         if let Err(e) = start(&app, at) {
             if let Some(engine) = st.engine_if_open()
                 && engine.is_finished()
@@ -775,7 +805,8 @@ pub fn spawn_ticker(app: AppHandle) {
                             engine.seek_to(0.0);
                             engine.play();
                         }
-                        Some(i) => advance(&app, i),
+                        Some(i) => advance(&app, Some(i)),
+                        None if crate::similar::carries_on(&st.queue.lock().unwrap()) => advance(&app, None),
                         None => {
                             engine.seek_to(0.0);
                             engine.pause();
