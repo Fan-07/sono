@@ -53,6 +53,15 @@ The function on the server is one line that loads `index.ts` from this repositor
 commit, so what runs is always something that's in here. To update it, push, then deploy that
 line with the new commit.
 
+## Suggestions, playlists and long mixes
+
+These come from YouTube Music and are asked for apart from the songs, so a slow answer holds
+nothing up: `web_complete` (what's being typed), `web_extras` (playlists, and long mixes when
+the search asks for something long, see `ytm::wants_mix`) and `web_playlist` (a playlist's
+song names). Turning YouTube Music off in Discover's sources turns them off too. A long mix is
+a `WebTrack` with source `youtube` and no `stream`: it never goes in the queue, and
+`web.watch` decides what a tap does.
+
 ## Search ranking
 
 For every search Sono asks the catalog and the free libraries at once, then:
@@ -68,6 +77,9 @@ For every search Sono asks the catalog and the free libraries at once, then:
 3. **Groups**, like Spotify: songs whose name matches the search in full come first,
    then other versions of them (remix, cover, live, acoustic, sped up, instrumental…,
    unless the search asks for that), then songs that only partly match.
+   A longer search is often a line of the lyrics, which no title matches. So when both Deezer
+   and YouTube Music put the same song first, or YouTube Music does and no title fits (or the
+   search is 8 words or more), that song goes on top (`search::by_its_words`).
 4. **Top result** (`search::meant`): an artist named exactly wins, and a catalog artist with
    fans beats a same-named library account (the two merge into one, wearing the real
    identity). A famous artist is also found with a typo or two ("kayne west"), run together
