@@ -930,7 +930,7 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
                 // previews a full free copy has turned up for since play that copy
                 for t in tracks.iter_mut() {
                     if let Some(full) = web.full_copy(t) {
-                        *t = full;
+                        *t = WebTrack { firsts: t.firsts, ..full };
                     }
                     t.missing = no_free_copy(&web, t);
                 }
@@ -961,7 +961,9 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
             return Ok(());
         }
         let near = web.search_cache.lock().unwrap().nearest(&scope, &q);
-        let (near_tracks, near_artists) = near.unwrap_or_default();
+        let (mut near_tracks, near_artists) = near.unwrap_or_default();
+        // (what came first for that search says nothing about this one)
+        near_tracks.iter_mut().for_each(|t| t.firsts = 0);
         emit(near_tracks, &near_artists, vec!["…".into()], Vec::new(), false, false, true);
         let p = online::search_live(&query, &sources, &keys, |p| {
             if !current() {
@@ -1164,6 +1166,62 @@ pub async fn web_albums(app: AppHandle, query: String) -> Res<Vec<search::AlbumH
         }
         drop((seen, names));
         Ok(found)
+    })
+    .await
+}
+
+/// What someone still typing probably means to search for.
+#[tauri::command]
+pub async fn web_complete(input: String) -> Res<Vec<String>> {
+    blocking(move || sono_core::ytm::suggestions(input.trim()).map_err(fail)).await
+}
+
+/// What a search finds besides songs, artists and albums. Kept out of the songs: nothing
+/// here can go in the queue.
+#[derive(Serialize, Default)]
+pub struct Extras {
+    pub playlists: Vec<sono_core::ytm::PlaylistHit>,
+    /// Long videos (source "youtube", no `stream`), only for a search that wants something long.
+    pub mixes: Vec<WebTrack>,
+}
+
+#[tauri::command]
+pub async fn web_extras(app: AppHandle, query: String) -> Res<Extras> {
+    blocking(move || {
+        // one of them failing leaves the other
+        let (playlists, mixes) = std::thread::scope(|s| {
+            let lists = s.spawn(|| sono_core::ytm::search_playlists(&query, 20).unwrap_or_default());
+            let mixes = if sono_core::ytm::wants_mix(&query) { sono_core::ytm::search_mixes(&query, 12).unwrap_or_default() } else { Vec::new() };
+            (lists.join().unwrap_or_default(), mixes)
+        });
+        remember_art_of(&app, &mixes);
+        let web = app.state::<WebState>();
+        let mut seen = web.seen_art.lock().unwrap();
+        for p in &playlists {
+            if let Some(art) = &p.art {
+                seen.insert(format!("ytlist:{}", p.id), art.clone());
+            }
+        }
+        drop(seen);
+        Ok(Extras { playlists, mixes })
+    })
+    .await
+}
+
+/// One song in a public playlist: only its name. Saving the playlist (`playlist_import`)
+/// is what looks its songs up.
+#[derive(Serialize)]
+pub struct ListedSong {
+    pub title: String,
+    pub artist: String,
+    pub duration: f64,
+}
+
+#[tauri::command]
+pub async fn web_playlist(app: AppHandle, id: String) -> Res<Vec<ListedSong>> {
+    blocking(move || {
+        let (_, _, songs) = sono_core::ytm::playlist_names(&id).map_err(|e| crate::connection::explain(&app, e))?;
+        Ok(songs.into_iter().map(|w| ListedSong { title: w.title, artist: w.artist, duration: w.duration }).collect())
     })
     .await
 }
