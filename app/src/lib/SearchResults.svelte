@@ -14,7 +14,7 @@
 
   let { u }: { u: SearchUpdate } = $props();
   // back closes an artist's or album's page before it leaves the search
-  closeOnBack(() => !!search.page, () => (search.page = null));
+  closeOnBack(() => !!search.page, () => search.closePage());
   const r = $derived(u.results);
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
@@ -53,14 +53,14 @@
 {#if search.page}
   {@const p = search.page}
   <div class="page">
-    <button class="btn tonal small back" onclick={() => (search.page = null)}><Icon name="back" size={16} />Results</button>
+    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : "Results"}</button>
     {#if p.kind === "artist"}
       <div class="hero">
         <Cover id={artistArtId(p.artist)} name={p.artist.name} size="132px" radius="50%" />
         <div>
           <p class="kicker">Artist</p>
           <h2 class="big">{p.artist.name}</h2>
-          <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} songs` : ""}</p>
+          <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
@@ -71,6 +71,9 @@
         <div class="loading"><span class="spin"></span>Getting {p.artist.name}'s songs…</div>
       {:else if !p.tracks.length}
         <p class="muted pad">{p.failed ? "Couldn't reach the music libraries just now." : "No free songs of theirs turned up."}</p>
+        {#if app.library.tracks.some((t) => t.artist.toLowerCase().includes(p.artist.name.toLowerCase()))}
+          <button class="btn tonal own" onclick={() => search.inLibrary(p.artist.name)}><Icon name="library" size={18} />Their songs in your library</button>
+        {/if}
       {:else}
         <h3>Popular</h3>
         <div class="list">
@@ -324,14 +327,14 @@
   .page { display: flex; flex-direction: column; }
   .back { align-self: flex-start; margin: 0 6px 16px; }
   .hero { display: flex; align-items: center; gap: 22px; margin: 0 6px 10px; }
-  .hero .btn { margin-top: 10px; }
-  .hero .btn + .btn { margin-left: 6px; }
+  .hero .btn { margin: 10px 6px 0 0; }
   .batch { margin: 0 6px 14px; color: var(--ink-2); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
   .bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
   .fill { height: 100%; background: var(--ink); transition: width 200ms var(--ease); }
   .kicker { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }
+  .own { align-self: flex-start; margin: 0 6px; }
   .hero p.muted { margin: 0; }
   .from { margin: 18px 0 0; font-size: 12.5px; }
   .from .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }

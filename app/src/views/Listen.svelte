@@ -17,6 +17,8 @@
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import * as sp from "../lib/speed";
+  import { search } from "../lib/search.svelte";
+  import { artistNames, isKnown } from "../lib/artists";
   import { closeOnBack } from "../lib/back.svelte";
   import { buzz, phone } from "../lib/platform";
   import { swipe } from "../lib/swipe";
@@ -123,7 +125,7 @@
       {#if skin.s.player.stage !== "cover" || words.on}<Cover id={t.album_id} size="72px" radius="18px" />{/if}
       <div class="meta">
         <h1 class="title" class:long={t.title.length > 26} class:longer={t.title.length > 52}>{t.title}</h1>
-        <div class="by"><span>{t.artist}</span>{#if t.album}<span class="alb">{t.album}</span>{/if}</div>
+        <div class="by"><span>{#each artistNames(t.artist) as a, i (i)}{a.before}{#if isKnown(a.name)}<button class="who" onclick={() => search.artistOf(a.name)} title="More by {a.name}">{a.name}</button>{:else}{a.name}{/if}{/each}</span>{#if t.album}<span class="alb">{t.album}</span>{/if}</div>
       </div>
       </div>
       {/key}
@@ -238,8 +240,13 @@
   }
   /* artist · album. When the album goes on a line of its own, its dot is cut off with the
      overhang instead of starting the line */
-  .by { color: var(--ink-2); margin-top: 6px; font-size: 15px; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; margin-left: -24px; overflow: hidden; clip-path: inset(0 0 0 24px); }
+  .by { color: var(--ink-2); margin: -4px 0 -10px; padding-block: 10px; font-size: 15px; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; margin-left: -24px; overflow: hidden; clip-path: inset(0 0 0 24px); }
   .by > span { position: relative; padding-left: 24px; min-width: 0; }
+  /* reads like text, taps like a button: the finger gets more room than the letters take */
+  .who { display: inline; position: relative; font: inherit; color: inherit; text-align: left; overflow-wrap: anywhere; border-radius: 4px; }
+  .who::after { content: ""; position: absolute; inset: -10px -4px; }
+  @media (hover: hover) { .who:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
+  .who:active { color: var(--ink); }
   .alb::before { content: ""; position: absolute; left: 10px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
 
   .idle { padding: 0 8px 24px; max-width: 520px; }
@@ -348,7 +355,7 @@
     .title, .title.long { font-size: 20px; }
     .title.longer { font-size: 16px; }
     .stage.bleed { margin: 0 0 0 -20px; -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); }
-    .by { font-size: 13px; margin-top: 2px; }
+    .by { font-size: 13px; margin-top: -8px; }
   }
   /* phones: swipe the song sideways to skip; it springs back when let go */
   .now { transition: translate var(--spring-time) var(--spring); }

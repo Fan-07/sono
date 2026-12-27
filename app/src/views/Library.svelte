@@ -27,7 +27,8 @@
   let dlFilter = $state<"all" | "songs" | "albums" | "playlists">("all");
   let downloads = $state<DownloadsView>({ songs: [], albums: [], playlists: [], music_dir: "" });
   let newOfflinePl = $state<Playlist | null>(null);
-  let query = $state("");
+  let query = $state(app.librarySearch);
+  app.librarySearch = "";
   let album = $state<Album | null>(null);
   closeOnBack(() => !!album, () => closeAlbum());
 
