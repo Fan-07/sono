@@ -8,6 +8,8 @@ package io.github.fan07.sono
 // three hills as long strips, and the launcher slides them along (res/anim/widget_wave_*.xml).
 // While music plays Sono only tells it, every second or so, how tall the hills should be
 // and where the song is.
+// On the beat it also tells them to tilt: a widget can't be animated from outside, but switching
+// a view "on" or "off" can set off an animation it brought along (res/animator-v31).
 // Before Android 12 a widget couldn't round off moving things or change their height: there it's
 // one loop of the wave as a few pictures that the launcher flips through.
 
@@ -24,6 +26,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -90,8 +93,63 @@ object Widgets {
 
   private fun slider(v: RemoteViews) = v.setProgressBar(R.id.widget_progress, 1000, (played() * 1000).toInt(), false)
 
+  // How a widget leans. Every direction is two halves, each switched to one side or the other:
+  // together they tilt it, against each other it's straight.
+  private class Pose(val sideA: Boolean, val sideB: Boolean, val nodA: Boolean, val nodB: Boolean, val room: Boolean)
+  private val straight = Pose(true, true, true, true, true)
+  private val poses = arrayOf(
+    Pose(true, false, true, true, false), // left
+    Pose(true, true, true, false, false), // up
+    Pose(false, true, true, true, false), // right
+    Pose(true, true, false, true, false), // down
+  )
+  @Volatile private var pose = straight
+  private var turn = 0
+  private var tiltedAt = 0L
+
+  private fun lean(v: RemoteViews, p: Pose) {
+    v.setBoolean(R.id.widget_side_a, "setEnabled", p.sideA)
+    v.setBoolean(R.id.widget_side_b, "setEnabled", p.sideB)
+    v.setBoolean(R.id.widget_nod_a, "setEnabled", p.nodA)
+    v.setBoolean(R.id.widget_nod_b, "setEnabled", p.nodB)
+    v.setBoolean(R.id.widget_room, "setEnabled", p.room)
+  }
+
+  /** A beat: tilt the other way. Not on every one of a fast song, that's restless and costs
+   *  battery. False: not this one. */
+  fun beat(ctx: Context): Boolean {
+    val t = SystemClock.elapsedRealtime()
+    if (!slides || song?.playing != true || t - tiltedAt < 700) return false
+    // (someone who turned animations off on their phone doesn't want this either)
+    if (Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return false
+    tiltedAt = t
+    turn = (turn + 1) % poses.size
+    pose = poses[turn]
+    worker.execute {
+      if (song?.playing != true) return@execute
+      ease(loud)
+      nudge(ctx) {
+        lean(it, pose)
+        heights(it, tall)
+        slider(it)
+      }
+    }
+    return true
+  }
+
+  /** Straight again, and only the slider goes on. */
+  fun calm(ctx: Context) {
+    pose = straight
+    slide(ctx)
+  }
+
   /** Moves only the slider. */
-  fun slide(ctx: Context) = worker.execute { nudge(ctx) { slider(it) } }
+  fun slide(ctx: Context) = worker.execute {
+    nudge(ctx) {
+      slider(it)
+      if (slides) lean(it, pose)
+    }
+  }
 
   /** Changes something small on every widget, and leaves the rest as it is. */
   private fun nudge(ctx: Context, change: (RemoteViews) -> Unit) {
@@ -145,7 +203,10 @@ object Widgets {
     worker.execute {
       if (song?.playing != true) return@execute
       ease(now)
+      // (a quiet part without any beat)
+      if (SystemClock.elapsedRealtime() - tiltedAt > 4_000) pose = straight
       nudge(ctx) {
+        lean(it, pose)
         heights(it, tall)
         slider(it)
       }
@@ -246,6 +307,8 @@ object Widgets {
       else -> if (s.playing && !slides) R.layout.widget_row_moving else R.layout.widget_row_still
     }
     val v = RemoteViews(ctx.packageName, layout)
+    if (!s.playing) pose = straight
+    if (slides) lean(v, pose)
     val density = ctx.resources.displayMetrics.density
 
     if (slides) {

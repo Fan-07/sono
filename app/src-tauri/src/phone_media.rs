@@ -256,8 +256,23 @@ fn run(app: &AppHandle) {
     let mut art: Option<PathBuf> = None;
     let mut ticks = 0u32;
     let mut ear = Ear::default();
+    let mut foot = Foot::default();
+    // somebody could be looking at the widgets or Android's player: only then it's worth
+    // listening closely enough to tap along
+    let mut watched = false;
     loop {
-        std::thread::sleep(Duration::from_millis(500));
+        if watched && shown.playing {
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(50));
+                let st = app.state::<AppState>();
+                let Some(engine) = st.engine_if_open() else { continue };
+                if foot.taps(&engine.window(4096), engine.sample_rate) {
+                    send_beat(app);
+                }
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(500));
+        }
         ticks = ticks.wrapping_add(1);
         let st = app.state::<AppState>();
         if st.engine_if_open().is_none() {
@@ -297,7 +312,7 @@ fn run(app: &AppHandle) {
             && let Some(engine) = st.engine_if_open()
         {
             let wave = ear.hear(&engine.window(4096), engine.sample_rate);
-            send_wave(app, wave);
+            watched = send_wave(app, wave);
         }
     }
 }
@@ -342,11 +357,65 @@ impl Ear {
     }
 }
 
+/// Taps along: hears the hits in the music, a drum or a strummed chord.
+#[derive(Default)]
+struct Foot {
+    /// How strong the bass and everything together usually are, and were just now.
+    usual: [f32; 2],
+    before: [f32; 2],
+    /// Listens since the last hit.
+    since: u32,
+}
+
+impl Foot {
+    /// Call it every 50 ms with the newest bit of music. True: that was a hit.
+    fn taps(&mut self, samples: &[f32], rate: u32) -> bool {
+        // everything below about 150 Hz (the first part only gets the filter going)
+        let k = 1.0 - (-std::f32::consts::TAU * 150.0 / rate as f32).exp();
+        let (mut a, mut b) = (0.0f32, 0.0f32);
+        let newest = samples.len().saturating_sub((rate / 20) as usize);
+        let mut sums = [0.0f32; 2];
+        for (i, s) in samples.iter().enumerate() {
+            a += (s - a) * k;
+            b += (a - b) * k;
+            if i >= newest {
+                sums[0] += b * b;
+                sums[1] += s * s;
+            }
+        }
+        let n = (samples.len() - newest).max(1) as f32;
+        let now = sums.map(|s| (s / n).sqrt());
+        let mut hit = false;
+        for (i, &e) in now.iter().enumerate() {
+            hit |= e > 0.01 && e > self.usual[i] * 1.3 && e > self.before[i] * 1.12;
+            self.usual[i] += (e - self.usual[i]) * 0.05;
+        }
+        self.before = now;
+        self.since += 1;
+        // (one drum isn't two beats)
+        let hit = hit && self.since >= 5;
+        if hit {
+            self.since = 0;
+        }
+        hit
+    }
+}
+
+/// True: somebody could be looking at it.
 #[allow(unused_variables)]
-fn send_wave(app: &AppHandle, wave: Wave) {
+fn send_wave(app: &AppHandle, wave: Wave) -> bool {
     #[cfg(target_os = "android")]
     if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
-        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("wave", wave);
+        return phone.0.run_mobile_plugin::<Answer>("wave", wave).is_ok_and(|a| a.on);
+    }
+    false
+}
+
+#[allow(unused_variables)]
+fn send_beat(app: &AppHandle) {
+    #[cfg(target_os = "android")]
+    if let Some(phone) = app.try_state::<Phone<tauri::Wry>>() {
+        let _ = phone.0.run_mobile_plugin::<serde_json::Value>("beat", ());
     }
 }
 
@@ -410,6 +479,28 @@ mod tests {
         assert!(needs_update(&playing(10.0), &NowPlaying { playing: false, ..playing(10.0) }, 3));
         assert!(needs_update(&playing(10.0), &NowPlaying { title: Some("b".into()), ..playing(10.5) }, 3));
         assert!(needs_update(&playing(10.0), &NowPlaying::default(), 3));
+    }
+
+    /// How often it taps in ten seconds of `song`.
+    fn taps(song: impl Fn(f32) -> f32) -> usize {
+        let samples: Vec<f32> = (0..44100 * 10).map(|i| song(i as f32 / 44100.0)).collect();
+        let mut foot = Foot::default();
+        (4096..samples.len()).step_by(2205).filter(|&end| foot.taps(&samples[end - 4096..end], 44100)).count()
+    }
+
+    #[test]
+    fn it_taps_along_with_the_drum() {
+        use std::f32::consts::TAU;
+        let kick = |t: f32, every: f32| 0.6 * (-(t % every) * 14.0).exp() * (TAU * 60.0 * t).sin();
+        let band = |t: f32| 0.12 * (TAU * 220.0 * t).sin() + 0.08 * (TAU * 331.0 * t).sin();
+        // 120 and 75 beats a minute, with something playing over it
+        let fast = taps(|t| kick(t, 0.5) + band(t));
+        assert!((18..=21).contains(&fast), "{fast}");
+        let slow = taps(|t| kick(t, 0.8) + band(t));
+        assert!((11..=14).contains(&slow), "{slow}");
+        // one long note, and nothing at all
+        assert!(taps(band) <= 1);
+        assert_eq!(taps(|_| 0.0), 0);
     }
 
     #[test]

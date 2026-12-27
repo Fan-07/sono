@@ -204,11 +204,19 @@ object WavePaint {
     return out
   }
 
-  /** The cover with the wave over its lower part, for Android's own player. */
-  fun onCover(background: Bitmap, colors: CoverColors, loud: Loudness, at: Float): Bitmap {
+  /** The cover with the wave over its lower part, for Android's own player. `lean` tilts it all
+   *  (in degrees) and `nod` moves it up or down (as a part of its height); it's made just big
+   *  enough for that not to show any edges. */
+  fun onCover(background: Bitmap, colors: CoverColors, loud: Loudness, at: Float, lean: Float = 0f, nod: Float = 0f): Bitmap {
     val size = background.width
-    val out = background.copy(Bitmap.Config.ARGB_8888, true)
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
+    val bigger = 1f + 1.1f * abs(lean) * (PI / 180).toFloat() + 2.2f * abs(nod)
+    c.translate(size / 2f, size / 2f + nod * size)
+    c.rotate(lean)
+    c.scale(bigger, bigger)
+    c.translate(-size / 2f, -size / 2f)
+    c.drawBitmap(background, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
     val full = RectF(0f, 0f, size.toFloat(), size.toFloat())
     // Many phones show only the middle strip of the picture, as wide as the player: tall
     // enough that the wave is in that strip too.

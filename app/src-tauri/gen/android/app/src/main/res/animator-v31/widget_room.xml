@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a little smaller while it dances, so its corners stay inside the space it has -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true">
+        <set>
+            <objectAnimator android:propertyName="scaleX" android:valueTo="1" android:valueType="floatType" android:duration="500" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+            <objectAnimator android:propertyName="scaleY" android:valueTo="1" android:valueType="floatType" android:duration="500" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+        </set>
+    </item>
+    <item>
+        <set>
+            <objectAnimator android:propertyName="scaleX" android:valueTo="0.92" android:valueType="floatType" android:duration="500" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+            <objectAnimator android:propertyName="scaleY" android:valueTo="0.92" android:valueType="floatType" android:duration="500" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+        </set>
+    </item>
+</selector>

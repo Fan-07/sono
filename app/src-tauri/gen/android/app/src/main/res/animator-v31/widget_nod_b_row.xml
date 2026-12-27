@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- half a tilt up, and half a tilt down -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true">
+        <set>
+            <objectAnimator android:propertyName="rotationX" android:valueTo="7" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+        </set>
+    </item>
+    <item>
+        <set>
+            <objectAnimator android:propertyName="rotationX" android:valueTo="-7" android:valueType="floatType" android:duration="420" android:interpolator="@android:anim/overshoot_interpolator" />
+        </set>
+    </item>
+</selector>
