@@ -167,6 +167,7 @@ pub fn run() {
             transfer::transfer_send,
             transfer::transfer_receive,
             web::playlist_rematch,
+            web::playlist_answer,
             web::playlist_download,
             web::playlist_undownload,
             web::playlists_offline,
