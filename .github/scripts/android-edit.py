@@ -166,8 +166,10 @@ def settle(want, secs=25):
 
 
 for name, album, artist, colour in [("four.mp3", "Side A", "Kite", "red"), ("five.mp3", "Side B", "Kite feat. Ash", "blue")]:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=40", "-f", "lavfi", "-i", f"color={colour}:s=300x300:d=0.1",
-                    "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-c:v", "mjpeg", "-disposition:v", "attached_pic", "-id3v2_version", "3", "-metadata", f"artist={artist}",
+    # (the cover is made on its own: made along with the song, its one picture can end the song early)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=300x300", "-frames:v", "1", f"{OUT}/{colour}.jpg"], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=40", "-i", f"{OUT}/{colour}.jpg",
+                    "-map", "0:a", "-map", "1:v", "-c:v", "copy", "-disposition:v", "attached_pic", "-id3v2_version", "3", "-metadata", f"artist={artist}",
                     "-metadata", f"album={album}", "-metadata", f"title={name[:-4]}", f"{OUT}/{name}"], check=True)
     run("adb", "push", f"{OUT}/{name}", f"/sdcard/Music/{name}")
 adb("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
