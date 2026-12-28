@@ -15,6 +15,10 @@
   import PlayIcon from "../lib/PlayIcon.svelte";
   import AnotherRelease from "../lib/AnotherRelease.svelte";
   import PlaylistEditor from "../lib/PlaylistEditor.svelte";
+  import Dialog from "../lib/Dialog.svelte";
+  import SelectBar from "../lib/SelectBar.svelte";
+  import Tick from "../lib/Tick.svelte";
+  import { Picking } from "../lib/selection.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
   import { zoomTo } from "../lib/zoom";
@@ -143,6 +147,32 @@
     const items = open.items.filter((_, i) => i !== n);
     setItems(items);
   }
+
+  // picking many songs, each by its place in the playlist (the same song can be in it twice)
+  const picking = new Picking();
+  closeOnBack(() => picking.on, () => picking.stop());
+  const places = $derived(open?.items.map((_, n) => String(n)) ?? []);
+  $effect(() => {
+    void spot;
+    return () => picking.stop();
+  });
+  /** Changes when the places move. (`open` itself is a new one each time a song is looked up.) */
+  const spot = $derived(`${open?.id}|${open?.items.length}`);
+  const chosen = () => [...picking.ids].map(Number).sort((a, b) => a - b);
+  function menuForPicked(e: MouseEvent) {
+    if (!open) return;
+    const { id, items } = open;
+    const at = chosen();
+    const songs = at.map((n) => items[n]).filter((i) => !!i);
+    const local = songs.flatMap((i) => (i.local ? byPath.get(i.local)?.id ?? [] : []));
+    web.openMenu(e, songs.flatMap((i) => (!i.local && i.web ? [i.web] : [])), local, (next) => web.queuePlaylist(id, at, next));
+  }
+  const removePicked = () => setItems(open!.items.filter((_, n) => !picking.ids.has(String(n))));
+
+  /** The playlist whose download is about to be removed, once they've said so. */
+  let removing = $state<Playlist | null>(null);
+  const stopping = $derived(!!removing && !!web.offline[removing.id]?.running);
+
   function drop(to: number) {
     if (!open || dragFrom === null || dragFrom === to) return reset();
     const items = [...open.items];
@@ -177,7 +207,7 @@
   }
 </script>
 
-<section class="pls">
+<section class="pls" class:selecting={picking.on}>
   {#if page}
     {#if open}
     <div class="scroll body">
@@ -200,9 +230,9 @@
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
             {#if stats.online && (open.offline || !net.offlineMode)}
               {#if got.kind === "running"}
-                <button class="btn tonal dl-on" onclick={() => web.undownload(open!)} title="Click to stop, and remove the download"><Icon name="save" size={18} />{got.all ? `Downloading ${got.have} of ${got.all}` : "Downloading"}</button>
+                <button class="btn tonal dl-on" onclick={() => (removing = open)} title="Stop, and remove the download"><Icon name="save" size={18} />{got.all ? `Downloading ${got.have} of ${got.all}` : "Downloading"}</button>
               {:else if got.kind === "all"}
-                <button class="btn tonal dl-on" disabled={!open.offline} onclick={() => web.undownload(open!)} title={open.offline ? "Every song is on this device and plays with no internet. Click to remove the download" : "Every song is on this device already"}><Icon name="check" size={18} />Downloaded</button>
+                <button class="btn tonal dl-on" disabled={!open.offline} onclick={() => (removing = open)} title={open.offline ? "Every song is on this device and plays with no internet. Remove the download" : "Every song is on this device already"}><Icon name="check" size={18} />Downloaded</button>
               {:else}
                 {#if !net.offlineMode}
                   <button class="btn tonal" onclick={() => web.downloadList(open!)} title={got.have ? `${got.have} of ${got.all} songs are on this device already: get the other ${got.all - got.have}` : "Keep every song in full on this device, to play with no internet"}>
@@ -210,12 +240,15 @@
                   </button>
                 {/if}
                 {#if open.offline}
-                  <button class="btn tonal" onclick={() => web.undownload(open!)} title="Delete this playlist's downloaded songs from this device"><Icon name="trash" size={18} />Remove download</button>
+                  <button class="btn tonal" onclick={() => (removing = open)} title="Delete this playlist's downloaded songs from this device"><Icon name="trash" size={18} />Remove download</button>
                 {/if}
               {/if}
             {/if}
             {#if (stats.missing || stats.previews) && !net.offlineMode}
               <button class="btn tonal" onclick={() => web.rematch(open!.id)} disabled={!!web.importing} title="Look again for full free copies of the songs that are missing or only previews"><Icon name="refresh" size={18} />{lookLabel(open.items)}</button>
+            {/if}
+            {#if open.items.length}
+              <button class="btn tonal" onclick={() => (picking.on ? picking.stop() : picking.start())}><Icon name={picking.on ? "close" : "select"} size={18} />{picking.on ? "Cancel" : "Select"}</button>
             {/if}
           </div>
         </div>
@@ -252,14 +285,15 @@
               class:over={dragOver === n && dragFrom !== null && dragFrom > n}
               class:under={dragOver === n && dragFrom !== null && dragFrom < n}
               class:dragging={dragFrom === n}
-              draggable="true"
+              class:picked={picking.on && picking.ids.has(String(n))}
+              draggable={!picking.on}
               ondragstart={(e) => { dragFrom = n; e.dataTransfer?.setData("text/plain", String(n)); }}
               ondragover={(e) => { e.preventDefault(); dragOver = n; }}
               ondrop={(e) => { e.preventDefault(); drop(n); }}
               ondragend={reset}
             >
-              <button class="trow" class:missing={(kind === "missing" && !other) || away} class:current={rowId(it) === playingId} disabled={(kind === "missing" && !other) || away} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={() => (other ? (ask = { id: open!.id, first: it }) : play(n))} oncontextmenu={(e) => menuFor(e, it)}>
-                <span class="grip" aria-hidden="true">⋮⋮</span>
+              <button class="trow" class:missing={(kind === "missing" && !other) || away} class:current={rowId(it) === playingId} disabled={!picking.on && ((kind === "missing" && !other) || away)} aria-pressed={picking.on ? picking.ids.has(String(n)) : undefined} title={away ? net.offlineMode ? "Offline mode is on, and this one isn't downloaded" : "Needs the internet: download it to play it offline" : undefined} onclick={(e) => (picking.on ? picking.toggle(String(n), places, e.shiftKey) : other ? (ask = { id: open!.id, first: it }) : play(n))} oncontextmenu={(e) => menuFor(e, it)}>
+                {#if picking.on}<Tick on={picking.ids.has(String(n))} />{:else}<span class="grip" aria-hidden="true">⋮⋮</span>{/if}
                 {#if loading}
                   <span class="nocover"><PlayIcon playing loading size={18} /></span>
                 {:else if kind === "web" || kind === "preview"}
@@ -278,12 +312,14 @@
                 </span>
                 <span class="td">{fmt.time(it.duration || it.web?.duration || 0)}</span>
               </button>
+              {#if !picking.on}
               <div class="acts">
                 {#if kind !== "missing"}
                   <button class="icon-btn" onclick={(e) => menuFor(e, it)} aria-label="More for {it.title}"><Icon name="more" size={20} /></button>
                 {/if}
                 <button class="icon-btn" onclick={() => removeAt(n)} aria-label="Remove {it.title} from playlist" title="Remove from playlist"><Icon name="close" size={18} /></button>
               </div>
+              {/if}
             </li>
           {/each}
         </ol>
@@ -298,45 +334,13 @@
           <span class="atext"><span class="pname">New playlist</span><span class="pcount">Empty</span></span>
         </button>
         {#if !net.offlineMode}
-          <button class="action" aria-expanded={importOpen} onclick={() => (importOpen = !importOpen)}>
+          <button class="action" onclick={() => (importOpen = true)}>
             <span class="aicon"><Icon name="link" size={22} /></span>
             <span class="atext"><span class="pname">Import</span><span class="pcount">Link or file</span></span>
           </button>
         {/if}
       </div>
-      {#if importOpen && !net.offlineMode}
-        <div class="import card">
-          <h2>Bring a playlist over</h2>
-          <p class="muted">Paste a public Spotify or YouTube Music playlist link, or a list of songs (one “Artist - Title” per line, or a CSV export). The playlist shows up right away and its songs are found one by one. Anything Sono can't find stays in the list so you can see what's missing. A Spotify link brings the whole playlist; if Spotify ever stops that, Sono says so and you can paste a CSV from exportify.net instead.</p>
-          <textarea class="field" bind:value={importText} placeholder={"https://open.spotify.com/playlist/…\nhttps://music.youtube.com/playlist?list=…\n\nor:\nDaft Punk - One More Time\nNorah Jones - Don't Know Why"} rows="5" spellcheck="false" disabled={!!web.importing}></textarea>
-          {#if web.importing}
-            <div class="importing">
-              <span class="spin"></span>
-              {#if web.importing.total}
-                Looking up songs: {web.importing.done} of {web.importing.total}, {web.importing.full} in full, {web.importing.found - web.importing.full} previews
-              {:else}
-                Reading the playlist…
-              {/if}
-            </div>
-            {#if web.importing.total}
-              <div class="progress"><div class="fill" style="width:{(web.importing.done / web.importing.total) * 100}%"></div></div>
-            {/if}
-          {:else}
-            <div class="ibtns">
-              <button class="btn tonal small" onclick={() => textFile?.click()}><Icon name="file" size={16} />Open a file</button>
-              <input type="file" accept=".txt,.csv,.m3u,.m3u8,text/*" hidden bind:this={textFile} onchange={readTextFile} />
-              <label class="dlopt" title="Each song is downloaded in full from a free library. Songs no free library has are skipped, and you're told how many">
-                <input type="checkbox" bind:checked={importDownload} />Download the songs too
-              </label>
-              <span class="grow"></span>
-              <button class="btn tonal" onclick={() => (importOpen = false)}>Cancel</button>
-              <button class="btn" onclick={doImport} disabled={!importText.trim()}>Import</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      {#if !web.playlists.length && !importOpen}
+      {#if !web.playlists.length}
         <div class="empty">
           <h2>No playlists yet</h2>
           <p class="muted">{net.offlineMode ? "Make one and fill it from your library." : "Make one and fill it from your library or the free online library, or import one from Spotify or YouTube Music."}</p>
@@ -360,6 +364,40 @@
   {/if}
 </section>
 
+{#if page && open && picking.on}
+  <SelectBar {picking} all={places}>
+    <button class="icon-btn tonal" disabled={!picking.ids.size} onclick={menuForPicked} aria-label="More for these songs"><Icon name="more" size={20} /></button>
+    <button class="btn small" disabled={!picking.ids.size} onclick={removePicked} aria-label="Remove from playlist"><Icon name="trash" size={16} /><span class="word">Remove</span></button>
+  </SelectBar>
+{/if}
+{#if removing}
+  <Dialog title={stopping ? "Stop and remove this download?" : "Remove this download?"} action="Remove" cancel="Keep" onclose={() => (removing = null)} onsave={() => { web.undownload(removing!); removing = null; }}>
+    <p class="muted dtext">Songs kept inside Sono for “{removing.name}” are deleted, and need the internet to play again. The playlist stays, and so do songs in your library.</p>
+  </Dialog>
+{/if}
+{#if importOpen && !page && !net.offlineMode}
+  <Dialog title="Import a playlist" action="Import" ready={!!importText.trim() && !web.importing} onclose={() => (importOpen = false)} onsave={doImport}>
+    <div class="import">
+      <p class="muted">Paste a public Spotify or YouTube Music link.</p>
+      <textarea class="field" bind:value={importText} aria-label="Playlist link or list of songs" placeholder="https://open.spotify.com/playlist/…" rows="3" spellcheck="false" disabled={!!web.importing}></textarea>
+      {#if web.importing}
+        <div class="importing">
+          <span class="spin"></span>
+          {web.importing.total ? `Finding songs: ${web.importing.done} of ${web.importing.total}` : "Reading the playlist…"}
+        </div>
+      {:else}
+        <label class="dlopt" title="Songs with no full free copy are skipped, and you're told how many">
+          <input type="checkbox" bind:checked={importDownload} />Download the songs too
+        </label>
+        <div class="nolink">
+          <p class="muted">No link? Paste one “Artist - Title” per line, or open a text or CSV file.</p>
+          <button type="button" class="btn tonal small" onclick={() => textFile?.click()}><Icon name="file" size={16} />Open a file</button>
+          <input type="file" accept=".txt,.csv,.m3u,.m3u8,text/*" hidden bind:this={textFile} onchange={readTextFile} />
+        </div>
+      {/if}
+    </div>
+  </Dialog>
+{/if}
 {#if ask && open?.id === ask.id}
   <AnotherRelease playlist={open} first={ask.first} onclose={() => (ask = null)} />
 {/if}
@@ -397,11 +435,11 @@
   .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pcount { color: var(--ink-2); font-size: 13px; }
 
-  .card { background: var(--surface-2); border: 1px solid var(--line); }
-  .import { display: flex; flex-direction: column; gap: 12px; margin-bottom: 26px; }
-  .import p { margin: 0; max-width: 720px; }
-  .ibtns { display: flex; gap: 8px; align-items: center; }
-  .grow { flex: 1; }
+  .import { display: flex; flex-direction: column; gap: 14px; }
+  .import p, .dtext { margin: 0; }
+  .import textarea { font-size: 16px; }
+  .nolink { display: flex; align-items: center; gap: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+  .nolink .btn { flex: none; }
   .dlopt { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; cursor: pointer; }
   .importing { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
   .note { margin-top: 8px; font-size: 13px; color: var(--ink-2); max-width: 60ch; }
@@ -428,7 +466,8 @@
 
   .tracks { list-style: none; margin: 0 0 0 -10px; padding: 0; }
   li { position: relative; display: flex; align-items: center; border-radius: 14px; }
-  li:hover { background: var(--surface-3); }
+  li:hover, li.picked { background: var(--surface-3); }
+  .selecting .body { padding-bottom: 90px; }
   /* the line shows where the song lands: above when moving up, below when moving down */
   li.over { box-shadow: inset 0 2px 0 var(--ink); }
   li.under { box-shadow: inset 0 -2px 0 var(--ink); }
@@ -470,9 +509,5 @@
     .pbtns { flex-wrap: wrap; }
     .where:not(.asks) { display: none; }
     .where.asks { flex: none; }
-    /* the file button and the tick box, then Cancel and Import sharing a line of their own */
-    .ibtns { flex-wrap: wrap; row-gap: 14px; }
-    .ibtns .grow { flex: 1 0 100%; }
-    .ibtns .grow ~ .btn { flex: 1; justify-content: center; }
   }
 </style>

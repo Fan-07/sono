@@ -8,6 +8,7 @@ import { net } from "./net.svelte";
 import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
+import { Picking } from "./selection.svelte";
 import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
@@ -30,6 +31,8 @@ class Search {
   private suggestTimer: ReturnType<typeof setTimeout> | undefined;
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
+  /** Songs being picked in the results. */
+  picking = new Picking();
   history = $state<SearchEntry[]>([]);
   recent = $state<Played[]>([]);
   private seq = 0;
