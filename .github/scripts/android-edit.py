@@ -86,9 +86,12 @@ def tags(name):
 
 # songs another app put on the phone, each with different info
 for i, name in enumerate(SONGS):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={300 + 100 * i}:duration=8", "-ar", "44100",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={300 + 100 * i}:duration=40", "-ar", "44100",
                     "-metadata", f"artist=Old Artist {i}", "-metadata", f"album=Old Album {i}", "-metadata", f"title=Song {i}", f"{OUT}/{name}"], check=True)
     run("adb", "push", f"{OUT}/{name}", f"/sdcard/Music/{name}")
+# a voice note in the music folder: not a song
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=5", "-metadata", "title=Tiny clip", f"{OUT}/clip.mp3"], check=True)
+run("adb", "push", f"{OUT}/clip.mp3", "/sdcard/Music/clip.mp3")
 adb("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
 time.sleep(5)
 before = {n: tags(n) for n in SONGS}
@@ -102,6 +105,7 @@ tap("Allow", "Android asks to see the music")
 tap("Songs", "the library opens after Allow")
 shot("2-library")
 check("the phone's own songs are in the library", all(find(f".*Song {i}.*", 20) for i in range(3)))
+check("a five second clip isn't", not find(".*Tiny clip.*", 2))
 
 tap("Select", "Select")
 tap("All", "All")
@@ -162,7 +166,7 @@ def settle(want, secs=25):
 
 
 for name, album, artist, colour in [("four.mp3", "Side A", "Kite", "red"), ("five.mp3", "Side B", "Kite feat. Ash", "blue")]:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=8", "-f", "lavfi", "-i", f"color={colour}:s=300x300:d=0.1",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=40", "-f", "lavfi", "-i", f"color={colour}:s=300x300:d=0.1",
                     "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-c:v", "mjpeg", "-disposition:v", "attached_pic", "-id3v2_version", "3", "-metadata", f"artist={artist}",
                     "-metadata", f"album={album}", "-metadata", f"title={name[:-4]}", f"{OUT}/{name}"], check=True)
     run("adb", "push", f"{OUT}/{name}", f"/sdcard/Music/{name}")

@@ -19,7 +19,9 @@ On your phone it's simply called **Sono**, with the same dark icon as normal Son
 
 The first time, tap **Show my music**. Android asks if Sono may see your music and audio: tap **Allow**. That's once.
 
-If a song is somewhere Android doesn't count as music, **Pick songs** (also in Settings) keeps a copy of it in Sono instead.
+Anything shorter than 30 seconds is left out: that's voice notes and game sounds, not songs.
+
+If a song is somewhere Android doesn't count as music, or is that short, **Pick songs** (also in Settings) keeps a copy of it in Sono instead.
 
 ## Renaming an artist or album
 

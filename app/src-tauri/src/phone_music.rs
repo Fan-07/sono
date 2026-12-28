@@ -88,6 +88,20 @@ impl Writer {
     }
 }
 
+/// Android counts voice notes, game sounds and the like as music when they sit in the wrong
+/// folder. Shorter than this (milliseconds) isn't a song. 0 is a length Android doesn't know.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn long_enough(ms: i64) -> bool {
+    ms <= 0 || ms >= 30_000
+}
+
+#[cfg(test)]
+#[test]
+fn clips_are_not_songs() {
+    assert!(!long_enough(4_000) && !long_enough(29_999));
+    assert!(long_enough(30_000) && long_enough(200_000) && long_enough(0));
+}
+
 #[cfg(target_os = "android")]
 mod android {
     use super::*;
@@ -106,6 +120,7 @@ mod android {
     struct Song {
         uri: String,
         path: PathBuf,
+        ms: i64,
     }
     #[derive(Deserialize)]
     struct Songs {
@@ -143,7 +158,7 @@ mod android {
         let st = app.state::<AppState>();
         let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
         let mut lib = st.library.lock().unwrap().clone();
-        let changed = lib.set_files(songs.into_iter().map(|s| s.path).collect());
+        let changed = lib.set_files(songs.into_iter().filter(|s| long_enough(s.ms)).map(|s| s.path).collect());
         if changed {
             lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
             *st.library.lock().unwrap() = lib;
