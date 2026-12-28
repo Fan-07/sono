@@ -925,6 +925,8 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
         taste.library_artists = app.state::<AppState>().library.lock().unwrap().tracks.iter().map(|t| search::squash(&t.artist)).collect();
         let local = local_hits(&app, &q, &taste);
         let st = app.state::<AppState>();
+        // what this search shows now, so later answers don't shuffle it
+        let on_screen: Mutex<Option<search::Results>> = Mutex::new(None);
         // returns the songs shown, best first
         let emit =
             |mut tracks: Vec<WebTrack>, artists: &[ArtistHit], pending: Vec<String>, failed: Vec<String>, done: bool, offline: bool, provisional: bool| {
@@ -945,7 +947,14 @@ pub async fn web_search_live(app: AppHandle, seq: u64, query: String, sources: O
                 if !offline {
                     artists.extend(sono_core::known::like(&q));
                 }
+                let mut on_screen = on_screen.lock().unwrap();
                 let mut results = search::results(&q, tracks, &artists, local.clone(), &taste);
+                if let Some(before) = on_screen.as_ref() {
+                    results = search::settle(before, results);
+                }
+                if !provisional {
+                    *on_screen = Some(results.clone());
+                }
                 mark_mine(&st, &mut results.tracks);
                 if let Some(search::Top::Song(t)) = &mut results.top {
                     mark_mine(&st, std::slice::from_mut(t));

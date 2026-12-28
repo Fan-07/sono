@@ -187,7 +187,7 @@
       {#if search.update}
         <SearchResults u={search.update} />
       {:else}
-        <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
+        <div class="loading"><span class="spin"></span>Searching…</div>
       {/if}
     {:else if mood}
       <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />Search</button>
