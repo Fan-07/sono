@@ -1,6 +1,7 @@
 <script lang="ts">
   // The playing song's words: found here, drawn by LyricLines when they're timed.
   import { api, asFail, type Lyrics, type QItem } from "./api";
+  import { lyricsFor } from "./lyricsfor";
   import LyricLines from "./LyricLines.svelte";
   import { skin } from "./skin.svelte";
 
@@ -15,7 +16,7 @@
     let alive = true;
     phase = "loading";
     lyrics = null;
-    api.lyricsGet(t).then(
+    lyricsFor(t).then(
       (l) => {
         if (!alive) return;
         lyrics = l;
