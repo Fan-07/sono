@@ -134,7 +134,7 @@
   }
 </script>
 
-<section class="disc">
+<section class="disc" class:selecting={search.picking.on}>
   <header class="bar">
     <h1>Discover</h1>
     <form class="search" role="search" onsubmit={(e) => { e.preventDefault(); search.submit(sources); }}>
@@ -187,7 +187,7 @@
       {#if search.update}
         <SearchResults u={search.update} />
       {:else}
-        <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
+        <div class="loading"><span class="spin"></span>Searching…</div>
       {/if}
     {:else if mood}
       <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />Search</button>
@@ -372,6 +372,7 @@
   .sug { flex: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 10px; border-radius: var(--pill); background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 13px; white-space: nowrap; }
   .sug:hover { color: var(--ink); background: var(--surface-3); }
   .body { flex: 1; min-height: 0; padding: 0 30px 28px; }
+  .selecting .body { padding-bottom: 90px; }
 
   .card { background: var(--surface-2); border: 1px solid var(--line); }
   .sources { margin: 0 36px 16px; display: flex; flex-direction: column; gap: 14px; }

@@ -89,6 +89,9 @@ export const api = {
   playIndex: (index: number) => invoke<Status>("play_index", { index }),
   queueAdd: (ids: string[], next: boolean) => invoke<Status>("queue_add", { ids, next }),
   queueRemove: (index: number) => invoke<Status>("queue_remove", { index }),
+  /** Songs of Up next, each as its place in the play order and its id. */
+  queueRemoveMany: (songs: [number, string][]) => invoke<Status>("queue_remove_many", { songs }),
+  queuePlayNext: (songs: [number, string][]) => invoke<Status>("queue_play_next", { songs }),
   queueClear: () => invoke<Status>("queue_clear"),
   toggle: () => invoke<Status>("toggle"),
   pause: () => invoke<Status>("pause"),

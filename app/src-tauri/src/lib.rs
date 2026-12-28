@@ -80,6 +80,7 @@ pub fn run() {
                 web::note_library(&handle);
                 std::thread::sleep(std::time::Duration::from_secs(5)); // the window first
                 web::repair_downloads(&handle);
+                lyrics::catch_up(&handle);
             });
             Ok(())
         })
@@ -99,6 +100,8 @@ pub fn run() {
             commands::play_index,
             commands::queue_add,
             commands::queue_remove,
+            commands::queue_remove_many,
+            commands::queue_play_next,
             commands::queue_clear,
             commands::toggle,
             commands::next,
@@ -169,6 +172,7 @@ pub fn run() {
             web::web_open,
             web::web_play,
             web::web_queue,
+            web::playlist_queue,
             web::web_download,
             web::web_cipher_fetch,
             web::web_offline_ready,

@@ -8,9 +8,17 @@
   import Icon from "./Icon.svelte";
   import PlayIcon from "./PlayIcon.svelte";
   import Cover from "./Cover.svelte";
+  import Tick from "./Tick.svelte";
+  import type { Picking } from "./selection.svelte";
   import * as fmt from "./format";
 
-  let { t, onplay }: { t: WebTrack; onplay: () => void } = $props();
+  let { t, onplay, picking, all = [] }: {
+    t: WebTrack; onplay: () => void;
+    /** Songs are being picked in this list: a tap ticks instead of playing. `all`: the list, for Shift. */
+    picking?: Picking; all?: string[];
+  } = $props();
+  const picks = $derived(!!picking?.on);
+  const picked = $derived(picks && picking!.ids.has(t.id));
   const current = $derived(app.status.track?.id === t.id || (!!t.mine && app.status.track?.id === t.mine));
   const saved = $derived(web.saved.has(t.id));
   const saving = $derived(web.saving.has(t.id));
@@ -18,8 +26,9 @@
   const unavailable = $derived(!!t.missing || web.missing.has(t.id));
 </script>
 
-<div class="row" class:current class:gone={unavailable}>
-  <button class="main" onclick={onplay} oncontextmenu={(e) => web.openMenu(e, [t])} title="Play">
+<div class="row" class:picked class:current class:gone={unavailable}>
+  <button class="main" onclick={(e) => (picks ? picking!.toggle(t.id, all, e.shiftKey) : onplay())} oncontextmenu={(e) => web.openMenu(e, [t])} title={picks ? undefined : "Play"} aria-pressed={picks ? picked : undefined}>
+    {#if picks}<Tick on={picked} />{/if}
     <span class="cv">
       <Cover id={"web:" + t.id} size="44px" radius="12px" />
       <span class="hover"><PlayIcon playing={current && app.status.playing} loading={current && app.status.loading} size={18} /></span>
@@ -31,12 +40,13 @@
     {#if t.mine}
       <span class="src" title="You have this song: it plays your own file, in full">Your library</span>
     {:else if t.preview}
-      <span class="src" title="Catalog metadata only — Sono looks for a full copy when played (30-second previews are disabled)"><span class="pv">Full lookup</span></span>
+      <span class="src"></span>
     {:else}
       <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{t.quality ? ` · ${t.quality}` : ""}</span>
     {/if}
     <span class="len">{isRadio(t) ? "Live" : t.duration ? fmt.time(t.duration) : ""}</span>
   </button>
+  {#if !picks}
   <div class="acts">
     {#if isRadio(t)}
       <!-- (nothing to save: it never ends) -->
@@ -58,10 +68,12 @@
     <button class="icon-btn add" onclick={() => (web.picker = { localIds: [], tracks: [t] })} aria-label="Add to playlist" title="Add to playlist"><Icon name="playlist-add" size={20} /></button>
     <button class="icon-btn" onclick={(e) => web.openMenu(e, [t])} aria-label="More for {t.title}"><Icon name="more" size={20} /></button>
   </div>
+  {/if}
 </div>
 
 <style>
   .row { display: flex; align-items: center; gap: 4px; border-radius: 16px; padding-right: 6px; }
+  .row.picked { background: var(--surface-3); }
   .row:hover { background: var(--surface-3); }
   .main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 6px 10px; text-align: left; height: 58px; }
   .cv { position: relative; flex: none; }
@@ -76,7 +88,6 @@
   .acts { display: flex; gap: 2px; }
   .acts .icon-btn { width: 36px; height: 36px; }
   .off { color: var(--ink-3); cursor: help; }
-  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; letter-spacing: 0.02em; }
   .gone .text, .gone .cv { opacity: 0.45; }
   .off:hover { background: none; color: var(--ink-3); }
   .done { color: var(--ink); }

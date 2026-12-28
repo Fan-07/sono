@@ -8,6 +8,7 @@ import { net } from "./net.svelte";
 import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
+import { Picking } from "./selection.svelte";
 import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
@@ -30,9 +31,14 @@ class Search {
   private suggestTimer: ReturnType<typeof setTimeout> | undefined;
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
+  /** Songs being picked in the results. */
+  picking = new Picking();
   history = $state<SearchEntry[]>([]);
   recent = $state<Played[]>([]);
   private seq = 0;
+  /** Albums, playlists, mixes and radio still being asked for. */
+  private extrasLeft = $state(0);
+  private lastSources: Sources | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private started = false;
   /** The search that was last saved to recent searches (so pausing doesn't save it twice). */
@@ -103,6 +109,16 @@ class Search {
     return !!this.update && !this.update.done;
   }
 
+  /** Something may still turn up. */
+  get looking() {
+    return this.searching || this.extrasLeft > 0;
+  }
+
+  /** The same search once more, after a place couldn't be reached. */
+  retry() {
+    this.run(false, this.lastSources);
+  }
+
   /** Every key press: search once typing pauses. */
   type(q: string, sources?: Sources) {
     this.query = q;
@@ -135,15 +151,16 @@ class Search {
     const q = this.query.trim();
     if (!q) return;
     const seq = ++this.seq;
+    this.lastSources = sources;
     app.run(webapi.searchLive(seq, q, sources, typing));
-    // (typing on would leave a filter with nothing in it, and no chip to get out by)
-    if (["playlists", "mixes", "radio"].includes(this.filter) && this.more?.q !== q) this.filter = "all";
-    if (this.leftOn?.q !== q && !net.offlineMode)
-      webapi.lasting(q).then((x) => { if (seq === this.seq) this.leftOn = { q, ...x }; }).catch(() => {});
-    if (this.more?.q !== q && sources?.ytm !== false && !net.offlineMode)
-      webapi.extras(q).then((x) => { if (seq === this.seq) this.more = { q, ...x }; }).catch(() => {});
-    if (this.asked?.q === q) return;
-    webapi.albums(q).then((albums) => { if (seq === this.seq) this.asked = { q, albums }; }).catch(() => {});
+    this.extrasLeft = 0;
+    const also = <T>(asking: Promise<T>, show: (x: T) => void) => {
+      this.extrasLeft++;
+      asking.then((x) => { if (seq === this.seq) show(x); }).catch(() => {}).finally(() => { if (seq === this.seq) this.extrasLeft--; });
+    };
+    if (this.leftOn?.q !== q && !net.offlineMode) also(webapi.lasting(q), (x) => (this.leftOn = { q, ...x }));
+    if (this.more?.q !== q && sources?.ytm !== false && !net.offlineMode) also(webapi.extras(q), (x) => (this.more = { q, ...x }));
+    if (this.asked?.q !== q) also(webapi.albums(q), (albums) => (this.asked = { q, albums }));
   }
 
   clear() {

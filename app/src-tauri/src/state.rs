@@ -144,6 +144,40 @@ impl Queue {
         true
     }
 
+    /// The places (in play order, first to last) of songs still to come that are where they're
+    /// said to be: `(place, id)`.
+    fn still_there(&self, songs: &[(usize, String)]) -> Vec<usize> {
+        let mut at: Vec<usize> = songs
+            .iter()
+            .filter(|(pos, id)| *pos > self.at && self.order.get(*pos).and_then(|&i| self.items.get(i)).is_some_and(|i| &i.id == id))
+            .map(|(pos, _)| *pos)
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        at
+    }
+
+    /// Take these songs out of what's still to come.
+    pub fn remove_many(&mut self, songs: &[(usize, String)]) {
+        for pos in self.still_there(songs).into_iter().rev() {
+            self.remove(pos);
+        }
+    }
+
+    /// Move these songs right after the playing one, keeping their order.
+    pub fn play_next(&mut self, songs: &[(usize, String)]) {
+        let at = self.still_there(songs);
+        let moved: Vec<usize> = at.iter().map(|&pos| self.order[pos]).collect();
+        // (picked by hand now, even if Sono had chosen it)
+        let ids: Vec<String> = moved.iter().map(|&i| self.items[i].id.clone()).collect();
+        self.similar.retain(|id| !ids.contains(id));
+        for pos in at.into_iter().rev() {
+            self.order.remove(pos);
+        }
+        let to = (self.at + 1).min(self.order.len());
+        self.order.splice(to..to, moved);
+    }
+
     /// Drop everything after the playing track.
     pub fn clear_upcoming(&mut self) {
         let keep: Vec<QItem> = self.order.iter().take(self.at + 1).filter_map(|&i| self.items.get(i).cloned()).collect();
@@ -1357,6 +1391,20 @@ mod tests {
         assert_eq!(ids(&q), ["3", "1", "4"]);
         assert_eq!(q.current().unwrap().id, "4");
         assert_eq!(q.next_index(), None);
+    }
+
+    #[test]
+    fn many_songs_leave_or_move_up_together() {
+        let pick = |v: &[(usize, &str)]| v.iter().map(|(p, id)| (*p, id.to_string())).collect::<Vec<_>>();
+        let mut q = queue(6);
+        q.at = 1;
+        // (the playing song, one already played, and one that isn't there any more stay out of it)
+        q.play_next(&pick(&[(5, "5"), (3, "3"), (1, "1"), (0, "0"), (4, "9")]));
+        assert_eq!(ids(&q), ["0", "1", "3", "5", "2", "4"]);
+        assert_eq!(q.current().unwrap().id, "1");
+        q.remove_many(&pick(&[(2, "3"), (5, "4"), (1, "1"), (9, "9")]));
+        assert_eq!(ids(&q), ["0", "1", "5", "2"]);
+        assert_eq!(q.current().unwrap().id, "1");
     }
 
     #[test]

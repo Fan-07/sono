@@ -15,6 +15,8 @@
   import { needsBack } from "../lib/layout";
   import SpeedControl from "../lib/SpeedControl.svelte";
   import OfflineButton from "../lib/OfflineButton.svelte";
+  import Tick from "../lib/Tick.svelte";
+  import { Picking } from "../lib/selection.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
   import * as sp from "../lib/speed";
@@ -30,6 +32,25 @@
   import { enter, leave, spring } from "../lib/motion";
 
   let queueOpen = $state(false);
+  // picking many songs in Up next. A song can be in it twice, so each is its id and which one it is
+  const picking = new Picking();
+  const upNext = $derived.by(() => {
+    const seen = new Map<string, number>();
+    return app.status.up_next.map((item, i) => {
+      const nth = seen.get(item.id) ?? 0;
+      seen.set(item.id, nth + 1);
+      return { item, i, key: `${item.id}#${nth}` };
+    });
+  });
+  const chosen = $derived(upNext.filter((x) => picking.ids.has(x.key)));
+  /** Do something with the songs picked: each by its place in the play order, and its id. */
+  function withPicked(what: (songs: [number, string][]) => ReturnType<typeof api.queueRemoveMany>) {
+    app.apply(what(chosen.map(({ item, i }) => [app.status.index + 1 + i, item.id])));
+    picking.stop();
+  }
+  $effect(() => {
+    if (!queueOpen || !upNext.length) picking.stop();
+  });
   $effect(() => words.follow());
   let fullBtn = $state<HTMLButtonElement>();
   const openFull = () => zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
@@ -43,6 +64,7 @@
   /** Phones: how far the song's name is being swiped (to skip). */
   let pull = $state(0);
   closeOnBack(() => queueOpen, () => (queueOpen = false));
+  closeOnBack(() => picking.on, () => picking.stop());
 
   const s = $derived(app.status);
   const t = $derived(s.track);
@@ -163,17 +185,19 @@
   {#if queueOpen && t}
     <aside class="queue" in:fly={spring(0, 80)} out:leave>
       <div class="qhead">
-        <span class="qtitle">Up next</span>
+        <span class="qtitle">{picking.on ? (chosen.length ? `${chosen.length} selected` : "Tap songs") : "Up next"}</span>
         <span class="qtools">
-          {#if s.up_next.length}<button class="btn tonal small" onclick={() => app.apply(api.queueClear())}>Clear</button>{/if}
+          {#if s.up_next.length}<button class="btn tonal small" onclick={() => (picking.on ? picking.stop() : picking.start())}>{picking.on ? "Cancel" : "Select"}</button>{/if}
+          {#if s.up_next.length && !picking.on}<button class="btn tonal small" onclick={() => app.apply(api.queueClear())}>Clear</button>{/if}
           <button class="icon-btn" onclick={() => (queueOpen = false)} aria-label="Close"><Icon name="close" size={20} /></button>
         </span>
       </div>
       <div class="scroll qlist">
-        {#each s.up_next as item, i (item.id + i)}
+        {#each upNext as { item, i, key } (key)}
           {#if i === s.similar_from}<p class="muted qsim">Similar songs, picked by Sono</p>{/if}
-          <div class="qitem">
-            <button class="qrow" onclick={() => app.apply(api.playIndex(s.index + 1 + i))}>
+          <div class="qitem" class:picked={picking.on && picking.ids.has(key)}>
+            <button class="qrow" aria-pressed={picking.on ? picking.ids.has(key) : undefined} onclick={(e) => (picking.on ? picking.toggle(key, upNext.map((x) => x.key), e.shiftKey) : app.apply(api.playIndex(s.index + 1 + i)))}>
+              {#if picking.on}<Tick on={picking.ids.has(key)} />{/if}
               <Cover id={item.album_id} size="40px" radius="10px" />
               <span class="qtext">
                 <span class="qt">{item.title}</span>
@@ -181,15 +205,23 @@
               </span>
               <span class="qd">{isRadio(item) ? "Live" : fmt.time(item.duration)}</span>
             </button>
-            <button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>
+            {#if !picking.on}<button class="qx" onclick={() => app.apply(api.queueRemove(s.index + 1 + i))} aria-label="Remove {item.title}" title="Remove"><Icon name="close" size={18} /></button>{/if}
           </div>
         {:else}
           <p class="muted qempty">{app.similar && s.repeat === "off" ? "This is the last song you picked. Similar ones follow." : "This is the last song in the queue."}</p>
         {/each}
       </div>
       <div class="qfoot">
-        <span class="qlabel">Playback speed</span>
-        <SpeedControl align="right" />
+        {#if picking.on}
+          <button class="btn tonal small" onclick={() => (picking.ids = chosen.length === upNext.length ? new Set() : new Set(upNext.map((x) => x.key)))}>{chosen.length === upNext.length ? "None" : "All"}</button>
+          <span class="qtools">
+            <button class="btn tonal small" disabled={!chosen.length} onclick={() => withPicked(api.queuePlayNext)}><Icon name="play-next" size={16} />Play next</button>
+            <button class="btn small" disabled={!chosen.length} onclick={() => withPicked(api.queueRemoveMany)}><Icon name="trash" size={16} />Remove</button>
+          </span>
+        {:else}
+          <span class="qlabel">Playback speed</span>
+          <SpeedControl align="right" />
+        {/if}
       </div>
     </aside>
   {/if}
@@ -302,7 +334,7 @@
   .qtools { display: flex; align-items: center; gap: 4px; }
   /* the ✕ has a place of its own after the time, so neither ever covers the other */
   .qitem { display: flex; align-items: center; padding-right: 4px; border-radius: 14px; }
-  .qitem:hover { background: var(--surface-3); }
+  .qitem:hover, .qitem.picked { background: var(--surface-3); }
   .qx {
     width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%;
     color: var(--ink-2); opacity: 0; transition: opacity 120ms var(--ease);

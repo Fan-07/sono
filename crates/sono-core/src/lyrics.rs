@@ -84,11 +84,19 @@ pub fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> Result<O
     // then a search, keeping only the same song by the same artist, nearest in length
     let found = get(&format!("{LRCLIB}/search?track_name={}&artist_name={}", enc(title), enc(&artist)))?;
     let want = crate::catalog::Want { title: title.into(), artist: artist.clone(), duration, ..Default::default() };
-    let best = found
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let found = found.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    Ok(pick(found, &want))
+}
+
+/// How far apart in length (seconds) two copies of a song can be with the lines still on time.
+/// Further apart, it's another cut: the words are the same, but not when they're sung.
+const IN_TIME: f64 = 5.0;
+
+/// The lyrics that fit the song asked for best, out of what a search found: surely the same
+/// song, then timed ones that keep time with it, then the nearest in length.
+fn pick(found: &[Value], want: &crate::catalog::Want) -> Option<Lyrics> {
+    let mut fits: Vec<(f64, f64, Lyrics)> = found
+        .iter()
         .filter_map(|v| {
             let got = crate::online::WebTrack {
                 title: v["trackName"].as_str()?.into(),
@@ -96,11 +104,20 @@ pub fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> Result<O
                 duration: v["duration"].as_f64().unwrap_or(0.0),
                 ..Default::default()
             };
-            let sure = crate::catalog::confidence(&want, &got);
-            (sure >= crate::online::FREE_SURE).then_some((sure, v))
+            let sure = crate::catalog::confidence(want, &got);
+            if sure < crate::online::FREE_SURE {
+                return None;
+            }
+            let mut l = from_lrclib(v)?;
+            let off = if want.duration > 0.0 && got.duration > 0.0 { (want.duration - got.duration).abs() } else { 0.0 };
+            if off > IN_TIME {
+                l.synced.clear();
+            }
+            Some((sure, off, l))
         })
-        .max_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(best.and_then(|(_, v)| from_lrclib(v)))
+        .collect();
+    fits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.synced.is_empty().cmp(&b.2.synced.is_empty())).then(a.1.total_cmp(&b.1)));
+    fits.into_iter().next().map(|(_, _, l)| l)
 }
 
 /// Lyrics kept beside a song file: "Song.lrc" (synced) or "Song.txt" (plain).
@@ -168,6 +185,23 @@ mod tests {
         assert_eq!(from_lrclib(&json!({"syncedLyrics": "[00:01.00] la"})).unwrap().plain, "la");
         assert!(from_lrclib(&json!({"plainLyrics": null, "syncedLyrics": null})).is_none());
         assert!(from_lrclib(&json!({"instrumental": true})).unwrap().instrumental);
+    }
+
+    #[test]
+    fn timed_lines_only_from_a_version_as_long() {
+        let hit = |secs: f64, timed: bool, words: &str| json!({"trackName": "Creep", "artistName": "Radiohead", "duration": secs,
+            "plainLyrics": words, "syncedLyrics": if timed { format!("[00:19.00] {words}") } else { String::new() }});
+        let want = crate::catalog::Want { title: "Creep".into(), artist: "Radiohead".into(), duration: 238.0, ..Default::default() };
+        // another cut, 20 seconds longer: its words, without their times
+        let l = pick(&[hit(258.0, true, "longer")], &want).unwrap();
+        assert!(l.synced.is_empty() && l.plain == "longer");
+        // one that keeps time wins, wherever it is in the list, and so does the nearest
+        let l = pick(&[hit(258.0, true, "longer"), hit(239.0, false, "untimed"), hit(241.0, true, "near"), hit(238.0, true, "same")], &want).unwrap();
+        assert_eq!((l.plain.as_str(), l.synced.len()), ("same", 1));
+        // far longer is somebody's live take
+        assert!(pick(&[hit(300.0, true, "live")], &want).is_none());
+        // no length to go by: as good as it gets
+        assert_eq!(pick(&[hit(258.0, true, "longer")], &crate::catalog::Want { duration: 0.0, ..want }).unwrap().synced.len(), 1);
     }
 
     #[test]

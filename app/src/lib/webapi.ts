@@ -149,6 +149,7 @@ export const webapi = {
   transferReceive: (code: string) => invoke<Received>("transfer_receive", { code }),
   /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
   downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
+  queuePlaylist: (id: string, places: number[], next: boolean) => invoke<Status>("playlist_queue", { id, places, next }),
   undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
   playlistCount: (id: string) => invoke<OfflineProgress>("playlist_count", { id }),
   offlineProgress: () => invoke<OfflineProgress[]>("playlists_offline"),

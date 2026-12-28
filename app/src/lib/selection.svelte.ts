@@ -1,12 +1,11 @@
-// Picking many songs in Library, and what can be done to them: rename, merge, "Edit info".
+// Picking many songs: `Picking` is the ticks themselves (playlists, search and Up next each have
+// their own), and `selection` is Library's, with what can be done there: rename, merge, "Edit info".
 import type { Album, TagEdit, Track } from "./api";
 
-class Selection {
+export class Picking {
   /** Selecting right now: taps pick songs instead of playing them. */
   on = $state(false);
   ids = $state<Set<string>>(new Set());
-  /** The songs whose info is being edited (null: the sheet is closed). */
-  editing = $state<string[] | null>(null);
   /** The last song tapped, for Shift-click ranges. */
   private last: string | null = null;
 
@@ -40,6 +39,11 @@ class Selection {
     for (const x of ids) if (all) next.delete(x); else next.add(x);
     this.ids = next;
   }
+}
+
+class Selection extends Picking {
+  /** The songs whose info is being edited (null: the sheet is closed). */
+  editing = $state<string[] | null>(null);
 }
 
 export const selection = new Selection();

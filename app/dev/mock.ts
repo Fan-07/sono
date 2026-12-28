@@ -212,6 +212,9 @@ mockIPC(
         return status;
       }
       case "queue_remove": status.up_next = status.up_next.filter((_: any, i: number) => i !== a.index - status.index - 1); return status;
+      case "queue_remove_many": { const gone = a.songs.map((x: any) => x[0] - status.index - 1); status.up_next = status.up_next.filter((_: any, i: number) => !gone.includes(i)); return { ...status }; }
+      case "queue_play_next": { const up = a.songs.map((x: any) => x[0] - status.index - 1); status.up_next = [...up.map((i: number) => status.up_next[i]), ...status.up_next.filter((_: any, i: number) => !up.includes(i))]; return { ...status }; }
+      case "playlist_queue": case "web_queue": return { ...status };
       case "queue_clear": status.up_next = []; return status;
       case "cipher_open": return a.path ? { ...cipher, path: a.path, name: String(a.path).split("/").pop() } : cipher;
       case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);

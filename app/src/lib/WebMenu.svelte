@@ -72,7 +72,11 @@
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" out:fade={gone()} onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
   <div class="menu" out:leave={{ sheet: narrow.on }} role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
-    {#if tracks.length}
+    {#if web.menu.queue}
+      {@const queue = web.menu.queue}
+      <button role="menuitem" onclick={() => then(() => queue(true))}><Icon name="play-next" size={20} />Play next</button>
+      <button role="menuitem" onclick={() => then(() => queue(false))}><Icon name="queue" size={20} />Add to queue</button>
+    {:else if tracks.length}
       <button role="menuitem" onclick={() => then(() => web.queue(tracks, true))}><Icon name="play-next" size={20} />Play next</button>
       <button role="menuitem" onclick={() => then(() => web.queue(tracks, false))}><Icon name="queue" size={20} />Add to queue</button>
     {:else if local.length}
@@ -105,6 +109,8 @@
         <button role="menuitem" onclick={() => then(() => app.run(webapi.open(one.page!)))}><Icon name="link" size={20} />{isRadio(one) ? "Open the station's page" : `Open on ${sourceNames[one.source] ?? one.source}`}</button>
       {/if}
       {/if}
+    {:else if tracks.length > 1 && !net.offlineMode}
+      <button role="menuitem" disabled={!!web.batch?.running} onclick={() => then(() => web.downloadAll(tracks))}><Icon name="save" size={20} />Download {tracks.length} songs</button>
     {:else if oneFile && skin.has("menu-cipher") && !net.offlineMode}
       <div class="sep" role="separator"></div>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>

@@ -46,7 +46,7 @@ class Web {
   private thenDownload = new Set<string>();
   private refreshing = 0;
   /** The ⋯ menu on an online song, when open. */
-  menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[] } | null>(null);
+  menu = $state<{ x: number; y: number; tracks: WebTrack[]; local?: string[]; /** queues them itself (a playlist's own mix of both kinds) */ queue?: (next: boolean) => void } | null>(null);
   /** What YouTube's own player is showing, when it's open. */
   video = $state<WebTrack | null>(null);
   forYou = $state<Found | null>(null);
@@ -174,7 +174,7 @@ class Web {
     app.say(`“${t.title}” plays offline now`);
   }
 
-  openMenu(e: MouseEvent, tracks: WebTrack[], local?: string[]) {
+  openMenu(e: MouseEvent, tracks: WebTrack[], local?: string[], queue?: (next: boolean) => void) {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === "contextmenu") buzz(); // a long-press on a phone
@@ -184,7 +184,7 @@ class Web {
       x = r.right;
       y = r.bottom;
     }
-    this.menu = { x, y, tracks, local };
+    this.menu = { x, y, tracks, local, queue };
   }
 
   get tasteWords() {
@@ -222,9 +222,18 @@ class Web {
     app.apply(webapi.play(list, start));
   }
 
-  async queue(tracks: WebTrack[], next: boolean) {
+  queue(tracks: WebTrack[], next: boolean) {
+    return this.queued(webapi.queue(tracks, next), next);
+  }
+
+  /** Line up some of a playlist's songs, by their places in it. */
+  queuePlaylist(id: string, places: number[], next: boolean) {
+    return this.queued(webapi.queuePlaylist(id, places, next), next);
+  }
+
+  private async queued(asking: ReturnType<typeof webapi.queue>, next: boolean) {
     const wasEmpty = !app.status.track;
-    const s = await app.run(webapi.queue(tracks, next));
+    const s = await app.run(asking);
     if (!s) return;
     app.status = s;
     if (!wasEmpty) app.say(next ? "Playing next" : "Added to queue");

@@ -85,7 +85,7 @@ class MusicPlugin(private val activity: Activity) : Plugin(activity) {
       try {
         val all = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         @Suppress("DEPRECATION")
-        val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA)
+        val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.DURATION)
         val songs = JSArray()
         activity.contentResolver.query(all, columns, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, null)?.use { c ->
           while (c.moveToNext()) {
@@ -93,6 +93,7 @@ class MusicPlugin(private val activity: Activity) : Plugin(activity) {
             songs.put(JSObject().apply {
               put("uri", ContentUris.withAppendedId(all, c.getLong(0)).toString())
               put("path", path)
+              put("ms", c.getLong(2)) // (0: Android doesn't know)
             })
           }
         }

@@ -83,6 +83,10 @@ For every search Sono asks the catalog and the free libraries at once, then:
 3. **Groups**, like Spotify: songs whose name matches the search in full come first,
    then other versions of them (remix, cover, live, acoustic, sped up, instrumental…,
    unless the search asks for that), then songs that only partly match.
+   While slower places answer, the songs already on screen keep their order and new ones join
+   below them; only a clearly better known song goes above. A remix is never folded into the
+   original, and a hit best known by its remix ("old town road") comes first when both Deezer
+   and YouTube Music put it first.
    A longer search is often a line of the lyrics, which no title matches. So when both Deezer
    and YouTube Music put the same song first, or YouTube Music does and no title fits (or the
    search is 8 words or more), that song goes on top (`search::by_its_words`).

@@ -529,9 +529,10 @@ fn better_copy(a: &WebTrack, b: &WebTrack) -> bool {
 }
 
 /// Two copies with the same title and artist are the same recording unless their lengths
-/// say otherwise (a 7-minute live take isn't the 3-minute single).
+/// say otherwise (a 7-minute live take isn't the 3-minute single), or only one is a remix.
 fn same_recording(a: &WebTrack, b: &WebTrack) -> bool {
-    a.duration <= 0.0 || b.duration <= 0.0 || (a.duration - b.duration).abs() <= 30.0
+    let versions = crate::catalog::version_tags;
+    (a.duration <= 0.0 || b.duration <= 0.0 || (a.duration - b.duration).abs() <= 30.0) && versions(&a.title) == versions(&b.title)
 }
 
 /// Put two copies of one song together. A catalog preview and a free full copy become
@@ -1023,6 +1024,26 @@ fn by_its_words(q: &Query, tracks: &[WebTrack]) -> Option<WebTrack> {
     tracks.into_iter().find(|t| t.firsts > 0 && t.source == "ytm")
 }
 
+/// A hit best known by its remix ("old town road" is Lil Nas X's remix with Billy Ray Cyrus):
+/// two places put it first, and but for the version its title is the search.
+fn known_by_its_remix(q: &Query, tracks: &[WebTrack]) -> Option<WebTrack> {
+    if tracks.iter().all(|t| t.firsts == 0) {
+        return None;
+    }
+    let named = |t: &WebTrack| squash(&crate::online::norm(&t.title)) == q.squashed;
+    one_copy_each(tracks.to_vec()).into_iter().find(|t| t.firsts >= 2 && modified(q, &t.title) && named(t))
+}
+
+/// The song two places put first, when the best match so far is only an upload that isn't
+/// called what was typed ("bilnding ligths" finds an upload with the same typo in its name).
+fn agreed(q: &Query, ranked: &[(WebTrack, Scored)]) -> Option<WebTrack> {
+    let (best, _) = ranked.first()?;
+    if best.canonical || squash(&best.title) == q.squashed {
+        return None;
+    }
+    ranked.iter().find(|(t, s)| t.firsts >= 2 && t.canonical && s.relevance.coverage >= 0.7).map(|(t, _)| t.clone())
+}
+
 /// Rank and group everything a search found. `local` are your own songs that matched,
 /// already scored (see `score`), best first.
 pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: Vec<(String, f64)>, taste: &Taste) -> Results {
@@ -1030,7 +1051,7 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
     // ranked as if it was spelled right
     let fixed = also_ask(q, profiles, &tracks).map(|name| Query { typing: q.typing, ..Query::new(&name) });
     let q = fixed.as_ref().unwrap_or(q);
-    let lyric = by_its_words(q, &tracks);
+    let (lyric, remix) = (by_its_words(q, &tracks), known_by_its_remix(q, &tracks));
     let mut ranked = rank_tracks(q, tracks, taste);
     let artists = group_artists(q, &ranked, profiles);
     let albums = group_albums(q, &ranked);
@@ -1041,9 +1062,11 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
         // their own songs, then everyone else's that share the name
         ranked.sort_by_key(|(t, _)| !(is_by(t, &a.name) && !modified(q, &t.title)));
     }
-    if let Some(t) = lyric
-        && matches!(top, None | Some(Top::Song(_)))
-    {
+    let song_on_top = matches!(top, None | Some(Top::Song(_)));
+    // (a small band named after the hit doesn't hide it)
+    let small = matches!(&top, Some(Top::Artist(a)) if renown(a) < 250_000);
+    let sure = lyric.filter(|_| song_on_top).or(remix.filter(|_| song_on_top || small)).or_else(|| agreed(q, &ranked).filter(|_| song_on_top));
+    if let Some(t) = sure {
         ranked.retain(|(x, _)| x.id != t.id);
         ranked.insert(0, (t.clone(), Scored::default()));
         top = Some(Top::Song(t));
@@ -1051,6 +1074,50 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
     let mut tracks: Vec<WebTrack> = ranked.into_iter().map(|(t, _)| t).collect();
     tracks.truncate(80);
     Results { top, tracks, artists, albums, local: local.into_iter().map(|(id, _)| id).collect() }
+}
+
+/// How many of the songs already on screen keep their places while slower places answer.
+const HELD: usize = 10;
+
+/// `now`, without moving what's already on screen (`before`, from the same search): the songs
+/// showing keep their order and the ones that just arrived join below them. Only a clearly
+/// better first song goes above. Nothing is held when just uploads were showing, or when the
+/// search turns out to mean an artist.
+pub fn settle(before: &Results, mut now: Results) -> Results {
+    if let Some(Top::Artist(a)) = &now.top
+        && !matches!(&before.top, Some(Top::Artist(b)) if squash(&a.name) == squash(&b.name))
+    {
+        return now;
+    }
+    if !before.tracks.iter().take(HELD).any(|t| t.canonical) {
+        return now;
+    }
+    let mut left = std::mem::take(&mut now.tracks);
+    // the first of the songs now ranked above the one on top that's clearly better known
+    let better = before.tracks.first().and_then(|old| {
+        let fame = |t: &WebTrack| if t.canonical { catalog_popularity(t.plays) } else { 0.0 };
+        let above = left.iter().position(|t| same_song(t, old)).unwrap_or(left.len());
+        left[..above].iter().position(|new| new.firsts >= 2 || fame(new) > fame(old) + 0.2)
+    });
+    let mut tracks: Vec<WebTrack> = Vec::with_capacity(left.len());
+    if let Some(i) = better {
+        tracks.push(left.remove(i));
+    }
+    for old in before.tracks.iter().take(HELD) {
+        if let Some(i) = left.iter().position(|t| same_song(t, old)) {
+            tracks.push(left.remove(i));
+        }
+    }
+    tracks.append(&mut left);
+    if let (Some(Top::Song(_)), Some(first)) = (&now.top, tracks.first()) {
+        now.top = Some(Top::Song(first.clone()));
+    }
+    now.tracks = tracks;
+    now
+}
+
+fn same_song(a: &WebTrack, b: &WebTrack) -> bool {
+    a.id == b.id || (same_song_key(&a.title, &a.artist) == same_song_key(&b.title, &b.artist) && same_recording(a, b))
 }
 
 // ---------------------------------------------------------------- cache
@@ -1284,6 +1351,61 @@ mod tests {
         let q = submitted("rap god slowed");
         let odd = first(wt("6", "Homecoming King", "Montana Of 300", None, 200.0), "ytm");
         assert_eq!(of(&q, vec![odd, wt("7", "Rap God", "Eminem", None, 363.0)]).0, "7");
+    }
+
+    #[test]
+    fn a_remix_never_takes_the_songs_place() {
+        let q = submitted("blinding lights");
+        let full = WebTrack { canonical: true, source: "ytm".into(), ..wt("1", "Blinding Lights", "The Weeknd", Some(3_700_000_000), 202.0) };
+        let remix = WebTrack { canonical: true, preview: true, source: "itunes".into(), ..wt("2", "Blinding Lights (Remix)", "The Weeknd & ROSALÍA", None, 216.0) };
+        let r = rank_tracks(&q, vec![full, wt("3", "Blinding Lights", "Emily Dawn", Some(10), 200.0), remix], &Taste::default());
+        assert_eq!((r[0].0.id.as_str(), r[0].0.title.as_str()), ("1", "Blinding Lights"));
+        assert_eq!(r.len(), 3);
+    }
+
+    #[test]
+    fn a_hit_known_by_its_remix_comes_first() {
+        let q = submitted("old town road");
+        let cover = WebTrack { canonical: true, source: "ytm".into(), ..wt("1", "Old Town Road", "KIDZ BOP Kids", Some(9_000_000), 158.0) };
+        let hit = |firsts| WebTrack { canonical: true, source: "ytm".into(), firsts, ..wt("2", "Old Town Road (feat. Billy Ray Cyrus) (Remix)", "Lil Nas X", Some(4_000_000_000), 158.0) };
+        let top = |t| results(&q, vec![cover.clone(), t], &[], Vec::new(), &Taste::default()).tracks[0].id.clone();
+        assert_eq!(top(hit(2)), "2", "two places put it first");
+        assert_eq!(top(hit(1)), "1", "one alone isn't enough");
+        // a small band called that doesn't hide it either
+        let band = ArtistHit { name: "Old Town Road".into(), verified: true, followers: Some(2_000), ..Default::default() };
+        let r = results(&q, vec![hit(2)], &[band], Vec::new(), &Taste::default());
+        assert!(matches!(r.top, Some(Top::Song(t)) if t.id == "2"));
+        // an upload with the same typo doesn't beat the song two places mean
+        let q = submitted("bilnding ligths");
+        let upload = wt("3", "Blinding Ligths Remake", "Guilherme", Some(10), 200.0);
+        let song = WebTrack { canonical: true, firsts: 2, ..wt("4", "Blinding Lights", "The Weeknd", Some(900_000), 200.0) };
+        assert_eq!(results(&q, vec![upload, song], &[], Vec::new(), &Taste::default()).tracks[0].id, "4");
+    }
+
+    #[test]
+    fn late_answers_join_below_whats_shown() {
+        let real = |id: &str, title: &str, plays: u64| WebTrack { canonical: true, ..wt(id, title, "Someone", Some(plays), 200.0) };
+        let shown = |t: Vec<WebTrack>| Results { top: t.first().cloned().map(Top::Song), tracks: t, ..Default::default() };
+        let ids = |r: &Results| r.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join("");
+        let top = |r: &Results| match &r.top { Some(Top::Song(t)) => t.id.clone(), _ => String::new() };
+        let (a, b, c, d) = (real("a", "A", 500_000), real("b", "B", 400_000), real("c", "C", 520_000), real("d", "D", 100));
+        let before = shown(vec![a.clone(), b.clone()]);
+        // c ranks first now, but only just: it doesn't push the list down
+        let r = settle(&before, shown(vec![c.clone(), b.clone(), d.clone(), a.clone()]));
+        assert_eq!((ids(&r), top(&r)), ("abcd".into(), "a".into()));
+        // a far bigger song does come first
+        let hit = real("h", "H", 1_000_000_000);
+        let r = settle(&before, shown(vec![hit, b.clone(), a.clone()]));
+        assert_eq!((ids(&r), top(&r)), ("hab".into(), "h".into()));
+        // a full copy that takes a preview's place keeps its spot
+        let r = settle(&before, shown(vec![b.clone(), WebTrack { id: "x".into(), ..a.clone() }]));
+        assert_eq!(ids(&r), "xb");
+        // uploads alone were showing: the released songs replace them
+        let r = settle(&shown(vec![wt("u", "U", "Someone", Some(9), 200.0)]), shown(vec![d.clone(), wt("u", "U", "Someone", Some(9), 200.0)]));
+        assert_eq!(ids(&r), "du");
+        // the search turned out to mean an artist: their songs, in their order
+        let artist = Results { top: Some(Top::Artist(ArtistHit { name: "Someone".into(), ..Default::default() })), ..shown(vec![b, a]) };
+        assert_eq!(ids(&settle(&before, artist)), "ba");
     }
 
     #[test]
