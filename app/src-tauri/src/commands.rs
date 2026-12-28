@@ -430,6 +430,25 @@ pub fn queue_remove(app: AppHandle, st: State<'_, AppState>, index: usize) -> Re
     Ok(s)
 }
 
+/// Take several songs out of Up next. Each is its place in the play order and its id: a song
+/// that has moved since (the music went on) is left alone.
+#[tauri::command]
+pub fn queue_remove_many(app: AppHandle, st: State<'_, AppState>, songs: Vec<(usize, String)>) -> Res<Status> {
+    st.queue.lock().unwrap().remove_many(&songs);
+    let s = state::status(&st);
+    let _ = app.emit("sono://status", s.clone());
+    Ok(s)
+}
+
+/// Move several songs of Up next to its top, in the order they're in.
+#[tauri::command]
+pub fn queue_play_next(app: AppHandle, st: State<'_, AppState>, songs: Vec<(usize, String)>) -> Res<Status> {
+    st.queue.lock().unwrap().play_next(&songs);
+    let s = state::status(&st);
+    let _ = app.emit("sono://status", s.clone());
+    Ok(s)
+}
+
 /// Empty Up next, keeping the song that's playing.
 #[tauri::command]
 pub fn queue_clear(app: AppHandle, st: State<'_, AppState>) -> Res<Status> {

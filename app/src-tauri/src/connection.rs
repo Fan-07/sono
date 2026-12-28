@@ -131,6 +131,10 @@ pub fn worked(app: &AppHandle) {
 fn set(app: &AppHandle, ok: bool) {
     if ONLINE.swap(ok, Ordering::SeqCst) != ok {
         let _ = app.emit("sono://online", ok);
+        if ok {
+            let app = app.clone();
+            std::thread::spawn(move || crate::lyrics::catch_up(&app));
+        }
     }
     if !ok {
         watch(app);

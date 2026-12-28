@@ -1392,6 +1392,7 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
         if to.starts_with(&web.music_dir) {
             add_to_library(&app, &web.music_dir, &to)?;
         }
+        crate::lyrics::fetch_later(&app, vec![web_qitem(&web, &full)]);
         Ok(Saved { path: to, existed })
     })
     .await
@@ -1541,11 +1542,22 @@ fn fetch_song(app: &AppHandle, web: &WebState, t: &WebTrack, keys: &Keys) -> Res
     if full.downloadable {
         let path = save_file(web, &full)?;
         add_to_library(app, &web.music_dir, &path).map_err(|e| e.message)?;
+        crate::lyrics::fetch_later(app, vec![web_qitem(web, &full)]);
         Ok(Got::Saved)
     } else {
         keep_song(web, &full)?;
+        crate::lyrics::fetch_later(app, vec![web_qitem(web, &full)]);
         Ok(Got::Kept)
     }
+}
+
+/// Every song Sono downloaded: in your music folder, or kept inside Sono for a playlist.
+pub fn downloaded_songs(app: &AppHandle) -> Vec<QItem> {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let mut all: Vec<QItem> = st.library.lock().unwrap().tracks.iter().filter(|t| t.path.starts_with(&web.music_dir)).cloned().map(local_qitem).collect();
+    let lists: Vec<Playlist> = web.playlists_snapshot().into_iter().filter(|p| p.offline).collect();
+    all.extend(lists.iter().flat_map(web_songs).map(|t| web_qitem(&web, &as_full(&web, &t))).filter(|q| q.path.starts_with(&web.offline_dir)));
+    all
 }
 
 /// How a batch of downloads is going ("sono://downloads").
@@ -1898,6 +1910,21 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
     play_looked_up(app, ticket, found).await
 }
 
+/// Line up some of a playlist's songs (by their places in it), in the playlist's order. Songs
+/// that can't play are left out.
+#[tauri::command]
+pub async fn playlist_queue(app: AppHandle, id: String, places: Vec<usize>, next: bool) -> Res<Status> {
+    let items: Vec<QItem> = {
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        let p = web.playlists_snapshot().into_iter().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
+        places.iter().filter_map(|&i| p.items.get(i)).filter_map(|i| playable(&st, &web, i)).collect()
+    };
+    if items.is_empty() {
+        return Err(fail("none of those songs can play"));
+    }
+    crate::commands::add_to_queue(app, items, next).await
+}
+
 // ---------------------------------------------------------------- downloaded playlists
 
 /// How far along a playlist's download is: `done` of its `total` online songs are kept,
@@ -2148,6 +2175,7 @@ pub async fn web_keep(app: AppHandle, track: WebTrack) -> Res<()> {
         let web = app.state::<WebState>();
         let _claim = Claim::on(&web, &track);
         keep_song(&web, &track).map_err(|e| crate::connection::explain(&app, e))?;
+        crate::lyrics::fetch_later(&app, vec![web_qitem(&web, &track)]);
         remember_kept(&web, &track.id)
     })
     .await
