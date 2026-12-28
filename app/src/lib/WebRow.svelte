@@ -31,7 +31,7 @@
     {#if t.mine}
       <span class="src" title="You have this song: it plays your own file, in full">Your library</span>
     {:else if t.preview}
-      <span class="src" title="Catalog metadata only — Sono looks for a full copy when played (30-second previews are disabled)"><span class="pv">Full lookup</span></span>
+      <span class="src"></span>
     {:else}
       <span class="src" title={t.license ? `License: ${t.license}` : undefined}>{sourceNames[t.source] ?? t.source}{t.quality ? ` · ${t.quality}` : ""}</span>
     {/if}
@@ -76,7 +76,6 @@
   .acts { display: flex; gap: 2px; }
   .acts .icon-btn { width: 36px; height: 36px; }
   .off { color: var(--ink-3); cursor: help; }
-  .pv { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; letter-spacing: 0.02em; }
   .gone .text, .gone .cv { opacity: 0.45; }
   .off:hover { background: none; color: var(--ink-3); }
   .done { color: var(--ink); }

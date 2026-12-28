@@ -35,8 +35,11 @@
     ["radio", "Radio", stations.length],
     ["yours", "Your library", local.length],
   ]);
-  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !videos.length && !free.length && !stations.length);
-  const f = $derived(search.filter);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !albums.length && !playlists.length && !videos.length && !free.length && !stations.length);
+  // (a filter this search has nothing for would be an empty screen)
+  const f = $derived(chips.some(([k, , n]) => k === search.filter && n > 0) ? search.filter : "all");
+  /** (One place being down isn't worth a word while the others found plenty.) */
+  const missing = $derived(u.done && !u.offline && u.failed.length > 0 && (u.failed.includes("Catalog") || !r.tracks.length));
 
   function plays(n: number | null | undefined) {
     if (!n) return "";
@@ -83,7 +86,7 @@
       {#if !p.tracks}
         <div class="loading"><span class="spin"></span>Getting {p.artist.name}'s songs…</div>
       {:else if !p.tracks.length}
-        <p class="muted pad">{p.failed ? "Couldn't reach the music libraries just now." : "No free songs of theirs turned up."}</p>
+        <p class="muted pad">{p.failed ? "Couldn't get their songs just now." : "No songs of theirs turned up."}</p>
         {#if app.library.tracks.some((t) => t.artist.toLowerCase().includes(p.artist.name.toLowerCase()))}
           <button class="btn tonal own" onclick={() => search.inLibrary(p.artist.name)}><Icon name="library" size={18} />Their songs in your library</button>
         {/if}
@@ -159,23 +162,28 @@
     {#each chips.filter(([k, , n]) => k === "all" || n > 0) as [k, label] (k)}
       <button class="chip" aria-pressed={f === k} onclick={() => (search.filter = k)}>{label}</button>
     {/each}
-    {#if search.searching}<span class="live" title="Still asking {u.pending.filter((p) => p !== '…').join(', ') || 'the libraries'}"><span class="spin"></span></span>{/if}
+    {#if search.searching}<span class="live" title="Still searching"><span class="spin"></span></span>{/if}
   </div>
 
   {#if u.offline}
     <p class="warn">You're offline, so these are your own songs and ones you've played that are saved on this computer.</p>
-  {:else if u.failed.length && u.done && (u.failed.includes("Catalog") || !u.results.tracks.length)}
-    <!-- (one library being down isn't worth a warning while the others found plenty) -->
-    <p class="warn">Couldn't reach {u.failed.join(" and ")} just now, so some songs may be missing.</p>
+  {:else if missing && !nothing}
+    <p class="warn">Some songs may be missing. <button class="again" onclick={() => search.retry()}>Try again</button></p>
   {/if}
 
   {#if nothing}
-    {#if search.searching}
-      <div class="loading"><span class="spin"></span>Looking through free libraries…</div>
-    {:else}
+    {#if search.looking}
+      <div class="loading"><span class="spin"></span>Searching…</div>
+    {:else if missing}
       <div class="empty">
-        <h2>Nothing free found for “{u.query}”</h2>
-        <p class="muted">Check the spelling, or try an artist's name, a genre or a mood, like “chill piano”. Big-label hits usually aren't free to share.</p>
+        <h2>Search didn't get through</h2>
+        <p class="muted">Some places didn't answer, so nothing turned up for “{u.query}”.</p>
+        <button class="btn tonal small" onclick={() => search.retry()}>Try again</button>
+      </div>
+    {:else if !u.offline}
+      <div class="empty">
+        <h2>Nothing found for “{u.query}”</h2>
+        <p class="muted">Check the spelling, or try the artist's name or a few words of the lyrics.</p>
       </div>
     {/if}
   {:else if f === "all"}
@@ -373,6 +381,7 @@
   .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
   .live { display: grid; place-items: center; width: 32px; height: 32px; }
   .warn { margin: 10px 6px 0; color: var(--ink-2); }
+  .again { padding: 0; color: var(--ink); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .topgrid { display: grid; grid-template-columns: minmax(240px, 0.8fr) 1.6fr; gap: 18px; align-items: start; margin: 0 6px; }
   .topgrid h3 { margin-left: 0; }
   .topcard {
@@ -416,6 +425,7 @@
   .empty { padding: 30px 6px; max-width: 520px; }
   .empty h2 { margin: 0; font-size: 18px; }
   .empty p { margin: 8px 0 0; }
+  .empty .btn { margin-top: 14px; }
   .page { display: flex; flex-direction: column; }
   .back { align-self: flex-start; margin: 0 6px 16px; }
   .hero { display: flex; align-items: center; gap: 22px; margin: 0 6px 10px; }
