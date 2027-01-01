@@ -86,6 +86,8 @@ export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: Arti
 export type SearchUpdate = {
   seq: number; query: string; results: SearchResults; pending: string[]; failed: string[];
   done: boolean; offline: boolean; provisional: boolean;
+  /** Every song was looked for: no more of them will turn out to be unplayable. */
+  checked: boolean;
 };
 /** A recent search: words typed, or a song / artist / song of yours picked from results. */
 export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: string; track?: WebTrack | null; artist?: ArtistHit | null; local?: string | null; at?: number };
@@ -110,7 +112,8 @@ export const webapi = {
   /** Which of these online songs play with no internet (downloaded, or in the cache), by id. */
   offlineReady: (tracks: WebTrack[]) => invoke<string[]>("web_offline_ready", { tracks }),
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
-  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
+  /** `genres`: the words of their taste; songs of the genres among them come first. */
+  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean, genres: string[]) => invoke<void>("web_search_live", { seq, query, sources, typing, genres }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
   /** An artist's albums, EPs and singles, newest first. */
   artistAlbums: (name: string, id: string | null) => invoke<AlbumHit[]>("web_artist_albums", { name, id }),
@@ -122,7 +125,9 @@ export const webapi = {
   /** Albums for a search, best match first, with how many songs each has. */
   albums: (query: string) => invoke<AlbumHit[]>("web_albums", { query }),
   /** What someone still typing probably means to search for. */
-  complete: (input: string) => invoke<string[]>("web_complete", { input }),
+  complete: (input: string, taste: string[], genresOnly = false) => invoke<string[]>("web_complete", { input, taste, genresOnly }),
+  /** Get the songs of the genres picked ready for searches. */
+  genresReady: (taste: string[]) => invoke<void>("web_genres_ready", { taste }),
   /** Playlists for a search, and long mixes when it asks for something long. */
   extras: (query: string) => invoke<Extras>("web_extras", { query }),
   /** Free long mixes (`always`: even if the words don't ask for something long) and radio
@@ -251,6 +256,14 @@ export function worthSuggesting(q: string, found: string[], most = 6): string[] 
   const same = squashName(q);
   const seen = new Set([same]);
   return found.filter((s) => !seen.has(squashName(s)) && seen.add(squashName(s))).slice(0, most);
+}
+
+/** Which songs that can't be played to leave out of the results. One already on screen only goes
+ *  when that moves nothing (`below`: it's further down than the screen) or at the end, all at
+ *  once, so the list doesn't keep jumping while songs are being looked for. */
+export function leftOut(tracks: string[], dead: (id: string) => boolean, was: { out: Set<string>; seen: Set<string> }, checked: boolean, below: (id: string) => boolean): { out: Set<string>; seen: Set<string> } {
+  const out = new Set(tracks.filter((id) => dead(id) && (checked || was.out.has(id) || !was.seen.has(id) || below(id))));
+  return { out, seen: new Set(tracks.filter((id) => !out.has(id))) };
 }
 
 /** The albums a search for albums found, then the ones only its songs know of. One entry

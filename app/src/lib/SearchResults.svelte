@@ -17,10 +17,13 @@
   // back closes an artist's or album's page before it leaves the search
   closeOnBack(() => !!search.page, () => search.closePage());
   const r = $derived(u.results);
+  const songs = $derived(search.tracks);
+  /** The top result, or the best song that can be played when that one can't. */
+  const top = $derived(r.top?.kind === "song" && search.out.has(r.top.id) && !search.showAll ? (songs[0] ? { kind: "song" as const, ...songs[0] } : null) : r.top);
   const picking = search.picking;
   closeOnBack(() => picking.on, () => picking.stop());
   /** The songs that can be picked: the open page's, or the ones the search found. */
-  const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : r.tracks);
+  const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : songs);
   const pickIds = $derived(pickable.map((t) => t.id));
   const chosen = $derived(pickable.filter((t) => picking.ids.has(t.id)));
   /** Where in the results they are. (`u` itself changes with every library that answers.) */
@@ -32,7 +35,7 @@
   });
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
-  const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
+  const topLocal = $derived(top?.kind === "local" ? lib.get(top.id) : undefined);
   const albums = $derived(search.albums);
   const playlists = $derived(search.extras.playlists);
   const videos = $derived(search.extras.mixes);
@@ -41,7 +44,7 @@
   const stations = $derived(search.lasting.stations);
   const chips: [Filter, string, number][] = $derived([
     ["all", "All", 1],
-    ["songs", "Songs", r.tracks.length],
+    ["songs", "Songs", songs.length],
     ["artists", "Artists", r.artists.length],
     ["albums", "Albums", albums.length],
     ["playlists", "Playlists", playlists.length],
@@ -53,7 +56,7 @@
   // (a filter this search has nothing for would be an empty screen)
   const f = $derived(chips.some(([k, , n]) => k === search.filter && n > 0) ? search.filter : "all");
   /** (One place being down isn't worth a word while the others found plenty.) */
-  const missing = $derived(u.done && !u.offline && u.failed.length > 0 && (u.failed.includes("Catalog") || !r.tracks.length));
+  const missing = $derived(u.done && !u.offline && u.failed.length > 0 && (u.failed.includes("Catalog") || !songs.length));
 
   function plays(n: number | null | undefined) {
     if (!n) return "";
@@ -74,9 +77,9 @@
     await web.importFrom("https://music.youtube.com/playlist?list=" + l.id);
   }
   function playTopSong(t: WebTrack) {
-    const i = r.tracks.findIndex((x) => x.id === t.id);
-    if (i >= 0) search.playSong(r.tracks, i);
-    else search.playSong([t, ...r.tracks], 0);
+    const i = songs.findIndex((x) => x.id === t.id);
+    if (i >= 0) search.playSong(songs, i);
+    else search.playSong([t, ...songs], 0);
   }
 </script>
 
@@ -196,6 +199,7 @@
     {/if}
   </div>
 {:else}
+<div class="results">
   <div class="chips">
     {#each chips.filter(([k, , n]) => k === "all" || n > 0) as [k, label] (k)}
       <button class="chip" aria-pressed={f === k} onclick={() => (search.filter = k)}>{label}</button>
@@ -226,18 +230,18 @@
     {/if}
   {:else if f === "all"}
     <div class="topgrid">
-      {#if r.top}
+      {#if top}
         <section>
           <h3>Top result</h3>
-          {#if r.top.kind === "artist"}
-            {@const a = r.top}
+          {#if top.kind === "artist"}
+            {@const a = top}
             <button class="topcard" onclick={() => search.openArtist(a)}>
               <Cover id={artistArtId(a)} name={a.name} size="96px" radius="50%" />
               <span class="tname">{a.name}</span>
               <span class="tmeta"><span class="badge">Artist</span>{fame(a, plays)}</span>
             </button>
-          {:else if r.top.kind === "song"}
-            {@const t = r.top}
+          {:else if top.kind === "song"}
+            {@const t = top}
             <button class="topcard" onclick={() => playTopSong(t)}>
               <Cover id={"web:" + t.id} size="96px" />
               <span class="tname">{t.title}</span>
@@ -254,11 +258,11 @@
           {/if}
         </section>
       {/if}
-      {#if r.tracks.length}
+      {#if songs.length}
         <section class="songs4">
           <h3>Songs</h3>
-          {#each r.tracks.slice(0, 4) as t, i (t.id)}
-            <WebRow {t} onplay={() => search.playSong(r.tracks, i)} {picking} all={pickIds} />
+          {#each songs.slice(0, 4) as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(songs, i)} {picking} all={pickIds} />
           {/each}
         </section>
       {/if}
@@ -321,34 +325,36 @@
       </div>
     {/if}
 
-    {#if r.tracks.length > 4}
+    {#if songs.length > 4}
       <div class="head">
         <h3>More songs</h3>
         <span class="hbtns">
-          <button class="btn small" onclick={() => search.playSong(r.tracks, 0, true, true)}><Icon name="play" size={16} />Play all</button>
-          <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+          <button class="btn small" onclick={() => search.playSong(songs, 0, true, true)}><Icon name="play" size={16} />Play all</button>
+          <button class="btn tonal small" onclick={() => web.downloadAll(songs)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
             {@render selectButton(true)}
         </span>
       </div>
       <div class="list" class:dim={u.provisional}>
-        {#each r.tracks.slice(4) as t, i (t.id)}
-          <WebRow {t} onplay={() => search.playSong(r.tracks, i + 4)} {picking} all={pickIds} />
+        {#each songs.slice(4) as t, i (t.id)}
+          <WebRow {t} onplay={() => search.playSong(songs, i + 4)} {picking} all={pickIds} />
         {/each}
       </div>
     {/if}
+    {@render unplayable()}
   {:else if f === "songs"}
     <div class="head">
-      <h3>{r.tracks.length} songs</h3>
+      <h3>{songs.length} songs</h3>
       <span class="hbtns">
-      <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+      <button class="btn tonal small" onclick={() => web.downloadAll(songs)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
             {@render selectButton(true)}
       </span>
     </div>
     <div class="list" class:dim={u.provisional}>
-      {#each r.tracks as t, i (t.id)}
-        <WebRow {t} onplay={() => search.playSong(r.tracks, i)} {picking} all={pickIds} />
+      {#each songs as t, i (t.id)}
+        <WebRow {t} onplay={() => search.playSong(songs, i)} {picking} all={pickIds} />
       {/each}
     </div>
+    {@render unplayable()}
   {:else if f === "artists"}
     <div class="grid">
       {#each r.artists as a (a.name)}
@@ -389,6 +395,7 @@
       {/each}
     </div>
   {/if}
+</div>
 {/if}
 
 {#if picking.on}
@@ -397,6 +404,12 @@
     <button class="btn small" disabled={!chosen.length || !!web.batch?.running} onclick={() => (web.downloadAll(chosen), picking.stop())} aria-label="Download"><Icon name="save" size={16} /><span class="word">Download</span></button>
   </SelectBar>
 {/if}
+
+{#snippet unplayable()}
+  {#if search.out.size}
+    <button class="hushed" onclick={() => (search.showAll = !search.showAll)}>{search.showAll ? "Hide" : "Show"} {search.out.size === 1 ? "1 song" : `${search.out.size} songs`} that can't be played</button>
+  {/if}
+{/snippet}
 
 {#snippet selectButton(small: boolean)}
   <button class="btn tonal" class:small onclick={() => (picking.on ? picking.stop() : picking.start())}><Icon name={picking.on ? "close" : "select"} size={small ? 16 : 18} />{picking.on ? "Cancel" : "Select"}</button>
@@ -490,6 +503,8 @@
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }
   .more { align-self: flex-start; margin: 10px 6px 0; }
+  .hushed { display: block; margin: 14px 6px 0; padding: 8px 4px; color: var(--ink-3); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+  .hushed:hover { color: var(--ink); }
   .own { align-self: flex-start; margin: 0 6px; }
   .hero p.muted { margin: 0; }
   .from { margin: 18px 0 0; font-size: 12.5px; }

@@ -31,7 +31,7 @@
   const unavailable = $derived(!!t.missing || web.missing.has(t.id));
 </script>
 
-<div class="row" class:picked class:current class:gone={unavailable}>
+<div class="row" data-song={t.id} class:picked class:current class:gone={unavailable}>
   <button class="main" onclick={(e) => (picks ? picking!.toggle(t.id, all, e.shiftKey) : onplay())} oncontextmenu={(e) => web.openMenu(e, [t])} title={picks ? undefined : "Play"} aria-pressed={picks ? picked : undefined}>
     {#if picks}<Tick on={picked} />{/if}
     <span class="cv">
