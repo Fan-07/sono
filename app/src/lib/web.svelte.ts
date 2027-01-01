@@ -4,8 +4,9 @@ import { app } from "./store.svelte";
 import { api } from "./api";
 import { buzz } from "./platform";
 import { net } from "./net.svelte";
+import { LIKED, fromFile, fromWeb, songKeys } from "./liked";
 import { genresIn, type Genre } from "./genres";
-import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack, type Batch, downloadSummary } from "./webapi";
+import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack, type Batch, type PItem, downloadSummary } from "./webapi";
 
 /** A list of strings saved in localStorage; anything damaged reads as empty instead of
  *  stopping the whole app from opening. */
@@ -304,6 +305,34 @@ class Web {
     app.say(r.existed ? "Already in your library" : `Saved “${t.title}” to your library`);
   }
 
+  /** Liked songs, once anything has been liked. */
+  liked = $derived(this.playlists.find((p) => p.id === LIKED) ?? null);
+  private likedKeys = $derived(new Set(this.liked?.items.flatMap(songKeys)));
+
+  isLiked(song: PItem) {
+    return songKeys(song).some((k) => this.likedKeys.has(k));
+  }
+
+  /** Like songs, or take them out of Liked songs again. */
+  async like(songs: PItem[], on: boolean) {
+    const keys = new Set(songs.flatMap(songKeys));
+    // (what's taken out is what's in there, which can be another copy of the song)
+    const which = on ? songs.filter((s) => !this.isLiked(s)) : (this.liked?.items.filter((i) => songKeys(i).some((k) => keys.has(k))) ?? []);
+    if (!which.length) return;
+    const all = await app.run(webapi.like(which, on));
+    if (!all) return;
+    this.setPlaylists(all);
+    const done = on ? "added to" : "removed from";
+    app.say(songs.length === 1 ? `${on ? "Added to" : "Removed from"} Liked songs` : `${which.length} ${which.length === 1 ? "song" : "songs"} ${done} Liked songs`);
+  }
+
+  /** Songs picked in a list, as Liked songs keeps them (without what can't be liked). */
+  likeable(localIds: string[], tracks: WebTrack[]): PItem[] {
+    const ids = new Set(localIds);
+    const files = ids.size ? app.library.tracks.filter((t) => ids.has(t.id)).map(fromFile) : [];
+    return [...files, ...tracks.flatMap((t) => fromWeb(t) ?? [])];
+  }
+
   setPlaylists(p: Playlist[] | undefined) {
     if (p) this.playlists = p;
   }
@@ -316,6 +345,7 @@ class Web {
 
   async addTo(id: string, localIds: string[], tracks: WebTrack[]) {
     this.picker = null;
+    if (id === LIKED) return this.like(this.likeable(localIds, tracks), true);
     const all = await app.run(webapi.add(id, localIds, tracks));
     this.setPlaylists(all);
     const name = this.playlists.find((p) => p.id === id)?.name ?? "playlist";

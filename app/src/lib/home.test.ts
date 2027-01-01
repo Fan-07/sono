@@ -24,7 +24,7 @@ describe("quickPicks", () => {
 describe("likedAlbums", () => {
   const hearts = (...songs: [string, string, string][]) => [{ id: "liked", name: "Liked songs", created: 1, items: songs.map(([title, album, artist]) => ({ title, album, artist, duration: 1, local: null, web: { id: "deezer:" + title, title, artist, album, art: null } })) }] as unknown as Playlist[];
   it("has the newest hearts first, then what you play", () => {
-    const got = likedAlbums([played("c", "TLC", "FanMail", 4), played("d", "Nas", "Illmatic", 1)], hearts(["a", "Blonde", "Frank Ocean"], ["b", "French Exit", "TV Girl"], ["b2", "French Exit", "TV Girl"]), []);
+    const got = likedAlbums([played("c", "TLC", "FanMail", 4), played("d", "Nas", "Illmatic", 1)], hearts(["b2", "French Exit", "TV Girl"], ["b", "French Exit", "TV Girl"], ["a", "Blonde", "Frank Ocean"]), []);
     expect(got.map((a) => [a.title, a.tracks.length])).toEqual([["French Exit", 2], ["Blonde", 1], ["FanMail", 1]]);
   });
   it("leaves out singles and albums shown above, and opens your own copy", () => {

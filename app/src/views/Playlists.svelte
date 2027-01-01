@@ -21,6 +21,7 @@
   import { Picking } from "../lib/selection.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
+  import { LIKED } from "../lib/liked";
   import { zoomTo } from "../lib/zoom";
 
   import { untrack } from "svelte";
@@ -104,7 +105,8 @@
   /** Your own ones first, then the ones brought over, by where they came from. */
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const hits = web.playlists.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
+    const pinned = web.liked ? [web.liked, ...web.playlists.filter((p) => p.id !== LIKED)] : web.playlists; // Liked songs first
+    const hits = pinned.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
     const from = (p: Playlist) => (p.source?.includes("spotify") ? "From Spotify" : p.source?.includes("youtu") ? "From YouTube Music" : "Your playlists");
     return ["Your playlists", "From Spotify", "From YouTube Music"].map((name) => ({ name, lists: hits.filter((p) => from(p) === name) })).filter((g) => g.lists.length);
   });
@@ -265,7 +267,9 @@
 
       {#if !open.items.length}
         <div class="empty">
-          {#if !net.offlineMode && skin.bar.tabs.includes("discover")}
+          {#if open.id === LIKED}
+            <p class="muted">Nothing here right now. Tap the <Icon name="heart" size={16} /> on a song and it lands here.</p>
+          {:else if !net.offlineMode && skin.bar.tabs.includes("discover")}
             <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
             <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
           {:else}

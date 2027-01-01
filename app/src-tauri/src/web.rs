@@ -2018,6 +2018,49 @@ pub fn playlist_delete(web: State<'_, WebState>, id: String) -> Res<Vec<Playlist
     Ok(web.playlists.lock().unwrap().clone())
 }
 
+/// Liked songs: a playlist with an id of its own (the same one as in liked.ts), made when the
+/// first song is liked.
+const LIKED: &str = "liked";
+
+/// Put songs in Liked songs, or take them out.
+#[tauri::command]
+pub fn songs_like(app: AppHandle, web: State<'_, WebState>, songs: Vec<PItem>, on: bool) -> Res<Vec<Playlist>> {
+    let download = {
+        let mut all = web.playlists.lock().unwrap();
+        like(&mut all, songs, on);
+        on && all.iter().any(|p| p.id == LIKED && p.offline)
+    };
+    web.save_playlists()?;
+    if download {
+        start_download(&app, LIKED);
+    }
+    Ok(web.playlists.lock().unwrap().clone())
+}
+
+/// Newly liked songs go on top, in the order they came; the ones in there already stay put.
+fn like(all: &mut Vec<Playlist>, songs: Vec<PItem>, on: bool) {
+    let same = |a: &PItem, b: &PItem| (a.local.is_some() && a.local == b.local) || (a.web.is_some() && a.web.as_ref().map(|w| &w.id) == b.web.as_ref().map(|w| &w.id));
+    let at = all.iter().position(|p| p.id == LIKED);
+    if !on {
+        if let Some(i) = at {
+            all[i].items.retain(|x| !songs.iter().any(|s| same(s, x) || (x.local.is_none() && x.web.is_none() && x.title == s.title && x.artist == s.artist)));
+        }
+        return;
+    }
+    let i = at.unwrap_or_else(|| {
+        all.push(Playlist { id: LIKED.into(), name: "Liked songs".into(), icon: "❤️".into(), created: now_secs(), ..Default::default() });
+        all.len() - 1
+    });
+    let mut items: Vec<PItem> = Vec::new();
+    for s in songs {
+        if !all[i].items.iter().chain(&items).any(|x| same(&s, x)) {
+            items.push(s);
+        }
+    }
+    items.append(&mut all[i].items);
+    all[i].items = items;
+}
+
 /// Add songs to the end of a playlist. A downloaded playlist downloads them too.
 #[tauri::command]
 pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppState>, id: String, local_ids: Vec<String>, tracks: Vec<WebTrack>) -> Res<Vec<Playlist>> {
@@ -3461,6 +3504,26 @@ mod tests {
         assert_eq!(all[0].items[0].web.as_ref().map(|w| w.id.as_str()), Some("archive:gd/a.mp3"));
         assert_eq!(all[0].items[1].local.as_deref(), Some(file.as_path()));
         assert!(!upgrade_playlists(&st, &again), "nothing left to do");
+    }
+
+    #[test]
+    fn liking_songs() {
+        let web = |id: &str| PItem { title: id.into(), web: Some(WebTrack { id: id.into(), ..Default::default() }), ..Default::default() };
+        let file = |p: &str| PItem { title: p.into(), local: Some(p.into()), ..Default::default() };
+        let mut all = vec![Playlist { id: "x".into(), ..Default::default() }];
+        let titles = |all: &[Playlist]| all[1].items.iter().map(|i| i.title.clone()).collect::<Vec<_>>();
+        like(&mut all, vec![web("a")], false);
+        assert_eq!(all.len(), 1, "taking a song out makes no empty list");
+        like(&mut all, vec![web("a"), web("a")], true);
+        like(&mut all, vec![file("/b"), web("a"), file("/c")], true);
+        assert_eq!((all.len(), all[1].id.as_str()), (2, LIKED));
+        assert_eq!(titles(&all), ["/b", "/c", "a"]);
+        like(&mut all, vec![file("/b"), web("a")], false);
+        assert_eq!(titles(&all), ["/c"]);
+        // a liked file from another device, by name only
+        all[1].items.push(PItem { title: "Lost".into(), artist: "M".into(), ..Default::default() });
+        like(&mut all, vec![PItem { title: "Lost".into(), artist: "M".into(), ..Default::default() }], false);
+        assert_eq!(titles(&all), ["/c"]);
     }
 
     #[test]

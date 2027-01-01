@@ -60,6 +60,9 @@
     return followBeat();
   });
 
+  // the hearts need to know what's liked, whatever screen Sono opens on
+  $effect(() => void web.init());
+
   let dropping = $state(false);
 
   // phones: the status and navigation bars take the colour of what's next to them (the page

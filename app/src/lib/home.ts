@@ -3,6 +3,7 @@
 import { squashName, type AlbumHit, type Blend, type Home, type Played, type Playlist, type QItem, type Source, type Station, type Release, type WebTrack } from "./webapi";
 import type { Album } from "./api";
 import { artistNames } from "./artists";
+import { LIKED } from "./liked";
 import { GENRES } from "./genres";
 import { MOODS, type Mood } from "./moods";
 
@@ -40,7 +41,7 @@ export function quickPicks(played: Played[], playlists: Playlist[], albums: Albu
   const lists = playlists.filter((p) => p.items.length)
     .map((p): QuickPick => ({ kind: "playlist", key: "playlist:" + p.id, name: p.name, playlist: p, plays: p.items.reduce((n, i) => n + (times.get(i.local ?? i.web?.id ?? "") ?? 0), 0) }))
     // (Liked songs comes first)
-    .sort((a, b) => +(b.key === "playlist:liked") - +(a.key === "playlist:liked") || by(a, b) || (b as { playlist: Playlist }).playlist.created - (a as { playlist: Playlist }).playlist.created);
+    .sort((a, b) => +(b.key === "playlist:" + LIKED) - +(a.key === "playlist:" + LIKED) || by(a, b) || (b as { playlist: Playlist }).playlist.created - (a as { playlist: Playlist }).playlist.created);
   // (one song of an album is the song you like, not the album)
   const kinds: QuickPick[][] = [lists, [...records.values()].filter((r) => r.songs > 1).map(({ songs: _, ...r }) => r).sort(by), [...artists.values()].sort(by)];
   const out: QuickPick[] = [];
@@ -122,7 +123,7 @@ export function likedAlbums(played: Played[], playlists: Playlist[], albums: Alb
     if (!a) out.set(key, { title: mine?.title ?? title, artist: mine?.artist ?? lead(artist), art: web?.art ?? null, tracks: web ? [web] : [], cover: mine?.id ?? cover ?? "web:" + web!.id, own: mine });
     else if (web && !a.tracks.some((t) => t.id === web.id)) a.tracks.push(web);
   };
-  for (const i of [...(playlists.find((p) => p.id === "liked")?.items ?? [])].reverse()) add(i.title, i.album, i.artist, i.web, null);
+  for (const i of playlists.find((p) => p.id === LIKED)?.items ?? []) add(i.title, i.album, i.artist, i.web, null);
   for (const { item: i } of played.filter((p) => p.plays > 1 && p.item.album_id.startsWith("web:") && !p.item.id.startsWith("radio:")).sort((a, b) => b.plays - a.plays)) add(i.title, i.album, i.artist, asSong(i), i.album_id);
   return [...out.values()].slice(0, most);
 }
