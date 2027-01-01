@@ -1174,6 +1174,28 @@ pub async fn web_station(app: AppHandle, song: Option<String>, artist: String, i
     .await
 }
 
+/// A "made for you" mix's songs: some you've played by these artists, and others that go with them.
+#[tauri::command]
+pub async fn web_blend(app: AppHandle, artists: Vec<ArtistHit>) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        let who = |a: &str| search::squash(&sono_core::catalog::primary_artist(a));
+        let names: Vec<String> = artists.iter().map(|a| search::squash(&a.name)).collect();
+        let mut yours = app.state::<crate::history::History>().played_web(false);
+        yours.retain(|t| !t.id.starts_with("radio:") && t.source != "youtube" && names.contains(&who(&t.artist)));
+        // (not the same few every time)
+        if !yours.is_empty() {
+            let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as usize);
+            let n = turn % yours.len();
+            yours.rotate_left(n);
+        }
+        yours.truncate(12);
+        let songs = sono_core::home::blend_songs(&artists, yours).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &songs);
+        Ok(upgraded(&app, songs))
+    })
+    .await
+}
+
 /// The songs of a playlist on Discover.
 #[tauri::command]
 pub async fn web_mix(app: AppHandle, id: String) -> Res<Vec<WebTrack>> {
@@ -1186,6 +1208,9 @@ pub async fn web_mix(app: AppHandle, id: String) -> Res<Vec<WebTrack>> {
 }
 
 fn remember_home_art(app: &AppHandle, home: &sono_core::home::Home) {
+    for b in &home.blends {
+        remember_artist_art(app, &b.artists);
+    }
     for s in &home.stations {
         remember_artist_art(app, std::slice::from_ref(&s.artist));
         remember_artist_art(app, &s.with);

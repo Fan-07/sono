@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { albumArtId, artistArtId, mixArtId, playlistArtId, webapi, fame, type AlbumHit, type Mix, type PlaylistHit, type SearchUpdate, type Station, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, mixArtId, playlistArtId, webapi, fame, type AlbumHit, type Blend, type Mix, type PlaylistHit, type SearchUpdate, type Station, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -13,9 +13,11 @@
   import { closeOnBack } from "./back.svelte";
   import SelectBar from "./SelectBar.svelte";
 
-  import { moodsFor, onIt, together } from "./home";
+  import { among, madeFor, moodsFor, onIt, together } from "./home";
+  import { profile } from "./profile.svelte";
   import type { Mood } from "./moods";
   import StationArt from "./StationArt.svelte";
+  import BlendArt from "./BlendArt.svelte";
   import Tile from "./Tile.svelte";
 
   let { u, onmood }: { u: SearchUpdate; /** a mood or genre was picked */ onmood: (m: Mood) => void } = $props();
@@ -23,7 +25,7 @@
   closeOnBack(() => !!search.page, () => search.closePage());
   const r = $derived(u.results);
   const picking = search.picking;
-  const mixName = (m: Station | Mix) => ("id" in m ? m.title : m.song ? `${m.song} station` : `${m.artist.name} station`);
+  const mixName = (m: Station | Mix | Blend) => ("id" in m ? m.title : "artists" in m ? `Mix ${m.number}` : m.song ? `${m.song} station` : `${m.artist.name} station`);
   closeOnBack(() => picking.on, () => picking.stop());
   /** The songs that can be picked: the open page's, or the ones the search found. */
   const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : r.tracks);
@@ -92,7 +94,7 @@
     await web.importFrom("https://music.youtube.com/playlist?list=" + l.id);
   }
   /** The artist's songs are on their way, to play. */
-  const starting = $derived(!!search.fetching && !("id" in search.fetching) && !search.fetching.with.length);
+  const starting = $derived(!!search.fetching && "artist" in search.fetching && !search.fetching.with.length);
   function playTopSong(t: WebTrack) {
     const i = r.tracks.findIndex((x) => x.id === t.id);
     if (i >= 0) search.playSong(r.tracks, i);
@@ -156,16 +158,17 @@
         {/each}
       {/if}
     {:else if p.kind === "mix"}
-      {@const st = "id" in p.of ? null : p.of}
+      {@const st = "artist" in p.of ? p.of : null}
+      {@const blend = "artists" in p.of ? p.of : null}
       <div class="hero">
-        <div class="pic">{#if st}<StationArt s={st} />{:else}<Cover id={mixArtId(p.of as Mix)} name={mixName(p.of)} />{/if}</div>
+        <div class="pic">{#if st}<StationArt s={st} />{:else if blend}<BlendArt b={blend} />{:else}<Cover id={mixArtId(p.of as Mix)} name={mixName(p.of)} />{/if}</div>
         <div>
-          <p class="kicker">{st ? "Station" : "Playlist"}</p>
+          <p class="kicker">{st ? "Station" : blend ? madeFor(profile.name) : "Playlist"}</p>
           <h2 class="big">{st ? st.song ?? st.artist.name : mixName(p.of)}</h2>
-          <p class="muted">{st ? onIt(st) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          <p class="muted">{st ? onIt(st) : blend ? among(blend) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => web.play(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
-            {#if st}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
+            {#if st || blend}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
             <button class="btn tonal" onclick={() => (web.picker = { localIds: [], tracks: p.tracks! })}><Icon name="playlist-add" size={18} />Add to playlist</button>
             {@render selectButton(false)}
           {/if}

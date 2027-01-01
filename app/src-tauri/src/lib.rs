@@ -166,6 +166,7 @@ pub fn run() {
             web::web_featuring,
             web::web_station,
             web::web_mix,
+            web::web_blend,
             history::search_history,
             history::search_history_add,
             history::search_history_remove,

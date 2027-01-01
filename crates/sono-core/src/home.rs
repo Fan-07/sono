@@ -52,15 +52,27 @@ pub struct Mix {
     pub art: Option<String>,
 }
 
+/// A few artists you play who go together, in one mix. Like a station, its songs are only asked
+/// for when it's opened.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Blend {
+    /// The first is "Mix 1".
+    pub number: usize,
+    pub artists: Vec<ArtistHit>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Home {
+    pub blends: Vec<Blend>,
     pub stations: Vec<Station>,
     pub releases: Vec<Release>,
     pub mixes: Vec<Mix>,
 }
 
 const STATIONS: usize = 12;
+const BLENDS: usize = 6;
 /// A record counts as new for this many days.
 const NEW_FOR: i64 = 150;
 
@@ -94,7 +106,8 @@ pub fn home(yours: &[Seed], taste: &[String], today: i64) -> Result<Home, String
     // new records and playlists go by who's really yours, when that's known
     let close = if known == 0 { seeds.len() } else { known.min(seeds.len()) };
 
-    let looked: Vec<(Option<Station>, Vec<Release>, Vec<Mix>)> = std::thread::scope(|s| {
+    type Looked = (Option<(Station, Vec<ArtistHit>)>, Vec<Release>, Vec<Mix>);
+    let looked: Vec<Looked> = std::thread::scope(|s| {
         let asks: Vec<_> = seeds
             .iter()
             .enumerate()
@@ -114,8 +127,15 @@ pub fn home(yours: &[Seed], taste: &[String], today: i64) -> Result<Home, String
     });
 
     let (mut stations, mut releases, mut mixes) = (Vec::new(), Vec::new(), Vec::new());
-    for (st, re, mi) in looked {
-        stations.extend(st);
+    let mut circles = Vec::new();
+    for (i, (st, re, mi)) in looked.into_iter().enumerate() {
+        if let Some((station, like)) = st {
+            // (the charts aren't yours)
+            if i < known {
+                circles.push((station.artist.clone(), like));
+            }
+            stations.push(station);
+        }
         releases.extend(re);
         mixes.push(mi);
     }
@@ -124,7 +144,7 @@ pub fn home(yours: &[Seed], taste: &[String], today: i64) -> Result<Home, String
     }
     releases.sort_by(|a: &Release, b: &Release| b.date.cmp(&a.date));
     releases.truncate(24);
-    Ok(Home { stations, releases, mixes: in_turn(mixes, 20) })
+    Ok(Home { blends: blends_of(&circles), stations, releases, mixes: once_each(mixes, 20) })
 }
 
 /// For a search that means an artist: a station of theirs, and playlists they're on.
@@ -138,7 +158,7 @@ pub fn featuring(name: &str, id: Option<&str>, today: i64) -> Result<Home, Strin
         let mixes = s.spawn(|| mixes_with(&id, today));
         (station_of(artist, None), mixes.join().unwrap_or_default())
     });
-    Ok(Home { stations: station.into_iter().collect(), releases: Vec::new(), mixes })
+    Ok(Home { stations: station.into_iter().map(|(s, _)| s).collect(), mixes, ..Default::default() })
 }
 
 /// A station's songs: the one it starts with, then others that go with it. Different each time.
@@ -153,6 +173,29 @@ pub fn station_songs(song: Option<&str>, artist: &str, id: Option<&str>) -> Resu
     Ok(first.into_iter().chain(rest).collect())
 }
 
+/// A mix's songs: some of `yours` (ones you've played by these artists) between others by them
+/// and by artists like them. Different each time.
+pub fn blend_songs(artists: &[ArtistHit], yours: Vec<WebTrack>) -> Result<Vec<WebTrack>, String> {
+    let asked: Vec<Result<Vec<WebTrack>, String>> = std::thread::scope(|s| {
+        let asks: Vec<_> = artists.iter().map(|a| s.spawn(|| mix_of(&deezer_id(a)))).collect();
+        asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("it stopped".into()))).collect()
+    });
+    let mut lists = vec![yours];
+    let mut failed = None;
+    for a in asked {
+        match a {
+            Ok(songs) => lists.push(songs),
+            Err(e) => failed = Some(e),
+        }
+    }
+    if let (1, Some(e)) = (lists.len(), failed) {
+        return Err(e);
+    }
+    let mut songs = arrange(in_turn(lists), |t| (t.title.clone(), t.artist.clone()), &HashSet::new(), "");
+    songs.truncate(60);
+    Ok(songs)
+}
+
 /// The songs of a playlist (`Mix`).
 pub fn mix_songs(id: &str) -> Result<Vec<WebTrack>, String> {
     let id = id.strip_prefix("deezer:").unwrap_or(id);
@@ -164,10 +207,46 @@ fn deezer_id(a: &ArtistHit) -> String {
 }
 
 /// None when nobody is known to go with the artist: their station would have nothing on it.
-fn station_of(artist: ArtistHit, song: Option<String>) -> Option<Station> {
-    let v = deezer(&format!("/artist/{}/related?limit=4", deezer_id(&artist))).ok()?;
-    let with: Vec<ArtistHit> = v["data"].as_array()?.iter().filter_map(catalog::artist).take(3).collect();
-    (!with.is_empty()).then_some(Station { song, artist, with })
+/// Everyone who goes with them comes along, closest first.
+fn station_of(artist: ArtistHit, song: Option<String>) -> Option<(Station, Vec<ArtistHit>)> {
+    let v = deezer(&format!("/artist/{}/related?limit=20", deezer_id(&artist))).ok()?;
+    let like: Vec<ArtistHit> = v["data"].as_array()?.iter().filter_map(catalog::artist).collect();
+    let with = like.iter().take(3).cloned().collect();
+    (!like.is_empty()).then_some((Station { song, artist, with }, like))
+}
+
+/// Your artists (most played first, each with who goes with them) in groups that sound alike:
+/// up to three of yours, and others like them to make four. Nobody is in two.
+fn blends_of(yours: &[(ArtistHit, Vec<ArtistHit>)]) -> Vec<Blend> {
+    let knows = |like: &[ArtistHit], a: &ArtistHit| like.iter().any(|x| squash(&x.name) == squash(&a.name));
+    let kin = |a: &ArtistHit, b: &ArtistHit| {
+        let in_it = |f: &similar::Family, a: &ArtistHit| f.artists.iter().any(|x| squash(x.0) == squash(&a.name));
+        FAMILIES.iter().any(|f| in_it(f, a) && in_it(f, b))
+    };
+    let mut used: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for (i, (first, like)) in yours.iter().enumerate() {
+        if out.len() == BLENDS {
+            break;
+        }
+        if !used.insert(squash(&first.name)) {
+            continue;
+        }
+        let mut artists = vec![first.clone()];
+        for (a, theirs) in &yours[i + 1..] {
+            if artists.len() < 3 && (knows(like, a) || knows(theirs, first) || kin(first, a)) && used.insert(squash(&a.name)) {
+                artists.push(a.clone());
+            }
+        }
+        for a in like {
+            // (one of yours that's left gets a mix of their own)
+            if artists.len() < 4 && !yours.iter().any(|(y, _)| squash(&y.name) == squash(&a.name)) && used.insert(squash(&a.name)) {
+                artists.push(a.clone());
+            }
+        }
+        out.push(Blend { number: out.len() + 1, artists });
+    }
+    out
 }
 
 fn releases_of(artist: &ArtistHit, today: i64) -> Vec<Release> {
@@ -222,11 +301,22 @@ fn mixes_of(v: &Value, december: bool) -> Vec<Mix> {
         .collect()
 }
 
-/// One from each list in turn, each only once.
-fn in_turn(lists: Vec<Vec<Mix>>, most: usize) -> Vec<Mix> {
+/// One from each list in turn.
+fn in_turn<T>(lists: Vec<Vec<T>>) -> Vec<T> {
+    let mut lists: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
+    let mut out = Vec::new();
+    loop {
+        let had = out.len();
+        out.extend(lists.iter_mut().filter_map(Iterator::next));
+        if out.len() == had {
+            return out;
+        }
+    }
+}
+
+fn once_each(lists: Vec<Vec<Mix>>, most: usize) -> Vec<Mix> {
     let mut seen = HashSet::new();
-    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
-    (0..longest).flat_map(|i| lists.iter().filter_map(move |l| l.get(i))).filter(|m| seen.insert(m.id.clone())).take(most).cloned().collect()
+    in_turn(lists).into_iter().filter(|m| seen.insert(m.id.clone())).take(most).collect()
 }
 
 /// Today, as days since 1970.
@@ -296,8 +386,24 @@ mod tests {
     #[test]
     fn playlists_take_turns() {
         let m = |id: &str| Mix { id: id.into(), ..Default::default() };
-        let got = in_turn(vec![vec![m("a"), m("b"), m("c")], vec![m("b"), m("d")]], 3);
+        let got = once_each(vec![vec![m("a"), m("b"), m("c")], vec![m("b"), m("d")]], 3);
         assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "b", "d"]);
+    }
+
+    #[test]
+    fn mixes_put_artists_who_go_together_together() {
+        let a = |n: &str| ArtistHit { name: n.into(), ..Default::default() };
+        let who = |n: &str, like: &[&str]| (a(n), like.iter().map(|n| a(n)).collect::<Vec<_>>());
+        let got = blends_of(&[
+            who("Weezer", &["Blur", "Pixies", "Cake"]),
+            who("Madvillain", &["MF DOOM", "J Dilla"]),
+            who("Pavement", &["weezer", "Pixies"]),
+            who("MF DOOM", &["Madvillain", "J Dilla", "Nas"]),
+        ]);
+        let names: Vec<Vec<&str>> = got.iter().map(|b| b.artists.iter().map(|a| a.name.as_str()).collect()).collect();
+        assert_eq!(names, [vec!["Weezer", "Pavement", "Blur", "Pixies"], vec!["Madvillain", "MF DOOM", "J Dilla"]]);
+        assert_eq!(got[1].number, 2);
+        assert!(blends_of(&[]).is_empty());
     }
 
     #[test]

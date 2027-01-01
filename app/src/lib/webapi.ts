@@ -83,8 +83,10 @@ export type Station = { song: string | null; artist: ArtistHit; with: ArtistHit[
 export type Release = AlbumHit & { date: string; kind: string };
 /** A public playlist whose songs all play in Sono. */
 export type Mix = { id: string; title: string; art: string | null };
+/** A few of your artists who go together, in one mix: "Mix 1". */
+export type Blend = { number: number; artists: ArtistHit[] };
 /** What Discover starts with. `old`: kept from before, worth asking for again. */
-export type Home = { stations: Station[]; releases: Release[]; mixes: Mix[]; old?: boolean };
+export type Home = { blends?: Blend[]; stations: Station[]; releases: Release[]; mixes: Mix[]; old?: boolean };
 /** Live radio: it has no length, and there's nothing to jump in or save. */
 export const isRadio = (t: { id: string } | null | undefined) => !!t?.id.startsWith("radio:");
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
@@ -148,6 +150,7 @@ export const webapi = {
   featuring: (name: string, id: string | null) => invoke<Home>("web_featuring", { name, id }),
   /** A station's songs, different ones each time. */
   station: (s: Station) => invoke<WebTrack[]>("web_station", { song: s.song, artist: s.artist.name, id: s.artist.id }),
+  blend: (b: Blend) => invoke<WebTrack[]>("web_blend", { artists: b.artists }),
   mix: (id: string) => invoke<WebTrack[]>("web_mix", { id }),
   history: () => invoke<SearchEntry[]>("search_history"),
   historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),

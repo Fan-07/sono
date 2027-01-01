@@ -5,21 +5,26 @@
   import { web } from "./web.svelte";
   import { search } from "./search.svelte";
   import { start } from "./home.svelte";
-  import { asSong, cameOut, onIt, quickPicks, type QuickPick } from "./home";
+  import { among, asSong, cameOut, likedAlbums, madeFor, onIt, quickPicks, type Liked, type QuickPick } from "./home";
+  import { profile } from "./profile.svelte";
   import { albumArtId, artistArtId, mixArtId, type ArtistHit } from "./webapi";
   import Cover from "./Cover.svelte";
   import PlaylistArt from "./PlaylistArt.svelte";
+  import BlendArt from "./BlendArt.svelte";
   import StationArt from "./StationArt.svelte";
   import Tile from "./Tile.svelte";
 
-  export type Part = "stations" | "releases" | "mixes";
+  export type Part = "blends" | "liked" | "stations" | "releases" | "mixes";
   let { part, onpart }: { part: Part | null; onpart: (p: Part | null) => void } = $props();
 
   const h = $derived(start.home);
   const picks = $derived(quickPicks(search.recent, web.playlists, app.library.albums));
+  const liked = $derived(likedAlbums(search.recent, web.playlists, app.library.albums, picks));
   const parts: [Part, string, string, number][] = $derived([
+    ["blends", "Mixes", madeFor(profile.name), h?.blends?.length ?? 0],
     ["stations", "Stations", "Stations for you", h?.stations.length ?? 0],
     ["releases", "New releases", "New releases", h?.releases.length ?? 0],
+    ["liked", "Albums", "Albums with songs you like", liked.length],
     ["mixes", "Playlists", "Playlists to try", h?.mixes.length ?? 0],
   ]);
   const shown = $derived(parts.filter(([, , , n]) => n > 0));
@@ -29,6 +34,10 @@
     if (p.kind === "artist") return search.openArtist(named(p.name));
     if (p.album) return app.showAlbum(p.album.id);
     search.openAlbum({ title: p.name, artist: p.artist, art: null, tracks: search.recent.filter((r) => r.item.album === p.name && r.item.album_id.startsWith("web:")).map((r) => asSong(r.item)) });
+  }
+  function openLiked({ own, cover: _, ...a }: Liked) {
+    if (own) app.showAlbum(own.id);
+    else search.openAlbum(a);
   }
   const named = (name: string): ArtistHit => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null });
 </script>
@@ -54,31 +63,40 @@
   </div>
 {/if}
 
-{#if h}
+{#if h || liked.length}
   {#each shown.filter(([id]) => !part || part === id) as [id, , title, n] (id)}
     <div class="head">
       <h2>{title}</h2>
       {#if !part && n > 4}<button class="btn tonal small" onclick={() => onpart(id)}>Show all</button>{/if}
     </div>
     <div class={part ? "grid" : "shelf"}>
-      {#if id === "stations"}
-        {#each h.stations as s (s.artist.name)}
+      {#if id === "blends"}
+        {#each h?.blends ?? [] as b (b.number)}
+          <Tile title="Mix {b.number}" sub={among(b)} busy={search.fetching === b} onopen={() => search.openMix(b)} onplay={() => search.playMix(b)}><BlendArt {b} /></Tile>
+        {/each}
+      {:else if id === "liked"}
+        {#each liked as a (a.title + a.artist)}
+          <Tile title={a.title} sub={a.artist} onopen={() => openLiked(a)}><Cover id={a.cover} name={a.title} /></Tile>
+        {/each}
+      {:else if id === "stations"}
+        {#each h?.stations ?? [] as s (s.artist.name)}
           <Tile title={s.song ?? s.artist.name} sub={onIt(s)} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
         {/each}
       {:else if id === "releases"}
-        {#each h.releases as r (r.id ?? r.title + r.artist)}
+        {#each h?.releases ?? [] as r (r.id ?? r.title + r.artist)}
           <Tile title={r.title} sub={`${r.artist}\n${cameOut(r)}`} onopen={() => search.openAlbum(r)}><Cover id={albumArtId(r)} /></Tile>
         {/each}
       {:else}
-        {#each h.mixes as m (m.id)}
+        {#each h?.mixes ?? [] as m (m.id)}
           <Tile title={m.title} busy={search.fetching === m} onopen={() => search.openMix(m)} onplay={() => search.playMix(m)}><Cover id={mixArtId(m)} name={m.title} /></Tile>
         {/each}
       {/if}
     </div>
   {/each}
-{:else if start.loading}
-  <div class="head"><h2>Stations for you</h2></div>
-  <div class="shelf" role="status" aria-label="Picking stations">{#each Array(6) as _, i (i)}<div class="ghost"></div>{/each}</div>
+{/if}
+{#if !h && start.loading}
+  <div class="head"><h2>{madeFor(profile.name)}</h2></div>
+  <div class="shelf" role="status" aria-label="Picking songs for you">{#each Array(6) as _, i (i)}<div class="ghost"></div>{/each}</div>
 {/if}
 
 <style>

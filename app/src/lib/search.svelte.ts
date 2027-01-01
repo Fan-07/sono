@@ -9,11 +9,11 @@ import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
 import { Picking } from "./selection.svelte";
-import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Blend, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "moods" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix; tracks: WebTrack[] | null; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix | Blend; tracks: WebTrack[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -289,14 +289,14 @@ class Search {
   }
 
   /** The station or playlist whose songs are being fetched to play. */
-  fetching = $state<Station | Mix | null>(null);
+  fetching = $state<Station | Mix | Blend | null>(null);
 
-  private songsOf(m: Station | Mix) {
-    return "id" in m ? webapi.mix(m.id) : webapi.station(m);
+  private songsOf(m: Station | Mix | Blend) {
+    return "id" in m ? webapi.mix(m.id) : "artists" in m ? webapi.blend(m) : webapi.station(m);
   }
 
   /** A station's or a playlist's page, with its songs. */
-  async openMix(of: Station | Mix) {
+  async openMix(of: Station | Mix | Blend) {
     this.page = { kind: "mix", of, tracks: null };
     const opened = this.page;
     const tracks = await this.songsOf(of).catch(() => null);
@@ -304,7 +304,7 @@ class Search {
   }
 
   /** Play it from the start without opening it. */
-  async playMix(of: Station | Mix) {
+  async playMix(of: Station | Mix | Blend) {
     await this.playSoon(of, () => this.songsOf(of));
   }
 
@@ -315,7 +315,7 @@ class Search {
   }
 
   /** The last thing tapped is what plays: a slower one before it is forgotten. */
-  private async playSoon(of: Station | Mix, ask: () => Promise<WebTrack[]>) {
+  private async playSoon(of: Station | Mix | Blend, ask: () => Promise<WebTrack[]>) {
     this.fetching = of;
     const mine = this.fetching;
     const tracks = await app.run(ask());

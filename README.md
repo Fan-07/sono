@@ -28,7 +28,7 @@ Add your music folder once and Sono sorts it into albums. Nothing gets copied or
 
 ### Songs you don't have yet
 
-**Discover** searches free online music while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. Before you search, it has stations, new releases and playlists picked from what you play. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
+**Discover** searches free online music while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. Before you search, it has mixes made for you, stations, new releases and playlists picked from what you play. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
 
 <p align="center"><img src="docs/search.webp" width="820" alt="Searching for an artist in Discover: the artist on top, their songs next to it, and songs from your own library underneath"></p>
 

@@ -1,6 +1,6 @@
 // What Discover's start page works out by itself: the quick picks at the top, which moods a
 // search is about, and the one list of songs and albums for a search that means an artist.
-import { squashName, type AlbumHit, type Home, type Played, type Playlist, type QItem, type Source, type Station, type Release, type WebTrack } from "./webapi";
+import { squashName, type AlbumHit, type Blend, type Home, type Played, type Playlist, type QItem, type Source, type Station, type Release, type WebTrack } from "./webapi";
 import type { Album } from "./api";
 import { artistNames } from "./artists";
 import { GENRES } from "./genres";
@@ -81,7 +81,7 @@ export function together(artist: string, tracks: WebTrack[], albums: AlbumHit[],
 
 /** "Single, 21 Aug": what it is and when it came out. */
 export function cameOut(r: Release, locale?: string): string {
-  const kind = { ep: "EP", single: "Single" }[r.kind] ?? "Album";
+  const kind = r.kind === "ep" ? "EP" : r.kind === "single" ? "Single" : "Album";
   const d = new Date(r.date + "T00:00:00Z");
   return isNaN(+d) ? kind : `${kind}, ${d.toLocaleDateString(locale, { day: "numeric", month: "short", timeZone: "UTC" })}`;
 }
@@ -96,6 +96,35 @@ export function company(names: string[]): string {
 export function onIt(s: Station): string {
   const others = company(s.with.map((a) => a.name));
   return s.song ? `${s.artist.name}, w${others.slice(1)}` : others;
+}
+
+/** Who's in a mix: "Weezer, Blur, Cake and more" */
+export const among = (b: Blend) => b.artists.slice(0, 3).map((a) => a.name).join(", ") + " and more";
+
+/** The name over your mixes. */
+export const madeFor = (name: string) => `Made for ${name || "you"}`;
+
+/** An album with a song of yours on it, and the songs of it that are known already. */
+export type Liked = AlbumHit & { cover: string; /** it's in your library */ own?: Album };
+
+/** Albums that songs you like are on: the ones with a heart, newest first, then the online
+ *  ones you've played more than once. Not singles, and none that `picks` has already. */
+export function likedAlbums(played: Played[], playlists: Playlist[], albums: Album[], picks: QuickPick[] = [], most = 20): Liked[] {
+  const out = new Map<string, Liked>();
+  const nameOf = (title: string, artist: string) => squashName(title) + "|" + squashName(lead(artist));
+  const own = new Map(albums.map((a) => [nameOf(a.title, a.artist), a]));
+  const had = new Set(picks.flatMap((p) => (p.kind === "album" ? [nameOf(p.name, p.artist)] : [])));
+  const add = (song: string, title: string, artist: string, web: WebTrack | null, cover: string | null) => {
+    const key = nameOf(title, artist);
+    const mine = own.get(key);
+    if (!title.trim() || !lead(artist) || had.has(key) || (!mine && !web) || squashName(title.replace(/\s+-\s+single$/i, "")) === squashName(song)) return;
+    const a = out.get(key);
+    if (!a) out.set(key, { title: mine?.title ?? title, artist: mine?.artist ?? lead(artist), art: web?.art ?? null, tracks: web ? [web] : [], cover: mine?.id ?? cover ?? "web:" + web!.id, own: mine });
+    else if (web && !a.tracks.some((t) => t.id === web.id)) a.tracks.push(web);
+  };
+  for (const i of [...(playlists.find((p) => p.id === "liked")?.items ?? [])].reverse()) add(i.title, i.album, i.artist, i.web, null);
+  for (const { item: i } of played.filter((p) => p.plays > 1 && p.item.album_id.startsWith("web:") && !p.item.id.startsWith("radio:")).sort((a, b) => b.plays - a.plays)) add(i.title, i.album, i.artist, asSong(i), i.album_id);
+  return [...out.values()].slice(0, most);
 }
 
 /** Whether there's anything on it at all. */
