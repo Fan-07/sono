@@ -18,6 +18,12 @@
   import { artistArtId, type ArtistHit, type SearchEntry } from "../lib/webapi";
   import { closeOnBack } from "../lib/back.svelte";
   import { MOODS, type Mood } from "../lib/moods";
+  import StartPage, { type Part } from "../lib/StartPage.svelte";
+  import { start } from "../lib/home.svelte";
+  import { tick, untrack } from "svelte";
+
+  /** What the results page shows before a search has answered (a page can be open by then). */
+  const NOTHING = { seq: 0, query: "", results: { top: null, tracks: [], artists: [], albums: [], local: [] }, pending: [], failed: [], done: true, offline: false, provisional: false };
 
   let editingTaste = $state(false);
   let tasteDraft = $state(web.taste);
@@ -54,20 +60,36 @@
     if (mood?.is.name === m.name) mood = { is: m, found: found ?? { tracks: [], failed: [] }, failed: !found?.tracks.length };
   }
   function openArtist(a: ArtistHit) {
-    search.query = a.name;
-    search.run(false, sources);
     search.openArtist(a);
   }
 
+  /** The one kind of thing on the start page that's shown by itself ("Show all"). */
+  let part = $state<Part | null>(null);
+  closeOnBack(() => !!part, () => (part = null));
+
+  // opening something from the start page starts at its top; going back is where you were
+  let body = $state<HTMLDivElement>();
+  let startTop = 0;
+  const where = $derived(`${!!query.trim()}|${search.page?.kind ?? ""}|${mood?.is.name ?? ""}|${part ?? ""}`);
+  let was = untrack(() => where);
+  $effect.pre(() => {
+    const now = where;
+    if (now === was) return;
+    if (was === "false|||" && body) startTop = body.scrollTop;
+    was = now;
+    tick().then(() => body?.scrollTo(0, now === "false|||" ? startTop : 0));
+  });
+
   $effect(() => {
     web.init().then(() => web.loadForYou());
-    search.init();
+    search.init().then(() => start.load());
   });
   // back online: carry on where things were
   $effect(() =>
     net.onBack(() => {
       if (web.forYou && !web.forYou.tracks.length) web.loadForYou(true);
       loadArtists();
+      start.load();
       if (!stations.length) loadStations();
       if (mood?.failed) openMood(mood.is);
       if (query.trim() && (!search.update || search.update.offline)) search.run(false, sources);
@@ -83,7 +105,7 @@
         const until = Date.now() + 8000;
         do await new Promise((ok) => setTimeout(ok, 200));
         while (search.searching && Date.now() < until);
-      } else await Promise.all([web.loadForYou(true), loadArtists(), loadStations(), search.loadRecent(), mood && openMood(mood.is)]);
+      } else await Promise.all([web.loadForYou(true), start.load(true), loadArtists(), loadStations(), search.loadRecent(), mood && openMood(mood.is)]);
     }),
   );
 
@@ -130,6 +152,7 @@
   }
 
   function clear() {
+    mood = null;
     search.clear();
   }
 </script>
@@ -139,7 +162,7 @@
     <h1>Discover</h1>
     <form class="search" role="search" onsubmit={(e) => { e.preventDefault(); search.submit(sources); }}>
       <Icon name="search" size={18} />
-      <input placeholder="What do you want to play?" title={phone ? undefined : `Search (${keys.search} or /)`} value={query} oninput={(e) => search.type(e.currentTarget.value, sources)} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
+      <input placeholder="What do you want to play?" title={phone ? undefined : `Search (${keys.search} or /)`} value={query} oninput={(e) => (mood = null, search.type(e.currentTarget.value, sources))} onkeydown={onKey} spellcheck="false" autocomplete="off" aria-label="Search songs, artists, albums and your library" />
       {#if query}<button type="button" class="clear" onclick={clear} aria-label="Clear search"><Icon name="close" size={16} /></button>{/if}
     </form>
     <OfflineButton />
@@ -182,15 +205,15 @@
     </div>
   {/if}
 
-  <div class="scroll body">
-    {#if query.trim()}
-      {#if search.update}
-        <SearchResults u={search.update} />
+  <div class="scroll body" bind:this={body}>
+    {#if !mood && (query.trim() || search.page)}
+      {#if search.update || search.page}
+        <SearchResults u={search.update ?? NOTHING} onmood={openMood} />
       {:else}
         <div class="loading"><span class="spin"></span>Searching…</div>
       {/if}
     {:else if mood}
-      <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />Search</button>
+      <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />{query.trim() ? "Results" : "Discover"}</button>
       <div class="head">
         <h2 class="mname">{mood.is.name}</h2>
         {#if mood.found?.tracks.length}<button class="btn small" onclick={() => web.play(mood!.found!.tracks, 0)}><Icon name="play" size={16} />Play all</button>{/if}
@@ -215,6 +238,9 @@
         {/if}
       {/each}
     {:else}
+      <StartPage {part} onpart={(p) => (part = p)} />
+      {#if !part}
+      {@render recentlyPlayed()}
       {#if artists.length}
         <div class="head"><h2>Top artists</h2></div>
         <div class="shelf artists">
@@ -233,7 +259,7 @@
           <button class="btn tonal small" onclick={() => search.clearHistory()}>Clear recent searches</button>
         </div>
         <div class="recents">
-          {#each search.history.slice(0, 12) as e (e.kind + (e.track?.id ?? e.artist?.name ?? e.local ?? e.text))}
+          {#each search.history.slice(0, 8) as e (e.kind + (e.track?.id ?? e.artist?.name ?? e.local ?? e.text))}
             <div class="recent">
               <button class="rmain" onclick={() => again(e)}>
                 {#if e.kind === "song" && e.track}
@@ -273,25 +299,6 @@
                 <span class="pt">{t.title}</span>
                 <span class="ps">{t.artist}</span>
               </button>
-            </div>
-          {/each}
-        </div>
-      {/if}
-
-      {#if search.recent.length}
-        <div class="head">
-          <h2>Recently played</h2>
-          <button class="btn tonal small" onclick={() => search.forgetPlayed(null)}>Clear</button>
-        </div>
-        <div class="shelf">
-          {#each search.recent.slice(0, 30) as p, i (p.item.id)}
-            <div class="pcard">
-              <button class="pmain" onclick={() => search.playRecent(i)} title="Play {p.item.title}">
-                <Cover id={p.item.album_id} size="132px" />
-                <span class="pt">{p.item.title}</span>
-                <span class="ps">{p.item.artist}</span>
-              </button>
-              <button class="icon-btn px" onclick={() => search.forgetPlayed(p.item.id)} aria-label="Remove {p.item.title} from recently played" title="Remove"><Icon name="close" size={14} /></button>
             </div>
           {/each}
         </div>
@@ -348,10 +355,32 @@
           {/each}
         </div>
       {/if}
+      {/if}
     {/if}
     <p class="credit faint">Songs come from Audius, Openverse (which gathers openly licensed music from many sites), the Internet Archive{hasJamendo ? ", ccMixter and Jamendo" : " and ccMixter"}, where artists share their music for free. Free to play; free to download where the artist allows it. Song and album details come from Deezer, Apple, MusicBrainz, ListenBrainz and Discogs. Suggestions, playlists and videos come from YouTube, and radio stations from Radio Browser. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. Discogs is a trademark of Zink Media, LLC.</p>
   </div>
 </section>
+
+{#snippet recentlyPlayed()}
+      {#if search.recent.length}
+        <div class="head">
+          <h2>Recently played</h2>
+          <button class="btn tonal small" onclick={() => search.forgetPlayed(null)}>Clear</button>
+        </div>
+        <div class="shelf">
+          {#each search.recent.slice(0, 30) as p, i (p.item.id)}
+            <div class="pcard">
+              <button class="pmain" onclick={() => search.playRecent(i)} title="Play {p.item.title}">
+                <Cover id={p.item.album_id} size="132px" />
+                <span class="pt">{p.item.title}</span>
+                <span class="ps">{p.item.artist}</span>
+              </button>
+              <button class="icon-btn px" onclick={() => search.forgetPlayed(p.item.id)} aria-label="Remove {p.item.title} from recently played" title="Remove"><Icon name="close" size={14} /></button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+{/snippet}
 
 <style>
   .disc { height: 100%; display: flex; flex-direction: column; padding: 28px 0 0; }

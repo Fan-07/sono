@@ -12,10 +12,11 @@
   import type { Picking } from "./selection.svelte";
   import * as fmt from "./format";
 
-  let { t, onplay, picking, all = [] }: {
+  let { t, onplay, picking, all = [], label = "" }: {
     t: WebTrack; onplay: () => void;
     /** Songs are being picked in this list: a tap ticks instead of playing. `all`: the list, for Shift. */
     picking?: Picking; all?: string[];
+    /** What it is, in a list that has more than songs. */ label?: string;
   } = $props();
   const picks = $derived(!!picking?.on);
   const picked = $derived(picks && picking!.ids.has(t.id));
@@ -35,7 +36,7 @@
     </span>
     <span class="text">
       <span class="title">{t.title}</span>
-      <span class="artist">{t.artist || "Unknown artist"}</span>
+      <span class="artist">{label ? `${label}, ` : ""}{t.artist || "Unknown artist"}</span>
     </span>
     {#if t.mine}
       <span class="src" title="You have this song: it plays your own file, in full">Your library</span>

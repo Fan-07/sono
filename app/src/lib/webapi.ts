@@ -77,6 +77,14 @@ export type ListedSong = { title: string; artist: string; duration: number };
 export type Extras = { playlists: PlaylistHit[]; mixes: WebTrack[] };
 /** Things to leave on: free mixes that play like any song, and radio stations. */
 export type Lasting = { mixes: WebTrack[]; stations: WebTrack[] };
+/** Endless songs around a song or an artist; they're asked for when it's opened. */
+export type Station = { song: string | null; artist: ArtistHit; with: ArtistHit[] };
+/** A record that came out lately: `date` "2026-08-21", `kind` "album", "ep" or "single". */
+export type Release = AlbumHit & { date: string; kind: string };
+/** A public playlist whose songs all play in Sono. */
+export type Mix = { id: string; title: string; art: string | null };
+/** What Discover starts with. `old`: kept from before, worth asking for again. */
+export type Home = { stations: Station[]; releases: Release[]; mixes: Mix[]; old?: boolean };
 /** Live radio: it has no length, and there's nothing to jump in or save. */
 export const isRadio = (t: { id: string } | null | undefined) => !!t?.id.startsWith("radio:");
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
@@ -128,6 +136,14 @@ export const webapi = {
   listed: (id: string) => invoke<ListedSong[]>("web_playlist", { id }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
   topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
+  /** Stations, new records and playlists for what you play. What's kept from last time comes
+   *  at once (empty the first time); `fresh` asks for all of it again. */
+  home: (taste: string[], fresh: boolean) => invoke<Home>("web_home", { taste, fresh }),
+  /** A station for an artist, and playlists they're on. */
+  featuring: (name: string, id: string | null) => invoke<Home>("web_featuring", { name, id }),
+  /** A station's songs, different ones each time. */
+  station: (s: Station) => invoke<WebTrack[]>("web_station", { song: s.song, artist: s.artist.name, id: s.artist.id }),
+  mix: (id: string) => invoke<WebTrack[]>("web_mix", { id }),
   history: () => invoke<SearchEntry[]>("search_history"),
   historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),
   historyRemove: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_remove", { entry }),
@@ -238,6 +254,9 @@ export function albumArtId(a: AlbumHit): string {
 export function playlistArtId(p: { id: string }): string {
   return "web:ytlist:" + p.id;
 }
+
+/** The cover-art id for one of Discover's playlists. */
+export const mixArtId = (m: { id: string }) => "web:mix:" + m.id;
 
 /** Suggestions worth showing: not what's typed already, and a few at most. */
 export function worthSuggesting(q: string, found: string[], most = 6): string[] {

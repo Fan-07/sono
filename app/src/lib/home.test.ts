@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { cameOut, company, moodsFor, quickPicks, together } from "./home";
+import type { AlbumHit, Played, Playlist, Release, WebTrack } from "./webapi";
+
+const played = (title: string, artist: string, album: string, plays: number, album_id = "web:x"): Played => ({ item: { id: title, path: "/" + title, title, artist, album, album_id, duration: 1 }, plays, last: 1 });
+const list = (id: string, ids: string[], created = 1) => ({ id, name: id, created, items: ids.map((local) => ({ local, web: null })) }) as unknown as Playlist;
+
+describe("quickPicks", () => {
+  it("takes turns between playlists, albums and artists", () => {
+    const got = quickPicks([played("a", "Weezer", "Pinkerton", 5), played("b", "Weezer", "Pinkerton", 3), played("c", "Blur, Gorillaz", "13", 9), played("d", "Unknown artist", "", 50)], [list("empty", []), list("Rain", ["/a"]), list("New", ["/z"], 9)], []);
+    expect(got.map((p) => p.name)).toEqual(["Rain", "Pinkerton", "Blur", "New", "Weezer"]);
+  });
+  it("uses your own album when you have it, and stops at the most", () => {
+    const own = { id: "al1", title: "Pinkerton", artist: "Weezer", year: null, tracks: [], duration: 0 };
+    const got = quickPicks([played("a", "Weezer", "pinkerton", 1, "al1"), played("b", "Weezer", "pinkerton", 1, "al1")], [], [own]);
+    expect(got[0]).toMatchObject({ kind: "album", name: "Pinkerton", album: own });
+    expect(quickPicks(Array.from({ length: 20 }, (_, i) => played("s" + i, "Artist " + i, "", 1)), [], [])).toHaveLength(8);
+  });
+});
+
+it("finds moods by name, but not for every search", () => {
+  const names = (q: string) => moodsFor(q).map((m) => m.name);
+  expect(names("rock")).toContain("Rock");
+  expect(names("sad jazz")).toEqual(["Jazz"]);
+  expect(names("r&b")).toContain("R&B");
+  expect(names("weezer")).toEqual([]);
+  expect(names("po")).toEqual([]);
+});
+
+it("mixes an artist's albums in between their songs", () => {
+  const songs = ["1", "2", "3", "4", "5"].map((title) => ({ title }) as WebTrack);
+  const albums = [["Pinkerton", "Weezer"], ["Tribute", "Someone else"], ["Maladroit", "Weezer"]].map(([title, artist]) => ({ title, artist, tracks: [] }) as unknown as AlbumHit);
+  expect(together("weezer", songs, albums).map((r) => (r.kind === "song" ? r.song.title + "@" + r.at : r.album.title))).toEqual(["1@0", "2@1", "Pinkerton", "3@2", "4@3", "Maladroit", "5@4"]);
+});
+
+it("says things in words", () => {
+  expect(company(["The Killers", "Blur", "Foo Fighters"])).toBe("With The Killers, Blur and Foo Fighters");
+  expect(company([])).toBe("");
+  expect(cameOut({ kind: "single", date: "2026-08-21" } as Release, "en-GB")).toBe("Single, 21 Aug");
+  expect(cameOut({ kind: "album", date: "?" } as Release)).toBe("Album");
+});

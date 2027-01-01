@@ -29,7 +29,8 @@
   let newOfflinePl = $state<Playlist | null>(null);
   let query = $state(app.librarySearch);
   app.librarySearch = "";
-  let album = $state<Album | null>(null);
+  let album = $state<Album | null>(app.library.albums.find((a) => a.id === app.libraryAlbum) ?? null);
+  app.libraryAlbum = "";
   closeOnBack(() => !!album, () => closeAlbum());
 
   function loadDownloads() {

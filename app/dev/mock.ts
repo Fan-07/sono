@@ -290,6 +290,18 @@ mockIPC(
         return null;
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
+      case "web_home": case "web_featuring": {
+        const who = (name: string) => ({ name, art: "x", songs: 0, plays: 0, followers: 90000, id: "deezer:" + name.length });
+        const st = [["Paper Moons", "Mira Vale", "Ostrava", "Juno Park", "Lumen"], [null, "The Quiet Hours", "Kalua", "Mira Vale", "Ostrava"], ["Everything I Never Said Under the Lights", "Juno Park", "Lumen", "Kalua", "Ostrava"], [null, "Ostrava", "Juno Park", "Lumen", "Kalua"], ["Rainy Window", "Kalua", "Mira Vale", "Lumen", "Juno Park"], [null, "Lumen", "Ostrava", "Kalua", "Mira Vale"]]
+          .map(([song, a, ...w]) => ({ song, artist: who(a!), with: w.map((x) => who(x!)) }));
+        const mixes = ["Soft mornings", "90s rock", "Indie road trip", "Rain on the roof", "Acoustic essentials", "Night shift"].map((title, i) => ({ id: "deezer:" + i, title, art: "x" }));
+        if (cmd === "web_featuring") return { stations: [{ ...st[0], song: null, artist: who(a.name) }], releases: [], mixes };
+        // &firsthome=1: nothing kept yet, so it has to be fetched
+        if (!a.fresh && q.get("firsthome")) return { stations: [], releases: [], mixes: [], old: true };
+        const home = { stations: st, mixes, old: false, releases: [["Glass Weather", "Mira Vale", "2026-12-18", "album"], ["Undertow", "Ostrava", "2026-12-04", "single"], ["Small Hours", "Kalua", "2026-11-20", "ep"], ["Letters Home", "Juno Park", "2026-10-30", "album"], ["Second Snow", "The Quiet Hours", "2026-10-09", "single"]].map(([title, artist, date, kind], i) => ({ title, artist, date, kind, art: "x", tracks: [], year: 2026, id: "deezer:r" + i })) };
+        return a.fresh ? new Promise((ok) => setTimeout(() => ok(home), 1500)) : home;
+      }
+      case "web_station": case "web_mix": return new Promise((ok) => setTimeout(() => ok(webTracks), 400));
       case "web_artist": return webTracks.filter((t) => t.artist === a.name);
       case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];

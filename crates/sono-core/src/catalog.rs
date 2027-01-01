@@ -434,7 +434,7 @@ fn albums_of(v: &Value) -> Vec<AlbumHit> {
 }
 
 /// An album, as Sono's database or Deezer itself tells it.
-fn album_hit(v: &Value) -> Option<AlbumHit> {
+pub(crate) fn album_hit(v: &Value) -> Option<AlbumHit> {
     let title = s(&v["title"]);
     let artist = v["artist"].as_str().map_or_else(|| s(&v["artist"]["name"]), str::to_string);
     if title.is_empty() || artist.is_empty() {

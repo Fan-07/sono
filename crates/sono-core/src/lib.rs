@@ -45,5 +45,6 @@ pub mod ytm;
 pub mod lyrics;
 pub mod search;
 pub mod similar;
+pub mod home;
 pub mod net;
 pub mod colormap;
