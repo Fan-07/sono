@@ -106,7 +106,7 @@
   <div class="page vis" style:opacity={1 - Math.max(0, at)} use:drag={pullShut}>{#if showVis}<Visualizer full />{/if}</div>
   {#if skin.s.lyrics.backdrop && showWords}<div class="aurora" style:opacity={Math.max(0, at)} aria-hidden="true"><i></i><i></i></div>{/if}
   <div class="page words" inert={page === 0} style:transform="translateX({(1 - at) * 100}%)">
-    {#if t && showWords}<Lyrics track={t} position={app.frame.position || s.position} duration={s.duration} />{/if}
+    {#if t && showWords}<Lyrics track={t} position={app.frame.position || s.position} duration={s.duration} exact={s.exact} paused={!s.playing} />{/if}
   </div>
   <div class="head" use:drag={pullShut} ondblclick={(e) => e.stopPropagation()}>
     <button class="grab" onclick={onclose} aria-label="Pull down to leave" title="Pull down to leave"></button>
@@ -182,7 +182,7 @@
     padding-top: 3vh; position: relative;
     transition: opacity 500ms var(--ease);
   }
-  .asleep .bottom, .asleep .head { opacity: 0; }
+  .asleep .bottom, .asleep .head, .asleep :global(.tools) { opacity: 0; }
   /* the full title and artist, wrapping onto more lines rather than being cut off */
   .who { min-width: 0; flex: 1; }
   .title { font-size: clamp(22px, 3vw, 40px); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }

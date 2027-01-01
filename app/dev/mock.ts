@@ -57,7 +57,7 @@ let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60
 const status: Status = {
   // &long=1: a song with a very long name and artist, to check nothing gets cut off
   track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
-  position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
+  position: 71, duration: tracks[0].duration, exact: true, playing: playing && !q.get("paused"), volume: 0.7, speed: 1, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4), similar_from: 1,
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
@@ -188,7 +188,9 @@ mockIPC(
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       // &beat=0.8: a beat twice a second, that hard
       case "set_beats": clearInterval(beat); if (a.on) beat = setInterval(() => emit("sono://beat", Number(q.get("beat") ?? 0.6)), 500); return null;
-      case "lyrics_get": if (q.get("nolyrics")) return null; return {
+      // &plain=1: words without times. &cut=20: the copy playing is that much longer than its name says
+      case "lyrics_translate": return { from: "en", lines: (a.lines as string[]).map((l) => l && (q.get("say") ?? `(${a.to}) ${[...l].reverse().join("")}`)) };
+      case "lyrics_get": if (q.get("nolyrics")) return null; if (q.get("plain")) return { plain: Array.from({ length: 40 }, (_, i) => (i % 6 === 5 ? "" : `Line ${i + 1} of a song with no times to it`)).join("\n"), synced: [], instrumental: false, source: "LRCLIB" }; return {
         plain: "", instrumental: false, source: "LRCLIB",
         synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
           .map((text, i) => ({ at: 58 + i * 4, text })),

@@ -8,10 +8,15 @@
   import { current, prepare, through } from "./lyriclines";
   import type { Snippet } from "svelte";
 
-  let { synced, position, duration = 0, onpick, foot }: {
+  let { synced, position, duration = 0, paused = false, said, sayIn, onpick, foot }: {
     synced: { at: number; text: string }[];
     position: number;
     duration?: number;
+    /** the song is paused: nothing here moves either */
+    paused?: boolean;
+    /** each line in another language ("" = nothing to add), and which one */
+    said?: string[];
+    sayIn?: string;
     onpick?: (at: number) => void;
     foot?: Snippet;
   } = $props();
@@ -19,6 +24,9 @@
   const look = $derived(skin.s.lyrics);
   const lines = $derived(prepare(synced, duration));
   const at = $derived(current(lines, position));
+  /** `prepare` may have put a break before the first line. */
+  const extra = $derived(lines.length - synced.length);
+  const say = (i: number) => said?.[i - extra];
   const glow = $derived(look.color ?? (tint.colors ? css(tint.colors[0]) : "var(--ink)"));
 
   let box = $state<HTMLDivElement>();
@@ -78,11 +86,15 @@
   {:else}{line.text}{/if}
 {/snippet}
 
-<div class="wrap {look.style}" class:center={look.align === "center"} class:tinted={!!look.color} style:--glow={glow} style:--size={look.size} bind:clientHeight={height}>
+{#snippet also(i: number)}
+  {#if say(i)}<span class="also" dir="auto" lang={sayIn}>{say(i)}</span>{/if}
+{/snippet}
+
+<div class="wrap {look.style}" class:center={look.align === "center"} class:tinted={!!look.color} class:paused style:--glow={glow} style:--size={look.size} bind:clientHeight={height}>
   {#if look.style === "one"}
     <div class="single">
       {#if one}
-        {#key at}<button class="line on" class:rtl={one.rtl} onclick={() => pick(one.at)}>{@render sung(one, at >= 0)}</button>{/key}
+        {#key at}<button class="line on" class:rtl={one.rtl} onclick={() => pick(one.at)}>{@render sung(one, at >= 0)}{@render also(Math.max(at, 0))}</button>{/key}
         {@const next = lines.slice(Math.max(at, 0) + 1).find((l) => l.words.length)}
         {#key next}<p class="next">{next?.text ?? ""}</p>{/key}
       {/if}
@@ -92,7 +104,7 @@
     <div class="lines scroll" class:free class:blur={look.blur} bind:this={box} onwheel={browse} ontouchmove={browse}>
       <div class="pad"></div>
       {#each lines as l, i (i)}
-        <button class="line" class:on={i === at} class:past={i < at} class:rtl={l.rtl} data-line={i} style:--far={Math.min(4, Math.abs(i - Math.max(at, 0)))} onclick={() => pick(l.at)}>{@render sung(l, i === at)}</button>
+        <button class="line" class:on={i === at} class:past={i < at} class:rtl={l.rtl} data-line={i} style:--far={Math.min(4, Math.abs(i - Math.max(at, 0)))} onclick={() => pick(l.at)}>{@render sung(l, i === at)}{@render also(i)}</button>
       {/each}
       {@render foot?.()}
       <div class="pad"></div>
@@ -140,10 +152,18 @@
   .rtl .w { background-image: linear-gradient(-90deg, var(--lit) calc(var(--p) * 130% - 30%), var(--dim) calc(var(--p) * 130%)); }
   .w.done { color: var(--lit); background: none; transform: translateY(-0.045em); text-shadow: 0 0 0.7em color-mix(in srgb, var(--glow) 75%, transparent); }
 
+  /* the same line in another language */
+  .also {
+    display: block; margin-top: 0.18em; font-family: var(--font, inherit); font-size: max(14px, 0.56em); font-weight: 550; line-height: 1.3; letter-spacing: 0;
+    color: var(--ink); opacity: 0.72;
+  }
+  .one .also { font-size: max(15px, 0.38em); }
+
   /* a break in the words: three dots that fill one after another */
   .rest { display: inline-flex; gap: 0.34em; align-items: center; height: 1.2em; vertical-align: top; }
   .rest i { width: 0.36em; height: 0.36em; border-radius: 50%; background: var(--lit); opacity: calc(0.28 + var(--p) * 0.72); transform: scale(calc(0.7 + var(--p) * 0.5)); }
   .rest.live { animation: breathe 2.4s ease-in-out infinite; transform-origin: 0 50%; }
+  .paused .rest.live { animation-play-state: paused; }
   .center .rest.live, .one .rest.live { transform-origin: 50% 50%; }
   @keyframes breathe { 50% { transform: scale(1.12); } }
 

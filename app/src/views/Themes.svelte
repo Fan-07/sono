@@ -171,12 +171,14 @@
     app.say("Everything is back to the original Sono look");
   }
 
-  // the lyrics preview sings a few lines of its own, over and over, while it's on screen
+  // the lyrics preview sings a few lines of its own, over and over, while it's on screen.
+  // Pausing your music pauses them too (with nothing to play, they just go on)
   const sample = ["Every setting that you try", "lights these words as they go by", "", "Make them big or make them small", "Sono will remember it all"].map((text, i) => ({ at: i * 3.4, text }));
   let songAt = $state(0);
   let lyricsBox = $state<HTMLDivElement>();
+  const held = $derived(!!app.status.track && !app.status.playing);
   $effect(() => {
-    if (!lyricsBox) return;
+    if (!lyricsBox || held) return;
     let clock: ReturnType<typeof setInterval> | undefined;
     const seen = new IntersectionObserver(([e]) => {
       clearInterval(clock);
@@ -495,7 +497,7 @@
   <!-- lyrics -->
   <div class="group" id="t-lyrics">
     {@render head("Lyrics", "lyrics")}
-    <div class="preview words" bind:this={lyricsBox}><LyricLines synced={sample} position={songAt} duration={17} /></div>
+    <div class="preview words" bind:this={lyricsBox}><LyricLines synced={sample} position={songAt} duration={17} paused={held} /></div>
     {@render choose("Style", [["flow", "Flowing"], ["one", "One line"], ["dots", "Dotted"], ["simple", "Simple"]], s.lyrics.style, (v) => setLyrics("style", v as LyricsLook["style"]))}
     {@render choose("Lined up", [["left", "Left"], ["center", "Middle"]], s.lyrics.align, (v) => setLyrics("align", v as LyricsLook["align"]))}
     {@render slider("Size", s.lyrics.size, 0.7, 1.5, 0.05, pct(s.lyrics.size), (v) => setLyrics("size", v))}
