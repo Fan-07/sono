@@ -334,6 +334,8 @@ pub struct Status {
     pub track: Option<QItem>,
     pub position: f64,
     pub duration: f64,
+    /// `duration` was measured: until all of a song is in, it's only what its name said.
+    pub exact: bool,
     pub playing: bool,
     pub volume: f32,
     /// Playback speed, 1.0 = normal.
@@ -431,6 +433,7 @@ pub fn status(st: &AppState) -> Status {
         track,
         position,
         duration,
+        exact: !st.loading.load(Ordering::Relaxed) && e.as_ref().is_some_and(|e| e.is_whole()),
         playing: e.as_ref().is_some_and(|e| e.is_playing()),
         volume: e.as_ref().map_or(0.8, |e| e.volume()),
         speed: e.as_ref().map_or(1.0, |e| e.speed()),

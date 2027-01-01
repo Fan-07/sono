@@ -89,8 +89,9 @@ pub fn lrclib(title: &str, artist: &str, album: &str, duration: f64) -> Result<O
 }
 
 /// How far apart in length (seconds) two copies of a song can be with the lines still on time.
-/// Further apart, it's another cut: the words are the same, but not when they're sung.
-const IN_TIME: f64 = 5.0;
+/// Further apart, it's another cut (a longer intro, often): the words are the same, but not when
+/// they're sung.
+pub const IN_TIME: f64 = 3.0;
 
 /// The lyrics that fit the song asked for best, out of what a search found: surely the same
 /// song, then timed ones that keep time with it, then the nearest in length.
@@ -198,6 +199,8 @@ mod tests {
         // one that keeps time wins, wherever it is in the list, and so does the nearest
         let l = pick(&[hit(258.0, true, "longer"), hit(239.0, false, "untimed"), hit(241.0, true, "near"), hit(238.0, true, "same")], &want).unwrap();
         assert_eq!((l.plain.as_str(), l.synced.len()), ("same", 1));
+        // four seconds are enough for the words to be on before the singing is
+        assert!(pick(&[hit(242.0, true, "late")], &want).unwrap().synced.is_empty());
         // far longer is somebody's live take
         assert!(pick(&[hit(300.0, true, "live")], &want).is_none());
         // no length to go by: as good as it gets
