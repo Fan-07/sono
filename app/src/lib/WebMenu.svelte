@@ -40,6 +40,11 @@
       });
   });
 
+  $effect(() => {
+    const m = web.menu;
+    if (m?.tracks.length === 1) web.look(m.tracks[0]);
+  });
+
   function close() {
     web.menu = null;
   }
@@ -89,8 +94,8 @@
       {#if isRadio(one)}
         <!-- (live: nothing to save) -->
       {:else if one.downloadable || (one.preview && !one.mine && !one.missing && !web.missing.has(one.id))}
-        <button role="menuitem" disabled={web.saved.has(one.id) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
-          <Icon name={web.saved.has(one.id) ? "check" : "save"} size={20} />{web.saved.has(one.id) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
+        <button role="menuitem" disabled={web.has(one) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
+          <Icon name={web.has(one) ? "check" : "save"} size={20} />{web.has(one) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
         </button>
       {:else if !one.preview && one.stream}
         <!-- streaming-only: kept inside Sono for offline, not as a file -->

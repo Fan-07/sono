@@ -159,6 +159,8 @@ export const webapi = {
   kept: () => invoke<string[]>("web_kept"),
   /** Whether an online song is on this device for good (downloaded, kept, or yours already). */
   have: (track: WebTrack) => invoke<boolean>("web_have", { track }),
+  /** The same for many songs: the ids of the ones that are here. */
+  haveThese: (tracks: WebTrack[]) => invoke<string[]>("web_have_these", { tracks }),
   downloads: () => invoke<DownloadsView>("web_downloads"),
   /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
   downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),

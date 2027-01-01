@@ -27,6 +27,10 @@ class Web {
   keys = $state<Keys>({ jamendo: null, tidal_url: null });
   /** Songs saved for offline, by id: shows a tick instead of the download button. */
   saved = $state<Set<string>>(new Set(readList("sono.saved")));
+  /** What's really on this device, for songs on screen: a downloaded song still counts after
+   *  Sono was reinstalled (`saved` is forgotten then), and a deleted one doesn't. */
+  private here = $state<Map<string, boolean>>(new Map());
+  private asking = new Map<string, WebTrack>();
   saving = $state<Set<string>>(new Set());
   /** Streaming-only songs saved for offline inside the app, by id. */
   kept = $state<Set<string>>(new Set());
@@ -240,8 +244,33 @@ class Web {
     if (!wasEmpty) app.say(next ? "Playing next" : "Added to queue");
   }
 
+  /** Whether this song has been downloaded (or is here anyway). */
+  has(t: WebTrack) {
+    return this.here.get(t.id) ?? this.saved.has(t.id);
+  }
+
+  /** Find out whether a song that came on screen is on this device. A whole list that
+   *  appears at once is asked about in one go. */
+  look(t: WebTrack) {
+    if (!this.asking.size) setTimeout(() => this.ask(), 0);
+    this.asking.set(t.id, t);
+  }
+
+  private async ask() {
+    const tracks = [...this.asking.values()];
+    this.asking.clear();
+    const found = await webapi.haveThese(tracks).catch(() => null);
+    if (!found) return;
+    const ids = new Set(found);
+    if (tracks.every((t) => this.here.get(t.id) === ids.has(t.id))) return;
+    const here = new Map(this.here);
+    for (const t of tracks) here.set(t.id, ids.has(t.id));
+    this.here = here;
+  }
+
   /** A song that was downloaded and has been deleted since: it can be downloaded again. */
   forgetSaved(id: string) {
+    if (this.here.get(id)) this.here = new Map(this.here).set(id, false);
     if (this.saved.has(id)) {
       this.saved = new Set([...this.saved].filter((x) => x !== id));
       localStorage.setItem("sono.saved", JSON.stringify([...this.saved]));
@@ -250,7 +279,7 @@ class Web {
   }
 
   async download(t: WebTrack) {
-    if (this.saving.has(t.id) || this.saved.has(t.id)) return;
+    if (this.saving.has(t.id) || this.has(t)) return;
     this.saving = new Set([...this.saving, t.id]);
     let r: { path: string; existed: boolean } | undefined;
     try {
@@ -269,6 +298,7 @@ class Web {
       this.missing = new Set([...this.missing].filter((x) => x !== t.id));
     }
     this.saved = new Set([...this.saved, t.id]);
+    this.here = new Map(this.here).set(t.id, true);
     localStorage.setItem("sono.saved", JSON.stringify([...this.saved]));
     app.library = await api.libraryGet();
     app.say(r.existed ? "Already in your library" : `Saved “${t.title}” to your library`);
