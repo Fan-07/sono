@@ -83,10 +83,14 @@ adb(f"mkdir -p '{os.path.dirname(SONG)}' && cp /data/local/tmp/song.wav '{SONG}'
 check("a downloaded song to keep (test setup)", there(SONG), adb(f"ls -laR {DATA}/Music"))
 
 # delete Sono the way a person does
-adb(f"am start -a android.intent.action.DELETE -d package:{PKG}")
+# (not as root, which Android's delete box doesn't answer to: it only knows installed apps)
+run("adb", "logcat", "-c")
+print(adb(f"su 2000 am start -a android.intent.action.DELETE -d package:{PKG}"))
 keep = find(r"keep .*data", 30)
 shot("1-delete")
 check("deleting Sono offers to keep its data", keep)
+if not keep:
+    print("\n".join([l for l in run("adb", "logcat", "-d").splitlines() if re.search(r"uninstall|packageinstaller", l, re.I)][-30:]))
 if keep:
     tap(keep)
     shot("2-keep")
