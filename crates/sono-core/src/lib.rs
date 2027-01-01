@@ -6,6 +6,7 @@ pub mod beat;
 pub mod blend;
 pub mod dsp;
 pub mod font;
+pub mod genres;
 pub mod stego;
 pub mod update;
 pub mod radio;

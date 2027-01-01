@@ -238,8 +238,8 @@ pub fn elsewhere(genres: &HashSet<u64>, neighbours: &HashSet<String>, visited: &
 }
 
 /// Christmas songs: every December they fill the lists of artists who aren't about that at all.
-fn festive(title: &str) -> bool {
-    const WORDS: &[&str] = &["christmas", "xmas", "santa", "silent night", "winter wonderland", "jingle", "sleigh", "navidad", "with bells on", "noel"];
+pub(crate) fn festive(title: &str) -> bool {
+    const WORDS: &[&str] = &["christmas", "xmas", "santa", "silent night", "winter wonderland", "jingle", "sleigh", "navidad", "with bells on", "drummer boy", "noel"];
     let t = format!(" {} ", fold(title));
     WORDS.iter().any(|w| t.contains(&format!(" {w} ")))
 }
