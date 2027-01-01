@@ -9,11 +9,11 @@ import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
 import { Picking } from "./selection.svelte";
-import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Blend, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
-export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
+export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "moods" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix | Blend; tracks: WebTrack[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -286,6 +286,52 @@ class Search {
     const opened = this.page;
     const tracks = await webapi.listed(list.id).catch(() => null);
     if (this.page === opened) this.page = { kind: "playlist", list, tracks: tracks ?? [], failed: !tracks };
+  }
+
+  /** The station or playlist whose songs are being fetched to play. */
+  fetching = $state<Station | Mix | Blend | null>(null);
+
+  private songsOf(m: Station | Mix | Blend) {
+    return "id" in m ? webapi.mix(m.id) : "artists" in m ? webapi.blend(m) : webapi.station(m);
+  }
+
+  /** A station's or a playlist's page, with its songs. */
+  async openMix(of: Station | Mix | Blend) {
+    this.page = { kind: "mix", of, tracks: null };
+    const opened = this.page;
+    const tracks = await this.songsOf(of).catch(() => null);
+    if (this.page === opened) this.page = { kind: "mix", of, tracks: tracks ?? [], failed: !tracks?.length };
+  }
+
+  /** Play it from the start without opening it. */
+  async playMix(of: Station | Mix | Blend) {
+    await this.playSoon(of, () => this.songsOf(of));
+  }
+
+  /** Play an artist's songs without opening their page. */
+  async playArtist(a: ArtistHit) {
+    const of = { song: null, artist: a, with: [] };
+    await this.playSoon(of, () => webapi.artist(a.name, a.id));
+  }
+
+  /** The last thing tapped is what plays: a slower one before it is forgotten. */
+  private async playSoon(of: Station | Mix | Blend, ask: () => Promise<WebTrack[]>) {
+    this.fetching = of;
+    const mine = this.fetching;
+    const tracks = await app.run(ask());
+    if (this.fetching !== mine) return;
+    this.fetching = null;
+    if (tracks?.length) app.apply(webapi.play(tracks, 0, true));
+    else if (tracks) app.say("No songs came up for this just now");
+  }
+
+  /** A station and playlists with the artist at the top of the results, and for whom. */
+  featured = $state<{ name: string; home: Home | null } | null>(null);
+  async loadFeatured(a: ArtistHit) {
+    if (this.featured?.name === a.name) return;
+    this.featured = { name: a.name, home: null };
+    const home = await webapi.featuring(a.name, a.id).catch(() => null);
+    if (this.featured?.name === a.name) this.featured = home ? { name: a.name, home } : null;
   }
 
   /** The search found some of the album's songs: get them all. One place's list shows at

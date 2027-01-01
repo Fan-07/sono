@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen) &name=Fawn&face=cat (a profile)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -8,6 +8,7 @@ import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src
 const q = new URLSearchParams(location.search);
 if (q.get("theme")) localStorage.setItem("sono.theme", q.get("theme")!);
 localStorage.setItem("sono.volume", "0.7");
+if (q.get("name")) localStorage.setItem("sono.profile", JSON.stringify({ name: q.get("name"), picture: q.get("face") ? `face:${q.get("face")}` : null }));
 if (q.get("welcome")) localStorage.setItem("sono.welcome", '{"state":"due"}');
 
 const albums = [
@@ -160,7 +161,7 @@ let mockHistory: any[] = q.get("history") === "0" ? [] : [
   { kind: "song", text: "Window Seat", track: webTracks[7] },
   { kind: "query", text: "ostrava live" },
 ];
-let mockRecent: any[] = [...webTracks.slice(0, 5).map((w) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: "", album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
+let mockRecent: any[] = [...webTracks.slice(0, 5).map((w, i) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: ["Night Tram", "Salt Year", "Field Notes", "Low Tide Hours", "Slow Bloom"][i], album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
   ...tracks.slice(0, 3).map((t) => ({ item: { ...t }, plays: 1, last: 1 }))];
 
 mockWindows("main");
@@ -292,6 +293,19 @@ mockIPC(
         return null;
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
+      case "web_home": case "web_featuring": {
+        const who = (name: string) => ({ name, art: "x", songs: 0, plays: 0, followers: 90000, id: "deezer:" + name.length });
+        const st = [["Paper Moons", "Mira Vale", "Ostrava", "Juno Park", "Lumen"], [null, "The Quiet Hours", "Kalua", "Mira Vale", "Ostrava"], ["Everything I Never Said Under the Lights", "Juno Park", "Lumen", "Kalua", "Ostrava"], [null, "Ostrava", "Juno Park", "Lumen", "Kalua"], ["Rainy Window", "Kalua", "Mira Vale", "Lumen", "Juno Park"], [null, "Lumen", "Ostrava", "Kalua", "Mira Vale"]]
+          .map(([song, a, ...w]) => ({ song, artist: who(a!), with: w.map((x) => who(x!)) }));
+        const mixes = ["Soft mornings", "90s rock", "Indie road trip", "Rain on the roof", "Acoustic essentials", "Night shift"].map((title, i) => ({ id: "deezer:" + i, title, art: "x" }));
+        if (cmd === "web_featuring") return { stations: [{ ...st[0], song: null, artist: who(a.name) }], releases: [], mixes };
+        // &firsthome=1: nothing kept yet, so it has to be fetched
+        if (!a.fresh && q.get("firsthome")) return { stations: [], releases: [], mixes: [], old: true };
+        const blends = [["Mira Vale", "Ostrava", "Juno Park"], ["The Quiet Hours", "Lumen", "Kalua"], ["Kalua", "Mira Vale", "Lumen"], ["Ostrava", "The Quiet Hours"], ["Juno Park", "Kalua", "Ostrava"]].map((w, i) => ({ number: i + 1, artists: w.map(who) }));
+        const home = { blends, stations: st, mixes, old: false, releases: [["Glass Weather", "Mira Vale", "2026-12-18", "album"], ["Undertow", "Ostrava", "2026-12-04", "single"], ["Small Hours", "Kalua", "2026-11-20", "ep"], ["Letters Home", "Juno Park", "2026-10-30", "album"], ["Second Snow", "The Quiet Hours", "2026-10-09", "single"]].map(([title, artist, date, kind], i) => ({ title, artist, date, kind, art: "x", tracks: [], year: 2026, id: "deezer:r" + i })) };
+        return a.fresh ? new Promise((ok) => setTimeout(() => ok(home), 1500)) : home;
+      }
+      case "web_station": case "web_mix": case "web_blend": return new Promise((ok) => setTimeout(() => ok(webTracks), 400));
       case "web_artist": return webTracks.map((t) => ({ ...t, artist: a.name }));
       case "web_artist_albums": return ["Rooftop Sessions", "Night Tram", "Salt Year", "Slow Bloom", "Field Notes", "Paper Moons", "Low Tide Hours"].map((title, i) => ({ title, artist: a.name, art: "x", tracks: [], year: 2026 - i, kind: ["album", "album", "album", "ep", "single", "single", "single"][i], id: "deezer:" + i }));
       case "web_artist_songs": return new Promise((r) => setTimeout(() => r([...a.have, ...a.have.map((t: any) => ({ ...t, id: t.id + "b", title: t.title + " II" }))]), 900));

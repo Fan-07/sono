@@ -24,8 +24,8 @@ use crate::search::{fold, squash};
 pub struct Family {
     pub name: &'static str,
     genres: &'static [u64],
-    words: &'static [&'static str],
-    artists: &'static [(&'static str, u64)],
+    pub(crate) words: &'static [&'static str],
+    pub(crate) artists: &'static [(&'static str, u64)],
 }
 
 /// Neighbours share genres on purpose: a rock song shouldn't lead to indie rock when something
@@ -202,7 +202,7 @@ fn credited(found: &Value, artist: &str) -> Option<String> {
     songs.iter().map(|t| &t["artist"]).find(|a| a["name"].as_str().is_some_and(|n| names.contains(&squash(n))))?["id"].as_u64().map(|id| id.to_string())
 }
 
-fn mix_of(id: &str) -> Result<Vec<WebTrack>, String> {
+pub(crate) fn mix_of(id: &str) -> Result<Vec<WebTrack>, String> {
     Ok(tracks_of(&deezer(&format!("/artist/{id}/radio?limit=40"))?))
 }
 

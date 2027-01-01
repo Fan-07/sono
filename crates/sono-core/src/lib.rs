@@ -47,5 +47,6 @@ pub mod lyrics;
 pub mod translate;
 pub mod search;
 pub mod similar;
+pub mod home;
 pub mod net;
 pub mod colormap;

@@ -1110,6 +1110,117 @@ pub async fn web_top_artists(app: AppHandle) -> Res<Vec<ArtistHit>> {
     .await
 }
 
+/// What Discover starts with, kept so it's there at once the next time.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct KeptHome {
+    #[serde(flatten)]
+    home: sono_core::home::Home,
+    /// Who and what it was picked from, and when (seconds since 1970).
+    from: String,
+    at: u64,
+    /// It's been a while, or you've been playing other things: time to ask again.
+    #[serde(skip_deserializing)]
+    old: bool,
+}
+
+/// Stations, new records and playlists picked from what you play and your taste. What was
+/// kept from last time comes back right away; with `fresh` everything is asked for again.
+#[tauri::command]
+pub async fn web_home(app: AppHandle, taste: Vec<String>, fresh: bool) -> Res<KeptHome> {
+    blocking(move || {
+        use sono_core::home;
+        let path = app.path().app_data_dir().map_err(|e| fail(e.to_string()))?.join("home.json");
+        let yours = app.state::<crate::history::History>().favourites(12);
+        let from = yours.iter().take(4).map(|s| s.artist.as_str()).chain(taste.iter().map(String::as_str)).collect::<Vec<_>>().join("|");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let kept = if fresh {
+            let home = home::home(&yours, &home::from_taste(&taste), home::today()).map_err(|e| crate::connection::explain(&app, e))?;
+            let kept = KeptHome { home, from, at: now, old: false };
+            if let Ok(json) = serde_json::to_vec(&kept) {
+                let _ = write_atomic(&path, &json);
+            }
+            kept
+        } else {
+            let mut kept: KeptHome = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            kept.old = kept.from != from || now.abs_diff(kept.at) > 6 * 3600;
+            kept
+        };
+        remember_home_art(&app, &kept.home);
+        Ok(kept)
+    })
+    .await
+}
+
+/// A station and playlists for an artist a search found.
+#[tauri::command]
+pub async fn web_featuring(app: AppHandle, name: String, id: Option<String>) -> Res<sono_core::home::Home> {
+    blocking(move || {
+        let home = sono_core::home::featuring(&name, id.as_deref(), sono_core::home::today()).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_home_art(&app, &home);
+        Ok(home)
+    })
+    .await
+}
+
+/// A station's songs: new ones every time.
+#[tauri::command]
+pub async fn web_station(app: AppHandle, song: Option<String>, artist: String, id: Option<String>) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        let songs = sono_core::home::station_songs(song.as_deref(), &artist, id.as_deref()).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &songs);
+        Ok(upgraded(&app, songs))
+    })
+    .await
+}
+
+/// A "made for you" mix's songs: some you've played by these artists, and others that go with them.
+#[tauri::command]
+pub async fn web_blend(app: AppHandle, artists: Vec<ArtistHit>) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        let who = |a: &str| search::squash(&sono_core::catalog::primary_artist(a));
+        let names: Vec<String> = artists.iter().map(|a| search::squash(&a.name)).collect();
+        let mut yours = app.state::<crate::history::History>().played_web(false);
+        yours.retain(|t| !t.id.starts_with("radio:") && t.source != "youtube" && names.contains(&who(&t.artist)));
+        // (not the same few every time)
+        if !yours.is_empty() {
+            let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as usize);
+            let n = turn % yours.len();
+            yours.rotate_left(n);
+        }
+        yours.truncate(12);
+        let songs = sono_core::home::blend_songs(&artists, yours).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &songs);
+        Ok(upgraded(&app, songs))
+    })
+    .await
+}
+
+/// The songs of a playlist on Discover.
+#[tauri::command]
+pub async fn web_mix(app: AppHandle, id: String) -> Res<Vec<WebTrack>> {
+    blocking(move || {
+        let songs = sono_core::home::mix_songs(&id).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &songs);
+        Ok(upgraded(&app, songs))
+    })
+    .await
+}
+
+fn remember_home_art(app: &AppHandle, home: &sono_core::home::Home) {
+    for b in &home.blends {
+        remember_artist_art(app, &b.artists);
+    }
+    for s in &home.stations {
+        remember_artist_art(app, std::slice::from_ref(&s.artist));
+        remember_artist_art(app, &s.with);
+    }
+    remember_album_art(app, &home.releases.iter().map(|r| r.album.clone()).collect::<Vec<_>>());
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    seen.extend(home.mixes.iter().filter_map(|m| Some((format!("mix:{}", m.id), m.art.clone()?))));
+}
+
 /// The catalog's id for an artist: the one given, or the one that goes by this name.
 fn catalog_artist(name: &str, id: Option<&str>) -> Option<String> {
     match id {

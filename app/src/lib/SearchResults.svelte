@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { albumArtId, artistArtId, playlistArtId, webapi, fame, type AlbumHit, type PlaylistHit, type SearchUpdate, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, mixArtId, playlistArtId, webapi, fame, type AlbumHit, type Blend, type Mix, type PlaylistHit, type SearchUpdate, type Station, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -13,27 +13,46 @@
   import { closeOnBack } from "./back.svelte";
   import SelectBar from "./SelectBar.svelte";
 
-  let { u }: { u: SearchUpdate } = $props();
+  import { among, madeFor, moodsFor, onIt, together } from "./home";
+  import { profile } from "./profile.svelte";
+  import type { Mood } from "./moods";
+  import StationArt from "./StationArt.svelte";
+  import BlendArt from "./BlendArt.svelte";
+  import Tile from "./Tile.svelte";
+
+  let { u, onmood }: { u: SearchUpdate; /** a mood or genre was picked */ onmood: (m: Mood) => void } = $props();
   // back closes an artist's or album's page before it leaves the search
   closeOnBack(() => !!search.page, () => search.closePage());
   const r = $derived(u.results);
   const picking = search.picking;
+  const mixName = (m: Station | Mix | Blend) => ("id" in m ? m.title : "artists" in m ? `Mix ${m.number}` : m.song ? `${m.song} station` : `${m.artist.name} station`);
   closeOnBack(() => picking.on, () => picking.stop());
   /** The songs that can be picked: the open page's, or the ones the search found. */
   const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : r.tracks);
   const pickIds = $derived(pickable.map((t) => t.id));
   const chosen = $derived(pickable.filter((t) => picking.ids.has(t.id)));
   /** Where in the results they are. (`u` itself changes with every library that answers.) */
-  const place = $derived(`${u.query}|${search.filter}|${search.page ? `${search.page.kind} ${search.page.kind === "artist" ? search.page.artist.name : search.page.kind === "album" ? `${search.page.album.title} ${search.page.album.artist}` : search.page.list.id}` : ""}`);
+  const place = $derived(`${u.query}|${search.filter}|${search.page ? `${search.page.kind} ${search.page.kind === "artist" ? search.page.artist.name : search.page.kind === "album" ? `${search.page.album.title} ${search.page.album.artist}` : search.page.kind === "mix" ? mixName(search.page.of) : search.page.list.id}` : ""}`);
   // another search, page or kind of result: what was picked isn't on screen any more
   $effect(() => {
     void place;
     return () => picking.stop();
   });
+  const moods = $derived(moodsFor(u.query));
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
   const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
   const albums = $derived(search.albums);
+  /** The artist at the top, when the search means one: their station, playlists, songs and albums. */
+  const star = $derived(r.top?.kind === "artist" ? r.top : null);
+  const rows = $derived(star ? together(star.name, r.tracks, albums) : []);
+  /** How many songs are shown above "More songs". */
+  const above = $derived(star ? rows.filter((x) => x.kind === "song").length : 4);
+  const featured = $derived(star && search.featured?.name === star.name ? search.featured.home : null);
+  // (once the search is over: who's on top can still change before that)
+  $effect(() => {
+    if (star && u.done && !u.offline) search.loadFeatured(star);
+  });
   const playlists = $derived(search.extras.playlists);
   const videos = $derived(search.extras.mixes);
   /** Free mixes, which play in Sono like any song. */
@@ -44,12 +63,13 @@
     ["songs", "Songs", r.tracks.length],
     ["artists", "Artists", r.artists.length],
     ["albums", "Albums", albums.length],
-    ["playlists", "Playlists", playlists.length],
+    ["playlists", "Playlists", playlists.length + (featured?.mixes.length ?? 0)],
+    ["moods", "Moods and genres", moods.length],
     ["mixes", "Long mixes", free.length + videos.length],
     ["radio", "Radio", stations.length],
     ["yours", "Your library", local.length],
   ]);
-  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !albums.length && !playlists.length && !videos.length && !free.length && !stations.length);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !albums.length && !playlists.length && !videos.length && !free.length && !stations.length && !moods.length);
   // (a filter this search has nothing for would be an empty screen)
   const f = $derived(chips.some(([k, , n]) => k === search.filter && n > 0) ? search.filter : "all");
   /** (One place being down isn't worth a word while the others found plenty.) */
@@ -73,6 +93,8 @@
     app.screen = "library";
     await web.importFrom("https://music.youtube.com/playlist?list=" + l.id);
   }
+  /** The artist's songs are on their way, to play. */
+  const starting = $derived(!!search.fetching && "artist" in search.fetching && !search.fetching.with.length);
   function playTopSong(t: WebTrack) {
     const i = r.tracks.findIndex((x) => x.id === t.id);
     if (i >= 0) search.playSong(r.tracks, i);
@@ -89,7 +111,7 @@
 {#if search.page}
   {@const p = search.page}
   <div class="page">
-    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : p.kind === "album" && p.back?.kind === "artist" ? p.back.artist.name : "Results"}</button>
+    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : p.kind === "album" && p.back?.kind === "artist" ? p.back.artist.name : search.query.trim() ? "Results" : "Discover"}</button>
     {#if p.kind === "artist"}
       <div class="hero">
         <Cover id={artistArtId(p.artist)} name={p.artist.name} size="132px" radius="50%" />
@@ -134,6 +156,34 @@
             {/each}
           </div>
         {/each}
+      {/if}
+    {:else if p.kind === "mix"}
+      {@const st = "artist" in p.of ? p.of : null}
+      {@const blend = "artists" in p.of ? p.of : null}
+      <div class="hero">
+        <div class="pic">{#if st}<StationArt s={st} />{:else if blend}<BlendArt b={blend} />{:else}<Cover id={mixArtId(p.of as Mix)} name={mixName(p.of)} />{/if}</div>
+        <div>
+          <p class="kicker">{st ? "Station" : blend ? madeFor(profile.name) : "Playlist"}</p>
+          <h2 class="big">{st ? st.song ?? st.artist.name : mixName(p.of)}</h2>
+          <p class="muted">{st ? onIt(st) : blend ? among(blend) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          {#if p.tracks?.length}
+            <button class="btn" onclick={() => web.play(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            {#if st || blend}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
+            <button class="btn tonal" onclick={() => (web.picker = { localIds: [], tracks: p.tracks! })}><Icon name="playlist-add" size={18} />Add to playlist</button>
+            {@render selectButton(false)}
+          {/if}
+        </div>
+      </div>
+      {#if !p.tracks}
+        <div class="loading"><span class="spin"></span>Picking songs…</div>
+      {:else if p.failed}
+        <p class="muted pad">Couldn't get these songs just now. <button class="again" onclick={() => search.openMix(p.of)}>Try again</button></p>
+      {:else}
+        <div class="list">
+          {#each p.tracks as t, i (t.id)}
+            <WebRow {t} onplay={() => web.play(p.tracks!, i)} {picking} all={pickIds} />
+          {/each}
+        </div>
       {/if}
     {:else if p.kind === "playlist"}
       <div class="hero">
@@ -225,18 +275,47 @@
       </div>
     {/if}
   {:else if f === "all"}
+    {#if star}
+      <div class="banner">
+        <button class="bopen" onclick={() => search.openArtist(star)}>
+          <Cover id={artistArtId(star)} name={star.name} size="88px" radius="20px" />
+          <span class="btext"><span class="bname">{star.name}</span><span class="tmeta">{star.followers ? `Artist, ${fame(star, plays)}` : "Artist"}</span></span>
+        </button>
+        <button class="bplay" onclick={() => search.playArtist(star)} disabled={starting} aria-label="Play {star.name}" title="Play their most popular songs">
+          {#if starting}<span class="spin dark"></span>{:else}<Icon name="play" size={24} />{/if}
+        </button>
+      </div>
+      {#if featured && (featured.stations.length || featured.mixes.length)}
+        <h3>Featuring {star.name}</h3>
+        <div class="shelf tiles">
+          {#each featured.stations as s (s.artist.name)}
+            <Tile title="{s.artist.name} station" sub={onIt(s)} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
+          {/each}
+          {#each featured.mixes as m (m.id)}{@render mixTile(m)}{/each}
+        </div>
+      {/if}
+      {#if rows.length}
+        <h3>Songs and albums</h3>
+        <div class="list">
+          {#each rows as x (x.kind === "song" ? x.song.id : "album:" + x.album.title)}
+            {#if x.kind === "song"}
+              <WebRow t={x.song} label="Song" onplay={() => search.playSong(r.tracks, x.at)} {picking} all={pickIds} />
+            {:else}
+              <button class="lrow" onclick={() => search.openAlbum(x.album)}>
+                <Cover id={albumArtId(x.album)} size="44px" radius="12px" />
+                <span class="text"><span class="title">{x.album.title}</span><span class="artist">Album{x.album.year ? `, ${x.album.year}` : ""}{x.album.count ? `, ${x.album.count} ${x.album.count === 1 ? "song" : "songs"}` : ""}</span></span>
+                <span class="go"><Icon name="back" size={18} /></span>
+              </button>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    {:else}
     <div class="topgrid">
       {#if r.top}
         <section>
           <h3>Top result</h3>
-          {#if r.top.kind === "artist"}
-            {@const a = r.top}
-            <button class="topcard" onclick={() => search.openArtist(a)}>
-              <Cover id={artistArtId(a)} name={a.name} size="96px" radius="50%" />
-              <span class="tname">{a.name}</span>
-              <span class="tmeta"><span class="badge">Artist</span>{fame(a, plays)}</span>
-            </button>
-          {:else if r.top.kind === "song"}
+          {#if r.top.kind === "song"}
             {@const t = r.top}
             <button class="topcard" onclick={() => playTopSong(t)}>
               <Cover id={"web:" + t.id} size="96px" />
@@ -263,6 +342,12 @@
         </section>
       {/if}
     </div>
+    {/if}
+
+    {#if moods.length}
+      <h3>Moods and genres</h3>
+      {@render moodTiles()}
+    {/if}
 
     {#if free.length || videos.length}
       <h3>Long mixes</h3>
@@ -281,10 +366,10 @@
       </div>
     {/if}
 
-    {#if r.artists.length}
-      <h3>Artists</h3>
+    {#if r.artists.length > (star ? 1 : 0)}
+      <h3>{star ? "Other artists" : "Artists"}</h3>
       <div class="shelf">
-        {#each r.artists as a (a.name)}
+        {#each r.artists.filter((a) => a.name !== star?.name) as a (a.name)}
           <button class="card" onclick={() => search.openArtist(a)}>
             <Cover id={artistArtId(a)} name={a.name} size="120px" radius="50%" />
             <span class="cname">{a.name}</span>
@@ -321,7 +406,7 @@
       </div>
     {/if}
 
-    {#if r.tracks.length > 4}
+    {#if r.tracks.length > above}
       <div class="head">
         <h3>More songs</h3>
         <span class="hbtns">
@@ -331,8 +416,8 @@
         </span>
       </div>
       <div class="list" class:dim={u.provisional}>
-        {#each r.tracks.slice(4) as t, i (t.id)}
-          <WebRow {t} onplay={() => search.playSong(r.tracks, i + 4)} {picking} all={pickIds} />
+        {#each r.tracks.slice(above) as t, i (t.id)}
+          <WebRow {t} onplay={() => search.playSong(r.tracks, i + above)} {picking} all={pickIds} />
         {/each}
       </div>
     {/if}
@@ -369,8 +454,11 @@
         </button>
       {/each}
     </div>
+  {:else if f === "moods"}
+    {@render moodTiles()}
   {:else if f === "playlists"}
     <div class="grid">
+      {#each featured?.mixes ?? [] as m (m.id)}{@render mixTile(m)}{/each}
       {#each playlists as l (l.id)}{@render playlistCard(l, "140px")}{/each}
     </div>
   {:else if f === "mixes"}
@@ -400,6 +488,16 @@
 
 {#snippet selectButton(small: boolean)}
   <button class="btn tonal" class:small onclick={() => (picking.on ? picking.stop() : picking.start())}><Icon name={picking.on ? "close" : "select"} size={small ? 16 : 18} />{picking.on ? "Cancel" : "Select"}</button>
+{/snippet}
+
+{#snippet mixTile(m: Mix)}
+  <Tile title={m.title} sub="Playlist" busy={search.fetching === m} onopen={() => search.openMix(m)} onplay={() => search.playMix(m)}><Cover id={mixArtId(m)} name={m.title} /></Tile>
+{/snippet}
+
+{#snippet moodTiles()}
+  <div class="moods">
+    {#each moods as m (m.name)}<button class="mood" style="--h:{m.hue}" onclick={() => onmood(m)}>{m.name}</button>{/each}
+  </div>
 {/snippet}
 
 {#snippet playlistCard(l: PlaylistHit, size: string)}
@@ -452,6 +550,19 @@
   }
   .topcard:hover .fab { opacity: 1; transform: none; }
   .songs4 { min-width: 0; }
+  .banner { display: flex; align-items: center; gap: 12px; margin: 14px 6px 0; padding: 12px 20px 12px 12px; border-radius: 28px; background: var(--surface-2); border: 1px solid var(--line); }
+  .bopen { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; text-align: left; border-radius: 20px; }
+  .btext { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .bname { font-size: 28px; font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .bplay { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--on-ink); transition: transform var(--spring-time) var(--spring); }
+  .bplay:active { transform: scale(0.88); transition-duration: 90ms; }
+  .spin.dark { border-color: currentColor; border-top-color: transparent; }
+  .shelf.tiles { gap: 4px; padding: 0 0 6px; margin: 0 -2px; }
+  .moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 6px; }
+  .mood { min-height: 64px; padding: 0 16px; border-radius: 18px; text-align: left; font-weight: 600; background: linear-gradient(100deg, color-mix(in srgb, hsl(var(--h) 60% 45%) 42%, var(--surface-2)), var(--surface-2) 90%); border: 1px solid color-mix(in srgb, hsl(var(--h) 60% 50%) 32%, var(--line)); }
+  .go { rotate: 180deg; color: var(--ink-3); margin-right: 14px; display: grid; }
+  .pic { flex: none; width: 168px; }
+  .grid { --tile: auto; }
   .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 0 6px 6px; scrollbar-width: thin; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 14px 6px; }
   .card { flex: none; width: 148px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 18px; text-align: center; }
@@ -501,6 +612,11 @@
     .lrow .src { display: none; }
     .lrow .len { margin-right: 0; }
     .big { font-size: 26px; }
+    .bname { font-size: 22px; }
+    .bopen { gap: 14px; }
+    .banner { padding-right: 14px; }
+    .shelf.tiles { --tile: 148px; }
+    .pic { width: 120px; }
     .hero { gap: 14px; }
   }
 </style>

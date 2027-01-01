@@ -68,6 +68,8 @@ class App {
 
   /** What Library should search for when it opens next (an artist tapped in the player). */
   librarySearch = "";
+  /** An album Library should open on, by id. */
+  libraryAlbum = "";
 
   /** Which part of the Themes screen to scroll to when it opens (e.g. "visualizer"). */
   themesFocus = $state<string | null>(null);
@@ -120,6 +122,13 @@ class App {
     const online = !net.offlineMode && skin.bar.tabs.includes("discover");
     this.screen = online ? "discover" : "library";
     setTimeout(() => document.querySelector<HTMLInputElement>(online ? "form[role=search] input" : ".lib .search input")?.focus(), 60);
+  }
+
+  /** Library, with one of its albums open. */
+  showAlbum(id: string) {
+    this.libraryAlbum = id;
+    this.libraryTab = "albums";
+    this.screen = "library";
   }
 
   /** The small "You're offline" note at the top. Closing it lasts until the next time. */
