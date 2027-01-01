@@ -142,7 +142,7 @@
           <h2 class="big">{st ? st.song ?? st.artist.name : mixName(p.of)}</h2>
           <p class="muted">{st ? company(st.with.map((a) => a.name)) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
-            <button class="btn" onclick={() => web.play(p.tracks!, 0)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => web.play(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
             {#if st}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
             <button class="btn tonal" onclick={() => (web.picker = { localIds: [], tracks: p.tracks! })}><Icon name="playlist-add" size={18} />Add to playlist</button>
             {@render selectButton(false)}
@@ -264,7 +264,7 @@
         <h3>Featuring {star.name}</h3>
         <div class="shelf tiles">
           {#each featured.stations as s (s.artist.name)}
-            <Tile title="{s.artist.name} station" sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)}><StationArt {s} /></Tile>
+            <Tile title="{s.artist.name} station" sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
           {/each}
           {#each featured.mixes as m (m.id)}{@render mixTile(m)}{/each}
         </div>
@@ -532,7 +532,7 @@
   .bplay { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--on-ink); transition: transform var(--spring-time) var(--spring); }
   .bplay:active { transform: scale(0.88); transition-duration: 90ms; }
   .spin.dark { border-color: currentColor; border-top-color: transparent; }
-  .tiles { gap: 4px; padding: 0 0 6px; margin: 0 -2px; }
+  .shelf.tiles { gap: 4px; padding: 0 0 6px; margin: 0 -2px; }
   .moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 6px; }
   .mood { min-height: 64px; padding: 0 16px; border-radius: 18px; text-align: left; font-weight: 600; background: linear-gradient(100deg, color-mix(in srgb, hsl(var(--h) 60% 45%) 42%, var(--surface-2)), var(--surface-2) 90%); border: 1px solid color-mix(in srgb, hsl(var(--h) 60% 50%) 32%, var(--line)); }
   .go { rotate: 180deg; color: var(--ink-3); margin-right: 14px; display: grid; }
@@ -589,7 +589,7 @@
     .bname { font-size: 22px; }
     .bopen { gap: 14px; }
     .banner { padding-right: 14px; }
-    .tiles { --tile: 148px; }
+    .shelf.tiles { --tile: 148px; }
     .pic { width: 120px; }
     .hero { gap: 14px; }
   }

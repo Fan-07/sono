@@ -308,7 +308,7 @@ class Search {
     const tracks = await app.run(ask());
     if (this.fetching !== mine) return;
     this.fetching = null;
-    if (tracks?.length) app.apply(webapi.play(tracks, 0));
+    if (tracks?.length) app.apply(webapi.play(tracks, 0, true));
     else if (tracks) app.say("No songs came up for this just now");
   }
 

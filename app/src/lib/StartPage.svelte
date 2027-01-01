@@ -63,11 +63,11 @@
     <div class={part ? "grid" : "shelf"}>
       {#if id === "stations"}
         {#each h.stations as s (s.artist.name)}
-          <Tile title={s.song ? `${s.song} by ${s.artist.name}` : s.artist.name} sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)}><StationArt {s} /></Tile>
+          <Tile title={s.song ? `${s.song} by ${s.artist.name}` : s.artist.name} sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
         {/each}
       {:else if id === "releases"}
         {#each h.releases as r (r.id ?? r.title + r.artist)}
-          <Tile title={r.title} sub="{r.artist}. {cameOut(r)}" onopen={() => search.openAlbum(r)}><Cover id={albumArtId(r)} /></Tile>
+          <Tile title={r.title} sub={`${r.artist}\n${cameOut(r)}`} onopen={() => search.openAlbum(r)}><Cover id={albumArtId(r)} /></Tile>
         {/each}
       {:else}
         {#each h.mixes as m (m.id)}

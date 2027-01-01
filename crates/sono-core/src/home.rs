@@ -84,11 +84,11 @@ pub fn home(yours: &[Seed], taste: &[String], today: i64) -> Result<Home, String
     let mut seeds: Vec<Seed> = yours.iter().cloned().chain(taste.iter().map(|a| Seed { artist: a.clone(), song: None })).filter(|s| seen.insert(squash(&s.artist))).collect();
     let known = seeds.len();
     if known < STATIONS {
-        let chart = chart_artists(20);
-        if known == 0 && chart.is_err() {
-            return Err(chart.unwrap_err());
-        }
-        seeds.extend(chart.unwrap_or_default().into_iter().filter(|a| seen.insert(squash(&a.name))).map(|a| Seed { artist: a.name, song: None }));
+        let chart = match chart_artists(20) {
+            Err(e) if known == 0 => return Err(e),
+            chart => chart.unwrap_or_default(),
+        };
+        seeds.extend(chart.into_iter().filter(|a| seen.insert(squash(&a.name))).map(|a| Seed { artist: a.name, song: None }));
     }
     seeds.truncate(STATIONS);
     // new records and playlists go by who's really yours, when that's known
