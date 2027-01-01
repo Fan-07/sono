@@ -273,6 +273,8 @@
   .meta { min-width: 0; }
   .mine { flex: none; display: flex; align-items: center; margin-left: auto; }
   .mine > :global(.like) { width: 44px; height: 44px; }
+  /* narrow phones: one above the other, so the song's name keeps its room */
+  @media (max-width: 480px) { .mine { flex-direction: column; } .mine > :global(*) { width: 40px; height: 40px; } }
   /* swapping lyrics, cover and visualizer */
   .stage > :global(*) { animation: fade-in 260ms var(--ease); }
   /* the whole name, however long: it wraps instead of being cut off */

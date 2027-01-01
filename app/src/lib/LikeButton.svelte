@@ -27,7 +27,7 @@
 
 <style>
   .like { flex: none; }
-  .on { color: var(--red); }
+  .on, .on:hover { color: var(--red); background: none; }
   .on.tapped :global(svg) { animation: beat var(--spring-time) var(--spring); }
   @keyframes beat { from { scale: 0.5; } }
   @media (prefers-reduced-motion: reduce) { .on.tapped :global(svg) { animation: none; } }
