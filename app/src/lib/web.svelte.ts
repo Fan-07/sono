@@ -218,8 +218,9 @@ class Web {
     this.keys = k;
   }
 
-  play(list: WebTrack[], start: number) {
-    app.apply(webapi.play(list, start));
+  /** `any`: the list was asked for, not the song at `start`: one that can't play is skipped. */
+  play(list: WebTrack[], start: number, any = false) {
+    app.apply(webapi.play(list, start, any));
   }
 
   queue(tracks: WebTrack[], next: boolean) {

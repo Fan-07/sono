@@ -1307,7 +1307,9 @@ pub fn web_open(url: String) -> Res<()> {
 // ---------------------------------------------------------------- playing
 
 #[tauri::command]
-pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
+/// `whole`: the list was asked for (Play all), not one song in it: songs that can't play are
+/// skipped.
+pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize, whole: Option<bool>) -> Res<Status> {
     let ticket = crate::state::hush(&app, |st| {
         let web = app.state::<WebState>();
         coming(st, tracks.iter().skip(start).map(|t| Some(play_item(st, &web, t))))
@@ -1332,7 +1334,7 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
         }
     })
     .await;
-    play_looked_up(app, ticket, items.map(|items| (items, start))).await
+    play_looked_up(app, ticket, items.map(|items| (items, start)), whole.unwrap_or(false)).await
 }
 
 /// What to show while a picked song is looked up: the song, and what follows it (not when
@@ -1343,13 +1345,13 @@ fn coming(st: &AppState, songs: impl Iterator<Item = Option<QItem>>) -> Vec<QIte
 }
 
 /// Play what a look-up came back with, unless another song was picked while it ran.
-async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>) -> Res<Status> {
+async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>, whole: bool) -> Res<Status> {
     let st = app.state::<AppState>();
     if !st.starts.is_current(ticket) {
         return Ok(crate::state::status(&st));
     }
     match found {
-        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first).await,
+        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first, whole).await,
         other => {
             crate::state::unhush(&app, ticket);
             Err(other.err().unwrap_or_else(|| fail("none of these songs can play yet")))
@@ -1880,7 +1882,8 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// Play a playlist from song `start` (its place in the playlist). Songs that can't play
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
-pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
+pub async fn playlist_play(app: AppHandle, id: String, start: usize, whole: Option<bool>) -> Res<Status> {
+    let whole = whole.unwrap_or(false);
     let ticket = crate::state::hush(&app, |st| {
         let web = app.state::<WebState>();
         let items: Vec<PItem> = web.playlists.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.items.iter().skip(start).take(40).cloned().collect()).unwrap_or_default();
@@ -1910,13 +1913,16 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
                         first += 1;
                     }
                     items.push(q);
+                } else if i == start && !whole {
+                    // (not the one after it: that's another song)
+                    return Err(fail(format!("“{}” can't play: it wasn't found, or its file is gone", it.title)));
                 }
             }
             Ok((items, first))
         }
     })
     .await;
-    play_looked_up(app, ticket, found).await
+    play_looked_up(app, ticket, found, whole).await
 }
 
 /// Line up some of a playlist's songs (by their places in it), in the playlist's order. Songs
