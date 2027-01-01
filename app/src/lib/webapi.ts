@@ -143,6 +143,8 @@ export const webapi = {
   playlists: () => invoke<Playlist[]>("playlists_get"),
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
+  /** Put songs in Liked songs (the newest first), or take them out. */
+  like: (songs: PItem[], on: boolean) => invoke<Playlist[]>("songs_like", { songs, on }),
   add: (id: string, localIds: string[], tracks: WebTrack[]) => invoke<Playlist[]>("playlist_add", { id, localIds, tracks }),
   playPlaylist: (id: string, start: number, whole = false) => invoke<Status>("playlist_play", { id, start, whole }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),

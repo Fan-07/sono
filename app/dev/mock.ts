@@ -324,6 +324,13 @@ mockIPC(
         playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
         return playlists;
       }
+      case "songs_like": {
+        const was = playlists.find((x) => x.id === "liked") ?? { id: "liked", name: "Liked songs", icon: "❤️", picture: null, description: "", items: [], source: null, created: 9 };
+        const id = (i: any) => i.local ?? i.web?.id ?? i.title;
+        const rest = was.items.filter((i: any) => !a.songs.some((s: any) => id(s) === id(i)));
+        playlists = [...playlists.filter((x) => x.id !== "liked"), { ...was, items: a.on ? [...a.songs, ...rest] : rest }];
+        return playlists;
+      }
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
       // bringing a playlist over: there at once by name, then a song every 300 ms
       case "playlist_import": {
