@@ -99,6 +99,44 @@ pub fn plain_query(want: &Want) -> String {
     format!("{artist} {}", online::norm(&want.title)).trim().to_string()
 }
 
+/// Multiple targeted queries for cross-source lookup (modeled on Armonia's `TrackMatcher`):
+/// handles `"Artist - Title"` uploads, label/channel artist names (VEVO, Topic, Records…),
+/// and title-only fallbacks for tracks filed under a composer or film instead of the singer.
+pub fn match_queries(want: &Want) -> Vec<String> {
+    let title = online::norm(&want.title);
+    if title.is_empty() {
+        return Vec::new();
+    }
+    let artist = online::norm(&crate::catalog::primary_artist(&want.artist));
+    let mut out: Vec<String> = Vec::new();
+    let push = |out: &mut Vec<String>, s: String| {
+        let s = s.trim().to_string();
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    let suspect_artist = artist.len() > 25
+        || ["collective", "record", "vevo", "topic", "music", "official", "channel", "series", "label", "entertainment"]
+            .iter()
+            .any(|w| artist.split(' ').any(|part| part.contains(w)));
+    if artist.is_empty() {
+        push(&mut out, title);
+    } else if suspect_artist {
+        push(&mut out, title.clone());
+        push(&mut out, format!("{artist} {title}"));
+    } else {
+        push(&mut out, format!("{artist} {title}"));
+        if let Some((a, b)) = want.title.split_once(" - ") {
+            let (na, nb) = (online::norm(a), online::norm(b));
+            if !na.is_empty() && !nb.is_empty() {
+                push(&mut out, format!("{nb} {na}"));
+            }
+        }
+        push(&mut out, title);
+    }
+    out
+}
+
 // ---------------------------------------------------------------- the free libraries
 
 pub struct Tidal {
@@ -150,6 +188,18 @@ impl MusicSource for Saavn {
     fn search(&self, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
         crate::saavn::search_songs(query, limit)
     }
+    fn find(&self, want: &Want) -> Result<Vec<WebTrack>, String> {
+        let mut found = Vec::new();
+        for q in match_queries(want) {
+            if let Ok(more) = self.search(&q, 10) {
+                found.extend(more);
+                if online::best_match(want, &found).is_some() {
+                    return Ok(found);
+                }
+            }
+        }
+        Ok(found)
+    }
     fn resolve(&self, t: &WebTrack) -> Result<Playable, String> {
         if t.stream.is_empty() {
             return Err("this song has nothing to play".into());
@@ -171,20 +221,25 @@ impl MusicSource for YouTubeMusic {
     fn search(&self, query: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
         crate::ytm::search_songs(query, limit)
     }
-    /// Try `FILTER_SONGS` first, then retry with the album name, and finally check
-    /// YouTube Music videos (`"{artist} {title} audio"`) for tracks not indexed as songs.
+    /// Walk `TrackMatcher`-style queries on `FILTER_SONGS` first, then retry with the album
+    /// name, and finally check YouTube Music videos for tracks not indexed as songs.
     fn find(&self, want: &Want) -> Result<Vec<WebTrack>, String> {
-        let q = plain_query(want);
-        if q.is_empty() {
+        let queries = match_queries(want);
+        let Some(primary) = queries.first().cloned() else {
             return Ok(Vec::new());
-        }
-        let mut found = self.search(&q, 10)?;
-        if online::best_match(want, &found).is_some() {
-            return Ok(found);
+        };
+        let mut found = Vec::new();
+        for q in &queries {
+            if let Ok(more) = self.search(q, 10) {
+                found.extend(more);
+                if online::best_match(want, &found).is_some() {
+                    return Ok(found);
+                }
+            }
         }
         let album = online::norm(&want.album);
         if !album.is_empty() {
-            let qa = format!("{q} {album}");
+            let qa = format!("{primary} {album}");
             if let Ok(more) = self.search(&qa, 10) {
                 found.extend(more);
                 if online::best_match(want, &found).is_some() {
@@ -192,8 +247,13 @@ impl MusicSource for YouTubeMusic {
                 }
             }
         }
-        if let Ok(vids) = crate::ytm::search_videos(&format!("{q} audio"), 8) {
-            found.extend(vids);
+        for q in [format!("{primary} audio"), primary] {
+            if let Ok(vids) = crate::ytm::search_videos(&q, 8) {
+                found.extend(vids);
+                if online::best_match(want, &found).is_some() {
+                    break;
+                }
+            }
         }
         Ok(found)
     }
@@ -405,5 +465,9 @@ mod tests {
     fn plain_queries_leave_out_the_extras() {
         let w = Want { title: "Blinding Lights (Remastered)".into(), artist: "The Weeknd, Someone".into(), ..Default::default() };
         assert_eq!(plain_query(&w), "the weeknd blinding lights");
+        let qs = match_queries(&w);
+        assert_eq!(qs, ["the weeknd blinding lights", "blinding lights"]);
+        let topic = Want { title: "Nights".into(), artist: "Frank Ocean - Topic".into(), ..Default::default() };
+        assert_eq!(match_queries(&topic)[0], "nights");
     }
 }

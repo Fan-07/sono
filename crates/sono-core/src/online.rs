@@ -755,7 +755,19 @@ fn search_jobs<'a>(query: &'a str, sources: &Sources, keys: &'a Keys) -> Vec<Liv
         jobs.push(("JioSaavn", Box::new(move || crate::saavn::search_songs(query, 25).map(|t| (t, Vec::new())))));
     }
     if sources.ytm {
-        jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(query, 30).map(|t| (t, Vec::new())))));
+        jobs.push((
+            "YouTube Music",
+            Box::new(move || {
+                let mut tracks = crate::ytm::search_songs(query, 30)?;
+                if tracks.len() < 5
+                    && let Ok(vids) = crate::ytm::search_videos(query, 10)
+                {
+                    let mut seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                    tracks.extend(vids.into_iter().filter(|t| seen.insert(t.id.clone())));
+                }
+                Ok((tracks, Vec::new()))
+            }),
+        ));
     }
     if sources.audius {
         jobs.push(("Audius", Box::new(move || audius_search(query, 40).map(|t| (t, Vec::new())))));

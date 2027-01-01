@@ -14,7 +14,7 @@
 //! All HTTP goes through `net` (`ureq` + `rustls`), so offline mode is always respected and
 //! it builds on Linux, macOS, Windows, and Android.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -27,7 +27,8 @@ use crate::online::{clock_secs, norm, WebTrack};
 const API_BASE: &str = "https://music.youtube.com/youtubei/v1";
 const ORIGIN: &str = "https://music.youtube.com";
 const REFERER: &str = "https://music.youtube.com/";
-const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const YT_ORIGIN: &str = "https://www.youtube.com";
+const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
 const FILTER_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
 const FILTER_VIDEOS: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
@@ -90,6 +91,27 @@ fn extract_player_hash(iframe_api: &str) -> Option<String> {
     None
 }
 
+/// Extract a protobuf-in-base64 `visitorData` token (`Cg...`) from `sw.js_data` or HTML.
+fn find_visitor_data(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 42 < bytes.len() {
+        if bytes[i] == b'C' && bytes[i + 1] == b'g' && (i == 0 || bytes[i - 1] == b'"') {
+            let mut end = i + 2;
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'%' | b'-')) {
+                end += 1;
+            }
+            if end - i >= 42 {
+                return Some(text[i..end].to_string());
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
 fn get_visitor_data(force_refresh: bool) -> Option<String> {
     if net::blocked() {
         return None;
@@ -102,10 +124,15 @@ fn get_visitor_data(force_refresh: bool) -> Option<String> {
             return Some(vd.clone());
         }
     }
-    let bytes = net::get_within(REFERER, &[], UA_WEB, Duration::from_secs(8)).ok()?;
-    let html = String::from_utf8_lossy(&bytes);
-    let vd = fetch_between(&html, "\"VISITOR_DATA\":\"", '"')
-        .or_else(|| fetch_between(&html, "\"visitorData\":\"", '"'))?;
+    // Fast path from Armonia's Innertube.kt: YouTube's tiny service-worker bootstrap.
+    let vd = net::get_within("https://www.youtube.com/sw.js_data", &[], UA_WEB, Duration::from_secs(6))
+        .ok()
+        .and_then(|b| find_visitor_data(&String::from_utf8_lossy(&b)))
+        .or_else(|| {
+            let bytes = net::get_within(REFERER, &[], UA_WEB, Duration::from_secs(8)).ok()?;
+            let html = String::from_utf8_lossy(&bytes);
+            fetch_between(&html, "\"VISITOR_DATA\":\"", '"').or_else(|| fetch_between(&html, "\"visitorData\":\"", '"'))
+        })?;
     let mut c = SESSION.lock().unwrap();
     c.visitor_data = Some(vd.clone());
     c.visitor_at = Some(Instant::now());
@@ -144,6 +171,89 @@ const MAX_CONSECUTIVE_DIRECT_FAILS: usize = 3;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 static PREFER_YTDLP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+const STAND_DOWN_TTL: Duration = Duration::from_secs(2 * 60);
+const REFUSALS_BEFORE_STAND_DOWN: usize = 3;
+
+/// Per-client adaptive state (modeled on Armonia's `StreamResolver.kt`): remembers the
+/// last working client so future songs resolve in 1 round trip, and stands refused clients
+/// down for 2 minutes so dead identities don't stall every song.
+struct ClientHealth {
+    preferred: Option<usize>,
+    stand_down_until: HashMap<String, Instant>,
+    refusals: HashMap<usize, HashSet<String>>,
+}
+
+static CLIENT_HEALTH: Mutex<Option<ClientHealth>> = Mutex::new(None);
+
+fn with_health<R>(f: impl FnOnce(&mut ClientHealth) -> R) -> R {
+    let mut guard = CLIENT_HEALTH.lock().unwrap_or_else(|e| e.into_inner());
+    let h = guard.get_or_insert_with(|| ClientHealth { preferred: None, stand_down_until: HashMap::new(), refusals: HashMap::new() });
+    f(h)
+}
+
+fn client_key(idx: usize) -> String {
+    let c = PLAYER_CLIENTS[idx];
+    format!("*|{}@{}", c.name, c.version)
+}
+
+fn track_client_key(video_id: &str, idx: usize) -> String {
+    let c = PLAYER_CLIENTS[idx];
+    format!("{video_id}|{}@{}", c.name, c.version)
+}
+
+fn client_order(video_id: &str) -> Vec<usize> {
+    let now = Instant::now();
+    with_health(|h| {
+        h.stand_down_until.retain(|_, &mut until| until > now);
+        let base: Vec<usize> = match h.preferred {
+            Some(p) if p < PLAYER_CLIENTS.len() => std::iter::once(p).chain((0..PLAYER_CLIENTS.len()).filter(|&i| i != p)).collect(),
+            _ => (0..PLAYER_CLIENTS.len()).collect(),
+        };
+        let active: Vec<usize> = base
+            .iter()
+            .copied()
+            .filter(|&i| !h.stand_down_until.contains_key(&client_key(i)) && !h.stand_down_until.contains_key(&track_client_key(video_id, i)))
+            .collect();
+        if active.is_empty() {
+            // Every client stood down — clear so a fresh direct pass can run.
+            h.stand_down_until.clear();
+            base
+        } else {
+            active
+        }
+    })
+}
+
+fn mark_client_served(idx: usize) {
+    with_health(|h| {
+        h.refusals.remove(&idx);
+        h.preferred = Some(idx);
+    });
+}
+
+fn mark_client_refused(video_id: &str, idx: usize, session_wide: bool) {
+    let until = Instant::now() + STAND_DOWN_TTL;
+    with_health(|h| {
+        if session_wide {
+            h.stand_down_until.insert(client_key(idx), until);
+            if h.preferred == Some(idx) {
+                h.preferred = None;
+            }
+            return;
+        }
+        h.stand_down_until.insert(track_client_key(video_id, idx), until);
+        let set = h.refusals.entry(idx).or_default();
+        set.insert(video_id.to_string());
+        if set.len() >= REFUSALS_BEFORE_STAND_DOWN {
+            h.refusals.remove(&idx);
+            h.stand_down_until.insert(client_key(idx), until);
+            if h.preferred == Some(idx) {
+                h.preferred = None;
+            }
+        }
+    });
+}
+
 #[derive(Clone, Copy)]
 struct YtClient {
     name: &'static str,
@@ -155,13 +265,15 @@ struct YtClient {
     device_make: Option<&'static str>,
     device_model: Option<&'static str>,
     android_sdk: Option<&'static str>,
+    /// Sent only by browser-shaped clients on both the `player` call and media fetches.
+    origin: Option<&'static str>,
     use_sts: bool,
     embedded: bool,
 }
 
 const WEB_REMIX: YtClient = YtClient {
     name: "WEB_REMIX",
-    version: "1.20260213.01.00",
+    version: "1.20260707.12.00",
     id: "67",
     user_agent: UA_WEB,
     os_name: None,
@@ -169,14 +281,16 @@ const WEB_REMIX: YtClient = YtClient {
     device_make: None,
     device_model: None,
     android_sdk: None,
+    origin: Some(ORIGIN),
     use_sts: true,
     embedded: false,
 };
 
-/// Unauthenticated player clients in fallback order, from Convx's `YouTubeClient.kt` and
-/// `YTPlayerUtils.kt`. `VISIONOS` with `visitorData` leads because it returns direct,
-/// uncapped, unencrypted `itag=140` AAC MP4 streams without a JS solver or `yt-dlp`
-/// (works identically on Linux, macOS, Windows, Android, and iOS).
+/// Unauthenticated player clients in fallback order (combining Convx's `VISIONOS` lead
+/// with Armonia's updated `PlayerClient.kt` identities). `VISIONOS` with `visitorData`
+/// leads because it serves uncapped direct `itag=140` AAC MP4 across desktop and mobile.
+/// Browser-shaped clients send matching `Origin`/`Referer` on both player and media requests;
+/// native app clients send none.
 const PLAYER_CLIENTS: &[YtClient] = &[
     YtClient {
         name: "VISIONOS",
@@ -188,45 +302,35 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Apple"),
         device_model: Some("RealityDevice14,1"),
         android_sdk: None,
+        origin: None,
         use_sts: false,
         embedded: false,
     },
     YtClient {
-        name: "ANDROID_VR",
-        version: "1.43.32",
-        id: "28",
-        user_agent: "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+        name: "ANDROID_MUSIC",
+        version: "8.39.42",
+        id: "21",
+        user_agent: "com.google.android.apps.youtube.music/8.39.42 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002) gzip",
         os_name: Some("Android"),
-        os_version: Some("12"),
-        device_make: Some("Oculus"),
-        device_model: Some("Quest 3"),
-        android_sdk: Some("32"),
+        os_version: Some("15"),
+        device_make: Some("Google"),
+        device_model: Some("Pixel 9 Pro"),
+        android_sdk: Some("35"),
+        origin: None,
         use_sts: false,
         embedded: false,
     },
     YtClient {
-        name: "IOS",
-        version: "21.03.1",
-        id: "5",
-        user_agent: "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
+        name: "TVHTML5",
+        version: "7.20260707.07.00",
+        id: "7",
+        user_agent: "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
         os_name: None,
-        os_version: Some("18.2.22C152"),
+        os_version: None,
         device_make: None,
         device_model: None,
         android_sdk: None,
-        use_sts: false,
-        embedded: false,
-    },
-    YtClient {
-        name: "ANDROID_VR",
-        version: "1.61.48",
-        id: "28",
-        user_agent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        os_name: Some("Android"),
-        os_version: Some("12L"),
-        device_make: Some("Oculus"),
-        device_model: Some("Quest 3"),
-        android_sdk: Some("32"),
+        origin: Some(YT_ORIGIN),
         use_sts: false,
         embedded: false,
     },
@@ -240,32 +344,63 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: Some("Oculus"),
         device_model: Some("Quest 3"),
         android_sdk: Some("32"),
+        origin: None,
+        use_sts: false,
+        embedded: false,
+    },
+    YtClient {
+        name: "ANDROID_VR",
+        version: "1.43.32",
+        id: "28",
+        user_agent: "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+        os_name: Some("Android"),
+        os_version: Some("12"),
+        device_make: Some("Oculus"),
+        device_model: Some("Quest 3"),
+        android_sdk: Some("32"),
+        origin: None,
         use_sts: false,
         embedded: false,
     },
     YtClient {
         name: "IOS",
-        version: "21.03.3",
+        version: "21.29.1",
         id: "5",
-        user_agent: "com.google.ios.youtube/21.03.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)",
-        os_name: Some("iPadOS"),
-        os_version: Some("17.7.10.21H450"),
+        user_agent: "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
+        os_name: Some("iPhone"),
+        os_version: Some("18.5.22F70"),
         device_make: Some("Apple"),
-        device_model: Some("iPad7,6"),
+        device_model: Some("iPhone16,2"),
         android_sdk: None,
+        origin: None,
+        use_sts: false,
+        embedded: false,
+    },
+    YtClient {
+        name: "IOS",
+        version: "21.26.4",
+        id: "5",
+        user_agent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        os_name: Some("iPhone"),
+        os_version: Some("18.3.2.22D82"),
+        device_make: Some("Apple"),
+        device_model: Some("iPhone16,2"),
+        android_sdk: None,
+        origin: None,
         use_sts: false,
         embedded: false,
     },
     YtClient {
         name: "ANDROID",
-        version: "21.03.38",
+        version: "21.26.364",
         id: "3",
-        user_agent: "com.google.android.youtube/21.03.38 (Linux; U; Android 14) gzip",
-        os_name: None,
-        os_version: None,
-        device_make: None,
-        device_model: None,
-        android_sdk: None,
+        user_agent: "com.google.android.youtube/21.26.364 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
+        os_name: Some("Android"),
+        os_version: Some("15"),
+        device_make: Some("Google"),
+        device_model: Some("Pixel 9 Pro"),
+        android_sdk: Some("35"),
+        origin: None,
         use_sts: true,
         embedded: false,
     },
@@ -279,6 +414,7 @@ const PLAYER_CLIENTS: &[YtClient] = &[
         device_make: None,
         device_model: None,
         android_sdk: None,
+        origin: Some(YT_ORIGIN),
         use_sts: true,
         embedded: true,
     },
@@ -291,6 +427,8 @@ pub struct ResolvedStream {
     pub url: String,
     pub ext: &'static str,
     pub user_agent: &'static str,
+    /// Origin header matching the minting client (sent only for browser-shaped clients).
+    pub origin: Option<&'static str>,
     pub duration: f64,
     pub content_length: Option<u64>,
 }
@@ -344,10 +482,20 @@ fn post_json_with_visitor(endpoint: &str, client: YtClient, body: Value, visitor
     let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     let client_name = format!("X-YouTube-Client-Name: {}", client.id);
     let client_ver = format!("X-YouTube-Client-Version: {}", client.version);
-    let origin = format!("X-Origin: {ORIGIN}");
-    let referer = format!("Referer: {REFERER}");
+    let origin_hdr = client.origin.map(|o| format!("Origin: {o}"));
+    let x_origin_hdr = client.origin.map(|o| format!("X-Origin: {o}"));
+    let referer_hdr = client.origin.map(|o| format!("Referer: {o}/"));
     let visitor_hdr = visitor_data.map(|v| format!("X-Goog-Visitor-Id: {v}"));
-    let mut headers = vec!["X-Goog-Api-Format-Version: 1", client_name.as_str(), client_ver.as_str(), origin.as_str(), referer.as_str()];
+    let mut headers = vec!["X-Goog-Api-Format-Version: 1", client_name.as_str(), client_ver.as_str()];
+    if let Some(oh) = origin_hdr.as_deref() {
+        headers.push(oh);
+    }
+    if let Some(xh) = x_origin_hdr.as_deref() {
+        headers.push(xh);
+    }
+    if let Some(rh) = referer_hdr.as_deref() {
+        headers.push(rh);
+    }
     if let Some(vh) = visitor_hdr.as_deref() {
         headers.push(vh);
     }
@@ -362,7 +510,14 @@ enum ProbeResult {
     Refused,
 }
 
-fn probe_stream(url: &str, user_agent: &str, content_length: Option<u64>) -> ProbeResult {
+fn origin_headers(origin: Option<&str>) -> (Option<String>, Option<String>) {
+    match origin {
+        Some(o) => (Some(format!("Origin: {o}")), Some(format!("Referer: {o}/"))),
+        None => (None, None),
+    }
+}
+
+fn probe_stream(url: &str, user_agent: &str, origin: Option<&str>, content_length: Option<u64>) -> ProbeResult {
     let start = match content_length {
         Some(len) if len > 0 => PROBE_OFFSET.min(len.saturating_sub(16_384)),
         _ => PROBE_OFFSET,
@@ -371,7 +526,15 @@ fn probe_stream(url: &str, user_agent: &str, content_length: Option<u64>) -> Pro
         Some(len) if len > 0 => (start + PROBE_RANGE_BYTES - 1).min(len - 1),
         _ => start + PROBE_RANGE_BYTES - 1,
     };
-    match net::get_range(url, start, end, user_agent, Duration::from_secs(8)) {
+    let (oh, rh) = origin_headers(origin);
+    let mut hdrs = Vec::new();
+    if let Some(o) = oh.as_deref() {
+        hdrs.push(o);
+    }
+    if let Some(r) = rh.as_deref() {
+        hdrs.push(r);
+    }
+    match net::get_range_with(url, start, end, &hdrs, user_agent, Duration::from_secs(8)) {
         Ok((206, _, _)) => ProbeResult::RangeReadable,
         Ok((200, _, _)) => ProbeResult::Progressive,
         _ => ProbeResult::Refused,
@@ -924,6 +1087,13 @@ fn extract_audio_candidates(player: &Value) -> Vec<Candidate> {
     out
 }
 
+fn looks_like_bot_check(reason: &str) -> bool {
+    let l = reason.to_lowercase();
+    !l.contains("confirm your age")
+        && !l.contains("inappropriate")
+        && (l.contains("not a bot") || l.contains("unusual traffic") || l.contains("please sign in") || l.contains("sign in to confirm"))
+}
+
 fn resolve_direct_once(video_id: &str, expected_duration_ms: Option<i64>, visitor_data: Option<&str>) -> (Result<ResolvedStream, String>, bool) {
     let mut progressive_fallback: Option<ResolvedStream> = None;
     let mut saw_short_preview = false;
@@ -932,7 +1102,8 @@ fn resolve_direct_once(video_id: &str, expected_duration_ms: Option<i64>, visito
     let mut sts_fetched = false;
     let mut last_reason = String::new();
 
-    for &client in PLAYER_CLIENTS {
+    for idx in client_order(video_id) {
+        let client = PLAYER_CLIENTS[idx];
         if net::blocked() {
             return (Err(net::BLOCKED_WHY.into()), false);
         }
@@ -953,17 +1124,21 @@ fn resolve_direct_once(video_id: &str, expected_duration_ms: Option<i64>, visito
         };
         if player["playabilityStatus"]["status"].as_str() != Some("OK") {
             let status = player["playabilityStatus"]["status"].as_str().unwrap_or("");
+            let reason = player["playabilityStatus"]["reason"].as_str().unwrap_or("");
+            let is_bot = status == "LOGIN_REQUIRED" && looks_like_bot_check(reason);
             if status == "LOGIN_REQUIRED" {
                 saw_session_challenge = true;
             }
-            if let Some(reason) = player["playabilityStatus"]["reason"].as_str() {
+            if !reason.is_empty() {
                 last_reason = reason.to_string();
             }
+            mark_client_refused(video_id, idx, is_bot);
             continue;
         }
         let video_ms = player["videoDetails"]["lengthSeconds"].as_str().and_then(|s| s.parse::<i64>().ok()).map(|s| s * 1000);
         let expected = expected_duration_ms.or(video_ms);
 
+        let mut usable = false;
         for c in extract_audio_candidates(&player) {
             if let Some(actual_ms) = c.duration_ms
                 && !duration_matches(actual_ms, expected)
@@ -975,18 +1150,26 @@ fn resolve_direct_once(video_id: &str, expected_duration_ms: Option<i64>, visito
                 url: c.url,
                 ext: c.ext,
                 user_agent: client.user_agent,
+                origin: client.origin,
                 duration: c.duration_ms.or(video_ms).unwrap_or(0) as f64 / 1000.0,
                 content_length: c.content_length,
             };
-            match probe_stream(&stream.url, client.user_agent, stream.content_length) {
-                ProbeResult::RangeReadable => return (Ok(stream), false),
+            match probe_stream(&stream.url, client.user_agent, stream.origin, stream.content_length) {
+                ProbeResult::RangeReadable => {
+                    mark_client_served(idx);
+                    return (Ok(stream), false);
+                }
                 ProbeResult::Progressive => {
+                    usable = true;
                     if progressive_fallback.is_none() {
                         progressive_fallback = Some(stream);
                     }
                 }
                 ProbeResult::Refused => {}
             }
+        }
+        if !usable {
+            mark_client_refused(video_id, idx, false);
         }
     }
 
@@ -1099,7 +1282,15 @@ pub fn download_stream(stream: &ResolvedStream, to: &Path) -> Result<(), String>
                 Some(t) => (offset + CHUNK_BYTES).min(t).saturating_sub(1),
                 None => offset + CHUNK_BYTES - 1,
             };
-            let (status, range_total, body) = net::get_range(&stream.url, offset, end, stream.user_agent, Duration::from_secs(30))?;
+            let (oh, rh) = origin_headers(stream.origin);
+            let mut hdrs = Vec::new();
+            if let Some(o) = oh.as_deref() {
+                hdrs.push(o);
+            }
+            if let Some(r) = rh.as_deref() {
+                hdrs.push(r);
+            }
+            let (status, range_total, body) = net::get_range_with(&stream.url, offset, end, &hdrs, stream.user_agent, Duration::from_secs(30))?;
             if status == 416 {
                 break;
             }
@@ -1420,6 +1611,42 @@ mod tests {
         assert_eq!(split_video_title("Drake - Too Good ft. Rihanna"), Some(("Drake".into(), "Too Good ft. Rihanna".into())));
         assert_eq!(split_video_title("Just A Song Title"), None);
         assert_eq!(split_video_title(" - Empty Artist"), None);
+    }
+
+    #[test]
+    fn extracts_visitor_data_from_sw_js_data() {
+        let sample = ")]}'\n[[\"x\",\"CgtoQmtxaXY2X0lfZyiX_N7Z1234567890abcdefghijklmno\"]]";
+        assert_eq!(find_visitor_data(sample).as_deref(), Some("CgtoQmtxaXY2X0lfZyiX_N7Z1234567890abcdefghijklmno"));
+        assert_eq!(find_visitor_data("no token here"), None);
+    }
+
+    #[test]
+    fn distinguishes_bot_check_from_age_gate() {
+        assert!(looks_like_bot_check("Sign in to confirm you're not a bot"));
+        assert!(looks_like_bot_check("Please sign in"));
+        assert!(!looks_like_bot_check("Sign in to confirm your age"));
+        assert!(!looks_like_bot_check("This video may be inappropriate for some users"));
+    }
+
+    #[test]
+    fn prefers_last_working_client_and_stands_down_refused_ones() {
+        // Use a dedicated test state check via the shared helper without leaking across tests.
+        let vid = "test_vid_client_order";
+        with_health(|h| {
+            h.preferred = None;
+            h.stand_down_until.clear();
+            h.refusals.clear();
+        });
+        assert_eq!(client_order(vid)[0], 0);
+        mark_client_served(3);
+        assert_eq!(client_order(vid)[0], 3);
+        mark_client_refused(vid, 3, true);
+        assert!(!client_order(vid).contains(&3));
+        with_health(|h| {
+            h.preferred = None;
+            h.stand_down_until.clear();
+            h.refusals.clear();
+        });
     }
 
     #[test]

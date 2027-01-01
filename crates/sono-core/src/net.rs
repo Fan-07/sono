@@ -208,12 +208,21 @@ pub fn download(url: &str, to: &Path, user_agent: &str) -> Result<(), String> {
 /// Fetch a byte range (`bytes=start-end`) without erroring on 206/416, returning
 /// `(status_code, total_length_from_content_range, body)`.
 pub fn get_range(url: &str, start: u64, end: u64, user_agent: &str, timeout: Duration) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    get_range_with(url, start, end, &[], user_agent, timeout)
+}
+
+/// Same as `get_range`, sending extra `"Name: value"` headers (used to match the
+/// InnerTube client's `Origin`/`Referer` on googlevideo media fetches).
+pub fn get_range_with(url: &str, start: u64, end: u64, headers: &[&str], user_agent: &str, timeout: Duration) -> Result<(u16, Option<u64>, Vec<u8>), String> {
     allowed()?;
     let range = format!("bytes={start}-{end}");
-    let mut res = agent()
-        .get(url)
-        .header("User-Agent", user_agent)
-        .header("Range", &range)
+    let mut req = agent().get(url).header("User-Agent", user_agent).header("Range", &range);
+    for h in headers {
+        if let Some((k, v)) = h.split_once(':') {
+            req = req.header(k.trim(), v.trim());
+        }
+    }
+    let mut res = req
         .config()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))

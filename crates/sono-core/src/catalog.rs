@@ -1115,15 +1115,26 @@ pub fn confidence(w: &Want, got: &WebTrack) -> f64 {
     }
     if w.duration > 0.0 && got.duration > 0.0 {
         let off = (w.duration - got.duration).abs();
-        sc += if off <= 3.0 {
+        let pct = if w.duration > 0.0 { off / w.duration } else { 1.0 };
+        sc += if off <= 4.0 {
             0.05
-        } else if off <= 10.0 {
+        } else if off <= 20.0 || pct <= 0.15 {
             0.0
         } else if off <= 30.0 {
             -0.1
         } else {
             -0.3
         };
+        // Composer-vs-singer fallback (from Armonia's TrackMatcher): when credits disagree,
+        // accept only an exact title + matching version + runtime within 2s on a multi-word
+        // title (or shared album), capped strictly below properly-credited matches.
+        if artist == 0.0 && title == 1.0 && wv == gv && off <= 2.0 {
+            let word_count = crate::online::norm(&w.title).split_whitespace().count();
+            let same_album = !w.album.trim().is_empty() && !got.album.trim().is_empty() && squash(&w.album) == squash(&got.album);
+            if word_count >= 2 || same_album {
+                sc = sc.max(0.81);
+            }
+        }
     }
     sc.clamp(0.0, 1.0)
 }
@@ -1356,6 +1367,13 @@ mod tests {
         let w = want("Moonlight (Dujak Remix)", "Kali Uchis", 0.0);
         assert!(confidence(&w, &got("Moonlight (Dujak Remix)", "Kali Uchis", 0.0)) >= SURE);
         assert!(confidence(&w, &got("Moonlight", "Kali Uchis", 0.0)) < confidence(&w, &got("Moonlight (Dujak Remix)", "Kali Uchis", 0.0)));
+        // composer-vs-singer exact runtime override on multi-word title (strictly below proper credit)
+        let ost = want("Paniyon Sa", "Atif Aslam", 233.0);
+        let composer_sc = confidence(&ost, &got("Paniyon Sa", "Rochak Kohli", 233.0));
+        let singer_sc = confidence(&ost, &got("Paniyon Sa", "Atif Aslam", 233.0));
+        assert!(composer_sc >= crate::online::FREE_SURE && composer_sc < singer_sc);
+        assert!(confidence(&ost, &got("Paniyon Sa", "Rochak Kohli", 245.0)) < MAYBE);
+        assert!(confidence(&ost, &got("Paniyon Sa (Remix)", "Rochak Kohli", 233.0)) < MAYBE);
     }
 
     #[test]
