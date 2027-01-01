@@ -3,12 +3,14 @@
 //! own editors cover most genres; for the rest (Nepali, Punjabi…) YouTube Music's playlists do.
 //! An artist's name brings their songs and those of artists like them.
 
-use crate::catalog::{artist_named, artist_top, deezer, tracks_of};
+use crate::catalog::{artist_named, artist_top, deezer, primary_artist, tracks_of, version_tags};
 use crate::online::WebTrack;
-use crate::search::{fold, same_song_key, squash};
+use crate::search::{Query, fold, same_song_key, so_far, squash};
 use crate::similar::{Dice, festive};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// A genre: other ways to write it, what Deezer is asked, the editors whose playlists are all
 /// about it, and words that tell one of its playlists by its title.
@@ -113,6 +115,117 @@ pub fn songs(word: &str, want: usize) -> Result<Vec<WebTrack>, String> {
     from_playlists(word, &format!("{word} songs"), want, &mut dice)
 }
 
+/// A genre's songs, kept to tell what's in it: a search you're still typing puts them first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Shelf {
+    /// Most played first.
+    pub songs: Vec<WebTrack>,
+    keys: HashSet<String>,
+    /// Artists (`squash`ed) with two songs here or more (one can be a guest or a mistake), and
+    /// ones like the most listed of them: the playlists leave out some of the biggest.
+    artists: HashSet<String>,
+}
+
+impl Shelf {
+    pub fn new(mut songs: Vec<WebTrack>) -> Shelf {
+        let mut keys = HashSet::new();
+        songs.retain(|t| keys.insert(same_song_key(&t.title, &t.artist)));
+        songs.sort_by_key(|t| std::cmp::Reverse(t.plays.unwrap_or(0)));
+        let mut once = HashSet::new();
+        let artists = songs.iter().map(|t| squash(&primary_artist(&t.artist))).filter(|a| !once.insert(a.clone())).collect();
+        Shelf { songs, keys, artists }
+    }
+
+    /// Add the artists Deezer finds like two of the 15 with the most songs here.
+    fn add_like(&mut self) {
+        let mut by: HashMap<String, usize> = HashMap::new();
+        for t in &self.songs {
+            *by.entry(primary_artist(&t.artist)).or_default() += 1;
+        }
+        let mut most: Vec<(String, usize)> = by.into_iter().collect();
+        most.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut once = HashSet::new();
+        for (name, _) in most.iter().take(15) {
+            let Some(id) = artist_named(name).and_then(|a| a.id?.strip_prefix("deezer:").map(str::to_string)) else { continue };
+            let Ok(like) = deezer(&format!("/artist/{id}/related?limit=50")) else { continue };
+            for a in like["data"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()) {
+                if !once.insert(squash(a)) {
+                    self.artists.insert(squash(a));
+                }
+            }
+        }
+    }
+
+    /// Whether this song, or its artist, belongs to the genre.
+    pub fn has(&self, t: &WebTrack) -> bool {
+        self.keys.contains(&same_song_key(&t.title, &t.artist)) || self.has_artist(&t.artist)
+    }
+
+    pub fn has_artist(&self, artist: &str) -> bool {
+        self.artists.contains(&squash(&primary_artist(artist)))
+    }
+}
+
+/// One name for a genre however it's written, or nothing when the word isn't a genre.
+pub fn known_as(word: &str) -> Option<&'static str> {
+    genre(word).map(|g| g.names[0])
+}
+
+/// Everything in the playlists about a genre: a thousand songs or so. Asks about 40 things one
+/// after another, so a search meanwhile isn't held up.
+pub fn everything(word: &str) -> Result<Shelf, String> {
+    let g = genre(word).ok_or("not a genre")?;
+    let mut lists: Vec<String> = Vec::new();
+    if !g.ask.is_empty() {
+        for more in ["", " essentials", " hits"] {
+            let found = deezer(&format!("/search/playlist?q={}&limit=100", crate::online::enc(&format!("{}{more}", g.ask))))?;
+            for id in about(g, &found) {
+                if !lists.contains(&id) {
+                    lists.push(id);
+                }
+            }
+        }
+    }
+    lists.truncate(20);
+    let mut songs: Vec<WebTrack> = lists.iter().filter_map(|id| deezer(&format!("/playlist/{id}/tracks?limit=200")).ok()).flat_map(|v| tracks_of(&v)).collect();
+    if songs.len() < 100 {
+        for l in user_lists(word, &format!("{word} songs"))?.iter().take(6) {
+            songs.extend(crate::ytm::browse_playlist(&l.id).map(|(_, _, t)| t).unwrap_or_default());
+        }
+    }
+    songs.retain(|t| t.duration < 720.0 && !festive(&t.title));
+    if songs.len() < 30 {
+        return Err("too few songs".into());
+    }
+    let mut shelf = Shelf::new(songs);
+    shelf.add_like();
+    Ok(shelf)
+}
+
+/// The best-known songs on these shelves that what's typed so far could become.
+pub fn starting(shelves: &[Arc<Shelf>], q: &Query, want: usize) -> Vec<WebTrack> {
+    let mut found: Vec<&WebTrack> =
+        shelves.iter().flat_map(|s| s.songs.iter().filter(|t| so_far(q, t).is_some() && version_tags(&t.title).is_empty()).take(want)).collect();
+    found.sort_by_key(|t| std::cmp::Reverse(t.plays.unwrap_or(0)));
+    let mut seen = HashSet::new();
+    found.into_iter().filter(|t| seen.insert(same_song_key(&t.title, &t.artist))).take(want).cloned().collect()
+}
+
+/// What `input` could become, from the genres somebody picked: a few songs and artists.
+pub fn suggestions(shelves: &[Arc<Shelf>], input: &str) -> Vec<String> {
+    let q = Query::new(input);
+    let mut out: Vec<String> = Vec::new();
+    for t in starting(shelves, &q, 12) {
+        let (title, artist) = (crate::online::norm(&t.title), primary_artist(&t.artist).to_lowercase());
+        let s = if fold(&title).starts_with(&q.folded) { format!("{title} {artist}") } else { artist };
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out.truncate(3);
+    out
+}
+
 /// An artist's best-known songs, and ones by artists like them.
 fn of_artist(name: &str, dice: &mut Dice) -> Vec<WebTrack> {
     let Some(a) = artist_named(name).filter(|a| a.followers.unwrap_or(0) >= 1000) else { return Vec::new() };
@@ -122,15 +235,21 @@ fn of_artist(name: &str, dice: &mut Dice) -> Vec<WebTrack> {
     mixed(vec![top, like], "", 12, 40, dice)
 }
 
-/// Songs from the playlists YouTube Music finds for these words. Two are mixed, since anybody
-/// can make one.
-fn from_playlists(word: &str, ask: &str, want: usize, dice: &mut Dice) -> Result<Vec<WebTrack>, String> {
+/// The playlists YouTube Music finds for these words that say them in their title.
+fn user_lists(word: &str, ask: &str) -> Result<Vec<crate::ytm::PlaylistHit>, String> {
     let w = fold(word);
     let mut lists = crate::ytm::search_playlists(ask, 12)?;
     lists.retain(|l| {
         let t = fold(&l.title);
         w.split(' ').any(|x| says(&t, x)) && !festive(&t) && (w.contains("lofi") || !says(&t, "lofi"))
     });
+    Ok(lists)
+}
+
+/// Songs from the playlists YouTube Music finds for these words. Two are mixed, since anybody
+/// can make one.
+fn from_playlists(word: &str, ask: &str, want: usize, dice: &mut Dice) -> Result<Vec<WebTrack>, String> {
+    let mut lists = user_lists(word, ask)?;
     lists.truncate(4);
     dice.shuffle(&mut lists);
     let picked = lists.iter().take(2).filter_map(|l| crate::ytm::browse_playlist(&l.id).ok()).map(|(_, _, t)| t).collect();
@@ -252,6 +371,23 @@ mod tests {
         );
         assert_eq!(songs.len(), 2, "two by one artist at most: {songs:?}");
         assert!(songs.iter().all(|t| t.artist == "Mario"));
+    }
+
+    #[test]
+    fn suggests_songs_from_the_picked_genres() {
+        let t = |id: &str, title: &str, artist: &str, plays: u64| WebTrack { plays: Some(plays), ..song(id, title, artist, 200.0) };
+        let shelf = Arc::new(Shelf::new(vec![
+            t("1", "One Step Closer", "Linkin Park", 800),
+            t("2", "One Last Breath", "Creed", 700),
+            t("3", "One Last Breath (Live)", "Creed", 900),
+            t("4", "In the End", "Linkin Park", 950),
+        ]));
+        assert_eq!(suggestions(std::slice::from_ref(&shelf), "one l"), ["one last breath creed"]);
+        assert_eq!(suggestions(std::slice::from_ref(&shelf), "one"), ["one step closer linkin park", "one last breath creed"]);
+        assert_eq!(suggestions(std::slice::from_ref(&shelf), "linkin p"), ["linkin park"]);
+        assert!(suggestions(std::slice::from_ref(&shelf), "o").is_empty(), "one letter says too little");
+        // another song by an artist of the genre is the genre's too
+        assert!(shelf.has(&t("9", "Numb", "Linkin Park", 1)) && !shelf.has(&t("9", "Higher", "Someone", 1)));
     }
 
     #[test]

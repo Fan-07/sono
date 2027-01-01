@@ -33,6 +33,7 @@
 //! song), songs, artists and albums.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -416,6 +417,9 @@ pub struct Taste {
     pub artists: HashMap<String, u32>,
     /// Artists with songs in this computer's library (`squash`ed).
     pub library_artists: HashSet<String>,
+    /// The songs of the genres they picked.
+    #[serde(skip)]
+    pub genres: Vec<Arc<crate::genres::Shelf>>,
 }
 
 impl Taste {
@@ -600,6 +604,56 @@ fn group(q: &Query, t: &WebTrack, s: &Scored) -> u8 {
     }
 }
 
+/// Whether what's typed could still become this song (`Some(false)`) or already names it in full
+/// (`Some(true)`): its title, its artist, or both.
+pub fn so_far(q: &Query, t: &WebTrack) -> Option<bool> {
+    if q.squashed.chars().count() < 2 {
+        return None;
+    }
+    let (title, artist) = (fold(&crate::online::norm(&t.title)), fold(&crate::catalog::primary_artist(&t.artist)));
+    let names = [format!("{title} {artist}"), format!("{artist} {title}"), title, artist];
+    names.iter().any(|n| n.starts_with(&q.folded)).then(|| names.contains(&q.folded))
+}
+
+/// How a search leans to the genres somebody picked.
+struct Lean<'a> {
+    q: &'a Query,
+    taste: &'a Taste,
+    /// The most plays of a released song, by title: a metal cover of a hit isn't what's meant.
+    hits: HashMap<String, u64>,
+}
+
+impl<'a> Lean<'a> {
+    fn new<'t>(q: &'a Query, taste: &'a Taste, among: impl Iterator<Item = &'t WebTrack>) -> Lean<'a> {
+        let mut hits: HashMap<String, u64> = HashMap::new();
+        if !taste.genres.is_empty() {
+            for t in among.filter(|t| t.canonical) {
+                let most = hits.entry(squash(&crate::online::norm(&t.title))).or_default();
+                *most = (*most).max(t.plays.unwrap_or(0));
+            }
+        }
+        Lean { q, taste, hits }
+    }
+
+    /// 0, a known song or artist typed in full, whatever its genre; 1, one of their genres' that
+    /// what's typed could become; 2, the rest.
+    fn of(&self, t: &WebTrack) -> u8 {
+        if self.taste.genres.is_empty() {
+            return 2;
+        }
+        let Some(full) = so_far(self.q, t) else { return 2 };
+        let (mine, plays) = (self.taste.genres.iter().any(|g| g.has(t)), t.plays.unwrap_or(0));
+        let most = self.hits.get(&squash(&crate::online::norm(&t.title))).copied().unwrap_or(0);
+        if full && (mine || (t.canonical && plays >= 200_000)) {
+            0
+        } else if mine && !modified(self.q, &t.title) && (most < 500_000 || plays.saturating_mul(2) > most || fold(&crate::catalog::primary_artist(&t.artist)).starts_with(&self.q.folded)) {
+            1
+        } else {
+            2
+        }
+    }
+}
+
 /// Rank songs for a search, best first: one copy of each, grouped (the songs themselves,
 /// then other versions of them, then the rest), junk and poor matches dropped (unless
 /// that would leave almost nothing).
@@ -613,6 +667,7 @@ pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebT
         let m = most.entry(t.source.clone()).or_default();
         *m = (*m).max(t.plays.unwrap_or(0));
     }
+    let leans = Lean::new(q, taste, tracks.iter());
     let mut keep: Vec<(WebTrack, Scored)> = tracks
         .into_iter()
         .map(|t| {
@@ -629,6 +684,9 @@ pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebT
             } else {
                 s.score += 0.08; // plays in full
             }
+            if leans.of(&t) == 1 {
+                s.score += 0.15;
+            }
             (t, s)
         })
         .collect();
@@ -640,6 +698,7 @@ pub fn rank_tracks(q: &Query, tracks: Vec<WebTrack>, taste: &Taste) -> Vec<(WebT
     }
     // stable: equal scores keep the libraries' own order
     keep.sort_by(|a, b| group(q, &a.0, &a.1).cmp(&group(q, &b.0, &b.1)).then(b.1.score.total_cmp(&a.1.score)));
+    keep.sort_by_cached_key(|(t, _)| leans.of(t));
     keep
 }
 
@@ -1053,12 +1112,27 @@ pub fn results(q: &Query, tracks: Vec<WebTrack>, profiles: &[ArtistHit], local: 
     // a famous artist's name with a typo in it, or run together ("kanyewest"): everything's
     // ranked as if it was spelled right
     let fixed = also_ask(q, profiles, &tracks).map(|name| Query { typing: q.typing, ..Query::new(&name) });
+    // (unless it's the start of a song in a picked genre, and the artist is little known)
+    let unsure = |f: &Query| {
+        let leans = Lean::new(q, taste, tracks.iter());
+        tracks.iter().any(|t| leans.of(t) == 1) && !profiles.iter().any(|a| squash(&a.name) == f.squashed && renown(a) >= 250_000)
+    };
+    let fixed = fixed.filter(|f| !unsure(f));
     let q = fixed.as_ref().unwrap_or(q);
     let (lyric, remix) = (by_its_words(q, &tracks), known_by_its_remix(q, &tracks));
     let mut ranked = rank_tracks(q, tracks, taste);
     let artists = group_artists(q, &ranked, profiles);
     let albums = group_albums(q, &ranked);
     let mut top = pick_top(q, &ranked, &artists, local.first().map(|(id, s)| (id.as_str(), *s)));
+    // barely the start of an artist's name: a song of a picked genre that starts so goes first
+    if let (Some(Top::Artist(a)), Some((t, _))) = (&top, ranked.first())
+        && Lean::new(q, taste, ranked.iter().map(|(t, _)| t)).of(t) == 1
+        && !taste.genres.iter().any(|g| g.has_artist(&a.name))
+        // (or a little-known one whose name is only spelled the same: "no s" isn't N.O.S)
+        && (q.squashed.chars().count() * 10 < squash(&a.name).chars().count() * 6 || (renown(a) < 250_000 && fold(&a.name) != q.folded))
+    {
+        top = Some(Top::Song(t.clone()));
+    }
     if let Some(Top::Artist(a)) = &top
         && a.verified
     {
@@ -1085,8 +1159,8 @@ const HELD: usize = 10;
 /// `now`, without moving what's already on screen (`before`, from the same search): the songs
 /// showing keep their order and the ones that just arrived join below them. Only a clearly
 /// better first song goes above. Nothing is held when just uploads were showing, or when the
-/// search turns out to mean an artist.
-pub fn settle(before: &Results, mut now: Results) -> Results {
+/// search turns out to mean an artist. Songs of picked genres stay above the rest (see `Lean`).
+pub fn settle(q: &Query, taste: &Taste, before: &Results, mut now: Results) -> Results {
     if let Some(Top::Artist(a)) = &now.top
         && !matches!(&before.top, Some(Top::Artist(b)) if squash(&a.name) == squash(&b.name))
     {
@@ -1095,6 +1169,7 @@ pub fn settle(before: &Results, mut now: Results) -> Results {
     if !before.tracks.iter().take(HELD).any(|t| t.canonical) {
         return now;
     }
+    let leaning = now.tracks.first().is_some_and(|t| Lean::new(q, taste, now.tracks.iter()).of(t) < 2);
     let mut left = std::mem::take(&mut now.tracks);
     // the first of the songs now ranked above the one on top that's clearly better known
     let better = before.tracks.first().and_then(|old| {
@@ -1112,6 +1187,11 @@ pub fn settle(before: &Results, mut now: Results) -> Results {
         }
     }
     tracks.append(&mut left);
+    if leaning {
+        let leans = Lean::new(q, taste, tracks.iter());
+        let places: HashMap<String, u8> = tracks.iter().map(|t| (t.id.clone(), leans.of(t))).collect();
+        tracks.sort_by_key(|t| places[&t.id]);
+    }
     if let (Some(Top::Song(_)), Some(first)) = (&now.top, tracks.first()) {
         now.top = Some(Top::Song(first.clone()));
     }
@@ -1386,7 +1466,48 @@ mod tests {
     }
 
     #[test]
+    fn a_half_typed_search_leans_to_picked_genres() {
+        let real = |id: &str, title: &str, artist: &str, plays: u64| WebTrack { canonical: true, ..wt(id, title, artist, Some(plays), 200.0) };
+        let breath = real("m", "One Last Breath", "Creed", 600_000);
+        let lonely = real("p", "One Less Lonely Girl", "Justin Bieber", 900_000);
+        let one = real("f", "One", "U2", 800_000);
+        let taste = Taste { genres: vec![Arc::new(crate::genres::Shelf::new(vec![breath.clone()]))], ..Taste::default() };
+        let order = |q: &Query, taste: &Taste, t: &[&WebTrack]| {
+            let r = results(q, t.iter().map(|t| (*t).clone()).collect(), &[], Vec::new(), taste);
+            assert!(matches!(&r.top, Some(Top::Song(t)) if t.id == r.tracks[0].id));
+            r.tracks.iter().map(|t| t.id.clone()).collect::<String>()
+        };
+        for q in [typed("one l"), submitted("one l")] {
+            assert_eq!(order(&q, &taste, &[&lonely, &breath]), "mp");
+            assert_eq!(order(&q, &Taste::default(), &[&lonely, &breath]), "pm", "no genre picked: as before");
+        }
+        // typed in full, it wins whatever its genre
+        assert_eq!(order(&typed("one"), &taste, &[&lonely, &breath, &one]), "fmp");
+        assert_eq!(order(&submitted("one less lonely girl"), &taste, &[&lonely, &breath]), "p");
+        // a little-known band spelled the same doesn't take its place
+        let (scrubs, band) = (real("s", "No Scrubs", "TLC", 800_000), real("n", "Moving Fast", "N.O.S", 300_000));
+        let rnb = Taste { genres: vec![Arc::new(crate::genres::Shelf::new(vec![scrubs.clone()]))], ..Taste::default() };
+        let nos = ArtistHit { name: "N.O.S".into(), followers: Some(90_000), verified: true, ..Default::default() };
+        let r = results(&typed("no s"), vec![band, scrubs], &[nos], Vec::new(), &rnb);
+        assert_eq!(r.tracks[0].id, "s");
+        assert!(matches!(r.top, Some(Top::Song(_))));
+        // a cover by somebody of the genre isn't put above the hit itself
+        let (hit, cover) = (real("h", "Blinding Lights", "The Weeknd", 950_000), real("c", "Blinding Lights", "Creed", 90_000));
+        let covers = Taste { genres: vec![Arc::new(crate::genres::Shelf::new(vec![cover.clone()]))], ..Taste::default() };
+        assert_eq!(order(&typed("blinding li"), &covers, &[&cover, &hit]), "hc");
+        // a much bigger song of another genre that answers late doesn't push it down
+        let all = |t: &[&WebTrack]| results(&typed("one l"), t.iter().map(|t| (*t).clone()).collect(), &[], Vec::new(), &taste);
+        let huge = WebTrack { plays: Some(1_000_000), firsts: 2, ..lonely.clone() };
+        let r = settle(&typed("one l"), &taste, &all(&[&breath]), all(&[&huge, &breath]));
+        assert_eq!(r.tracks[0].id, "m");
+        // and one of the genre that answers late goes above the others
+        let r = settle(&typed("one l"), &taste, &all(&[&lonely]), all(&[&lonely, &breath]));
+        assert_eq!(r.tracks[0].id, "m");
+    }
+
+    #[test]
     fn late_answers_join_below_whats_shown() {
+        let settle = |before: &Results, now: Results| super::settle(&typed("x"), &Taste::default(), before, now);
         let real = |id: &str, title: &str, plays: u64| WebTrack { canonical: true, ..wt(id, title, "Someone", Some(plays), 200.0) };
         let shown = |t: Vec<WebTrack>| Results { top: t.first().cloned().map(Top::Song), tracks: t, ..Default::default() };
         let ids = |r: &Results| r.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join("");
