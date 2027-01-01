@@ -11,6 +11,8 @@
   import { net } from "../lib/net.svelte";
   import { isPhonesOwn, standalone } from "../lib/standalone";
   import { welcome } from "../lib/welcome.svelte";
+  import { profile } from "../lib/profile.svelte";
+  import Avatar from "../lib/Avatar.svelte";
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
@@ -94,6 +96,15 @@
 <section class="scroll settings">
   <h1>Settings</h1>
 
+  {#if !standalone}
+  <div class="group">
+    <div class="row">
+      <span class="me"><Avatar size={56} /><span class="ftext"><span class="fname">{profile.name || "Your profile"}</span><span class="faint small">{profile.set ? "Only on this device" : "Add a name and a picture, no account"}</span></span></span>
+      <button class="btn tonal small" onclick={() => (profile.editing = true)}><Icon name="edit" size={16} />{profile.set ? "Change" : "Set up"}</button>
+    </div>
+  </div>
+  {/if}
+
   <div class="group">
     <h2>Appearance</h2>
     <div class="row">
@@ -110,7 +121,7 @@
     </div>
     {#if !standalone}
       <div class="row">
-        <span>Welcome screen<br /><span class="faint small">Pick your genres again</span></span>
+        <span>Welcome screen<br /><span class="faint small">Pick your name, picture and genres again</span></span>
         <button class="btn tonal small" onclick={() => welcome.show()}>Show it</button>
       </div>
     {/if}
@@ -320,6 +331,7 @@ sono graph song.sono.wav</code></pre>
 </section>
 
 <style>
+  .me { display: flex; align-items: center; gap: 14px; min-width: 0; }
   /* offline mode: green when it's on, red when it's off (the same in every theme) */
   .onoff button[aria-pressed="true"] { color: #fff; }
   .onoff button::before { background: #1a7f37; }
