@@ -65,7 +65,7 @@ export type Received = { playlists: number; searches: number; played: number };
 /** An artist a search found: `id` ("audius:…") when they have a page on a library. */
 export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null; verified?: boolean };
 /** `tracks` are the ones the search found; `count` is how many the album has, when known. */
-export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; id?: string };
+export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; /** where that's known */ kind?: "album" | "ep" | "single" | "compile"; id?: string };
 /** All of an album's songs, and who listed them: [name, page]. */
 export type AlbumSongs = { tracks: WebTrack[]; from: [string, string | null][] };
 /** A public playlist a search found. */
@@ -105,7 +105,8 @@ export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", sa
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
-  suggest: (taste: string[]) => invoke<Found>("web_suggest", { taste }),
+  /** Songs for these words. `mix`: other music goes in between. */
+  suggest: (taste: string[], mix = false) => invoke<Found>("web_suggest", { taste, mix }),
   keysGet: () => invoke<Keys>("web_keys_get"),
   keysSet: (keys: Keys) => invoke<void>("web_keys_set", { keys }),
   open: (url: string) => invoke<void>("web_open", { url }),
@@ -119,6 +120,10 @@ export const webapi = {
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
   searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  /** An artist's albums, EPs and singles, newest first. */
+  artistAlbums: (name: string, id: string | null) => invoke<AlbumHit[]>("web_artist_albums", { name, id }),
+  /** All of an artist's songs: `have` first, then the rest on those records. */
+  artistSongs: (name: string, id: string | null, have: WebTrack[], albums: AlbumHit[]) => invoke<WebTrack[]>("web_artist_songs", { name, id, have, albums }),
   /** All of an album's songs, in its order (a search only finds some of them). Quick: what
    *  one place has, at once, instead of what they all make of it. */
   album: (al: AlbumHit, quick = false) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks, quick }),

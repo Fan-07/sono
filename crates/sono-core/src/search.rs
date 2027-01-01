@@ -817,6 +817,9 @@ pub struct AlbumHit {
     pub count: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<u32>,
+    /// "album", "ep", "single" or "compile", where that's known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// "deezer:287798"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

@@ -19,6 +19,7 @@
 //!
 //! The shared index answers in Deezer's own shapes, so one set of readers handles both.
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -411,6 +412,99 @@ pub fn artist_top(id: &str, limit: usize) -> Result<Vec<WebTrack>, String> {
     let id = id.strip_prefix("deezer:").unwrap_or(id);
     let v = ask(&format!("/artist?id={}&limit={limit}", enc(id)), &format!("/artist/{}/top?limit={limit}", enc(id)))?;
     Ok(tracks_of(&v))
+}
+
+/// Every album, single and EP of an artist, newest first. One of each: the same record is
+/// often listed several times over.
+pub fn artist_albums(id: &str, name: &str) -> Result<Vec<AlbumHit>, String> {
+    let id = id.strip_prefix("deezer:").ok_or("only Deezer lists an artist's albums")?;
+    let mut all: Vec<Value> = Vec::new();
+    loop {
+        let v = deezer(&format!("/artist/{}/albums?limit=100&index={}", enc(id), all.len()))?;
+        let page = v["data"].as_array().cloned().unwrap_or_default();
+        let more = page.len() >= 100 && all.len() < 900;
+        all.extend(page);
+        if !more {
+            return Ok(releases(&all, name));
+        }
+    }
+}
+
+fn releases(all: &[Value], name: &str) -> Vec<AlbumHit> {
+    let mut all: Vec<&Value> = all.iter().collect();
+    all.sort_by_key(|v| std::cmp::Reverse(s(&v["release_date"])));
+    let mut seen = HashSet::new();
+    all.into_iter()
+        .filter_map(|v| {
+            let mut full = v.clone();
+            full["artist"] = serde_json::json!({ "name": name });
+            let year = s(&v["release_date"]).get(..4).and_then(|y| y.parse().ok()).filter(|y| *y > 0);
+            let hit = AlbumHit { year, kind: Some(s(&v["record_type"])).filter(|k| !k.is_empty()), ..album_hit(&full)? };
+            seen.insert((squash(&hit.title), hit.kind.clone())).then_some(hit)
+        })
+        .collect()
+}
+
+/// How many of an artist's records are opened at most (Deezer allows about nine a second).
+const MOST_RECORDS: usize = 160;
+
+/// All of an artist's songs: `top` in its order, then what else is on their records, newest
+/// first. Singles already in the list aren't opened. `go_on` is asked before each record.
+pub fn artist_songs(id: &str, top: Vec<WebTrack>, records: &[AlbumHit], go_on: &(dyn Fn() -> bool + Sync)) -> Result<Vec<WebTrack>, String> {
+    let by = id.strip_prefix("deezer:").ok_or("only Deezer lists an artist's albums")?;
+    let single = |a: &AlbumHit| a.kind.as_deref() == Some("single");
+    let mut out = top;
+    let (singles, albums): (Vec<&AlbumHit>, Vec<&AlbumHit>) = records.iter().partition(|a| single(a));
+    let mut room = MOST_RECORDS;
+    let mut missed = false;
+    for group in [albums, singles] {
+        let have: HashSet<String> = out.iter().map(|t| title_key(&t.title)).collect();
+        let open: Vec<&AlbumHit> = group.into_iter().filter(|a| !single(a) || !have.contains(&title_key(&a.title))).take(room).collect();
+        room -= open.len();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let found: Mutex<Vec<(usize, Vec<WebTrack>)>> = Mutex::new(Vec::new());
+        let failed = AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            for _ in 0..4 {
+                sc.spawn(|| {
+                    while go_on() {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        let Some(a) = open.get(i) else { break };
+                        match songs_on(a, by) {
+                            Ok(t) => found.lock().unwrap().push((i, t)),
+                            Err(_) => failed.store(true, Ordering::Relaxed),
+                        }
+                    }
+                });
+            }
+        });
+        missed |= failed.into_inner();
+        let mut found = found.into_inner().unwrap();
+        found.sort_by_key(|(i, _)| *i);
+        out.extend(found.into_iter().flat_map(|(_, t)| t));
+    }
+    if !go_on() {
+        return Err("not needed any more".into());
+    }
+    let out = crate::search::one_copy_each(out);
+    if out.is_empty() && missed { Err("the catalog can't be reached".into()) } else { Ok(out) }
+}
+
+/// A record's songs that are by this artist (soundtracks and compilations have others').
+fn songs_on(a: &AlbumHit, artist: &str) -> Result<Vec<WebTrack>, String> {
+    let id = a.id.as_deref().and_then(|i| i.strip_prefix("deezer:")).ok_or("no id")?;
+    let mut songs = deezer(&format!("/album/{}/tracks?limit=500", enc(id)))?;
+    if let Some(list) = songs["data"].as_array_mut() {
+        // (a one-song single listed as theirs is theirs, though a composer may be named first)
+        if list.len() > 1 {
+            list.retain(|t| s(&t["artist"]["id"]) == artist);
+        }
+    }
+    Ok(album_tracks(&serde_json::json!({ "title": a.title, "cover_xl": a.art }), &songs))
+}
+
+fn title_key(title: &str) -> String {
+    squash(&crate::online::norm(title))
 }
 
 /// Albums for a search, the likeliest first, each with how many songs it has. Sono's
@@ -1057,6 +1151,15 @@ pub fn adopt(catalog: &WebTrack, free: WebTrack) -> WebTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_each_record_once_newest_first() {
+        let r = |id: u64, title: &str, kind: &str, date: &str| serde_json::json!({ "id": id, "title": title, "record_type": kind, "release_date": date, "cover_xl": "https://x/c.jpg" });
+        let all = [r(1, "Starboy", "album", "2016-11-25"), r(2, "After Hours (Deluxe)", "album", "2020-04-03"), r(3, "After Hours (Deluxe)", "album", "2022-03-21"), r(4, "Starboy", "single", "2016-09-22")];
+        let got = releases(&all, "The Weeknd");
+        assert_eq!(got.iter().map(|a| a.id.clone().unwrap()).collect::<Vec<_>>(), ["deezer:3", "deezer:1", "deezer:4"]);
+        assert_eq!((got[1].artist.as_str(), got[1].year, got[1].kind.as_deref()), ("The Weeknd", Some(2016), Some("album")));
+    }
 
     #[test]
     fn another_release_of_a_song_is_offered_not_used() {

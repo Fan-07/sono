@@ -13,7 +13,7 @@ import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type La
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "moods" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix; tracks: WebTrack[] | null; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix; tracks: WebTrack[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -248,6 +248,10 @@ class Search {
 
   /** Close an artist's or album's page: back to the results, or to the player it came from. */
   closePage() {
+    if (this.page?.kind === "album" && this.page.back) {
+      this.page = this.page.back;
+      return;
+    }
     const toPlayer = this.page?.kind === "artist" && this.page.fromPlayer;
     this.page = null;
     if (toPlayer) app.screen = "listen";
@@ -264,7 +268,16 @@ class Search {
       who = { ...a, name: firstOf(a.name) };
       tracks = await webapi.artist(who.name, null).catch(() => null);
     }
-    if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks };
+    if (this.page?.kind !== "artist" || this.page.artist.name !== a.name) return;
+    this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks, filling: !!tracks };
+    // (kept by reference: an album opened from here comes back to it, filled in meanwhile)
+    const shown = this.page as Extract<Page, { kind: "artist" }>;
+    if (!tracks) return;
+    const albums = await webapi.artistAlbums(who.name, who.id).catch(() => []);
+    shown.albums = albums;
+    const all = albums.length ? await webapi.artistSongs(who.name, who.id, tracks, albums).catch(() => null) : null;
+    if (all?.length) shown.tracks = all;
+    shown.filling = false;
   }
 
   /** A public playlist's page: the names of its songs. */
@@ -325,7 +338,7 @@ class Search {
    *  once, then the one all the places agree on. When both fail or take too long, the songs
    *  the search found are shown, and the page says so. */
   async openAlbum(al: AlbumHit) {
-    this.page = { kind: "album", album: al, tracks: null };
+    this.page = { kind: "album", album: al, tracks: null, back: this.page?.kind === "artist" ? this.page : undefined };
     const opened = this.page;
     // closed, or something else opened, while waiting
     const here = () => this.page === opened;

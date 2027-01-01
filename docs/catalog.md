@@ -68,6 +68,17 @@ condition for using it.
 `radio:<address>`: it can be played, but `sources::resolve_url` refuses it, so nothing tries to
 download something that never ends. Long things play through `long.rs`.
 
+## Artist pages and genres
+
+- **All of an artist's songs** (`catalog::artist_albums`, `artist_songs`): their best known songs
+  show first, then every album, EP and single is listed and opened for the rest. Singles whose
+  song is already listed aren't opened, and at most 160 records are (Deezer allows about nine a
+  second). On soundtracks only songs under the artist's own name count.
+- **Genres** (`genres.rs`): a genre in somebody's taste isn't searched for as a word. Its songs
+  come from playlists by Deezer's editors, or from YouTube Music playlists for Bollywood, Nepali
+  and Punjabi. In "For you" every fourth song is something else: like the artists they play most,
+  or what's popular.
+
 ## Search ranking
 
 For every search Sono asks the catalog and the free libraries at once, then:

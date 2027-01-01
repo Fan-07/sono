@@ -1061,6 +1061,22 @@ fn remember_art_of(app: &AppHandle, tracks: &[WebTrack]) {
 }
 
 /// Artist pictures go under "artist:<name>", so the cover command can show them.
+/// Album covers, for when the interface asks for them by name (`albumArtId`).
+fn remember_album_art(app: &AppHandle, albums: &[search::AlbumHit]) {
+    let web = app.state::<WebState>();
+    let mut seen = web.seen_art.lock().unwrap();
+    let mut names = web.seen_names.lock().unwrap();
+    // (a single named like its album: the album's cover is the one kept)
+    let (singles, rest): (Vec<_>, Vec<_>) = albums.iter().partition(|a| a.kind.as_deref() == Some("single"));
+    for a in singles.into_iter().chain(rest) {
+        let key = format!("album:{}|{}", search::squash(&a.title), search::squash(&a.artist));
+        if let Some(art) = &a.art {
+            seen.insert(key.clone(), art.clone());
+        }
+        names.insert(key, (String::new(), a.artist.clone(), a.title.clone()));
+    }
+}
+
 fn remember_artist_art(app: &AppHandle, artists: &[ArtistHit]) {
     let web = app.state::<WebState>();
     let mut seen = web.seen_art.lock().unwrap();
@@ -1174,24 +1190,47 @@ fn remember_home_art(app: &AppHandle, home: &sono_core::home::Home) {
         remember_artist_art(app, std::slice::from_ref(&s.artist));
         remember_artist_art(app, &s.with);
     }
-    remember_album_art(app, home.releases.iter().map(|r| &r.album));
+    remember_album_art(app, &home.releases.iter().map(|r| r.album.clone()).collect::<Vec<_>>());
     let web = app.state::<WebState>();
     let mut seen = web.seen_art.lock().unwrap();
     seen.extend(home.mixes.iter().filter_map(|m| Some((format!("mix:{}", m.id), m.art.clone()?))));
 }
 
-/// Album covers go under the name the interface asks for them by (`albumArtId`).
-fn remember_album_art<'a>(app: &AppHandle, albums: impl Iterator<Item = &'a search::AlbumHit>) {
-    let web = app.state::<WebState>();
-    let mut seen = web.seen_art.lock().unwrap();
-    let mut names = web.seen_names.lock().unwrap();
-    for a in albums {
-        let key = format!("album:{}|{}", search::squash(&a.title), search::squash(&a.artist));
-        if let Some(art) = &a.art {
-            seen.insert(key.clone(), art.clone());
-        }
-        names.insert(key, (String::new(), a.artist.clone(), a.title.clone()));
+/// The catalog's id for an artist: the one given, or the one that goes by this name.
+fn catalog_artist(name: &str, id: Option<&str>) -> Option<String> {
+    match id {
+        Some(i) if i.starts_with("deezer:") => Some(i.to_string()),
+        Some(i) if i.starts_with("audius:") => None,
+        _ => sono_core::catalog::artist_named(name)?.id,
     }
+}
+
+/// An artist's albums, EPs and singles, newest first. Empty for someone only a library knows.
+#[tauri::command]
+pub async fn web_artist_albums(app: AppHandle, name: String, id: Option<String>) -> Res<Vec<search::AlbumHit>> {
+    blocking(move || {
+        let Some(id) = catalog_artist(&name, id.as_deref()) else { return Ok(Vec::new()) };
+        let albums = sono_core::catalog::artist_albums(&id, &name).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_album_art(&app, &albums);
+        Ok(albums)
+    })
+    .await
+}
+
+/// All of an artist's songs: the ones shown already (`have`), then the rest of what's on their
+/// records. Takes a few seconds; opening another artist stops it.
+#[tauri::command]
+pub async fn web_artist_songs(app: AppHandle, name: String, id: Option<String>, have: Vec<WebTrack>, albums: Vec<search::AlbumHit>) -> Res<Vec<WebTrack>> {
+    static NEWEST: AtomicU64 = AtomicU64::new(0);
+    let mine = NEWEST.fetch_add(1, Ordering::SeqCst) + 1;
+    blocking(move || {
+        let Some(id) = catalog_artist(&name, id.as_deref()) else { return Ok(have) };
+        let go_on = || NEWEST.load(Ordering::SeqCst) == mine && !sono_core::net::blocked();
+        let all = sono_core::catalog::artist_songs(&id, have, &albums, &go_on).map_err(|e| crate::connection::explain(&app, e))?;
+        remember_art_of(&app, &all);
+        Ok(upgraded(&app, all))
+    })
+    .await
 }
 
 /// An artist's page: their songs, most played first. Artists with a page on Audius list
@@ -1209,14 +1248,14 @@ pub async fn web_artist(app: AppHandle, name: String, id: Option<String>) -> Res
         // a catalog artist: their real songs, most popular first, each playing a free full
         // copy where a library has one (found among their songs on the libraries)
         let top = match id.as_deref().filter(|i| i.starts_with("deezer:")) {
-            Some(cid) => sono_core::catalog::artist_top(cid, 50).map_err(|e| crate::connection::explain(&app, e))?,
+            Some(cid) => sono_core::catalog::artist_top(cid, 100).map_err(|e| crate::connection::explain(&app, e))?,
             // known by name only: look them up, or ask Sono's own index
             None => match sono_core::catalog::artist_named(&name) {
                 Some(a) => {
                     remember_artist_art(&app, std::slice::from_ref(&a));
-                    a.id.and_then(|cid| sono_core::catalog::artist_top(&cid, 50).ok()).unwrap_or_default()
+                    a.id.and_then(|cid| sono_core::catalog::artist_top(&cid, 100).ok()).unwrap_or_default()
                 }
-                None => id.as_deref().filter(|i| i.starts_with("musicbrainz:")).and_then(|i| sono_core::catalog::artist_top(i, 50).ok()).unwrap_or_default(),
+                None => id.as_deref().filter(|i| i.starts_with("musicbrainz:")).and_then(|i| sono_core::catalog::artist_top(i, 100).ok()).unwrap_or_default(),
             },
         };
         let p = online::search_live(&name, &Sources::all(), &keys, |_| true);
@@ -1267,7 +1306,7 @@ pub async fn web_album(app: AppHandle, title: String, artist: String, id: Option
 pub async fn web_albums(app: AppHandle, query: String) -> Res<Vec<search::AlbumHit>> {
     blocking(move || {
         let found = sono_core::catalog::albums(&query).map_err(|e| crate::connection::explain(&app, e))?;
-        remember_album_art(&app, found.iter());
+        remember_album_art(&app, &found);
         Ok(found)
     })
     .await
@@ -1362,10 +1401,12 @@ pub async fn web_playlist(app: AppHandle, id: String) -> Res<Vec<ListedSong>> {
 }
 
 #[tauri::command]
-pub async fn web_suggest(app: AppHandle, taste: Vec<String>) -> Res<Found> {
+pub async fn web_suggest(app: AppHandle, taste: Vec<String>, mix: Option<bool>) -> Res<Found> {
     blocking(move || {
+        // "For you": other music goes in between, by who they play most
+        let artists = mix.unwrap_or(false).then(|| app.state::<crate::history::History>().top_artists(8));
         let keys = app.state::<WebState>().keys.lock().unwrap().clone();
-        offline_check(&app, remember_art(&app, online::suggest(&taste, &keys)))
+        offline_check(&app, remember_art(&app, online::suggest(&taste, &keys, artists.as_deref())))
     })
     .await
 }

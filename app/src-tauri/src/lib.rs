@@ -151,6 +151,8 @@ pub fn run() {
             web::web_search,
             web::web_search_live,
             web::web_artist,
+            web::web_artist_albums,
+            web::web_artist_songs,
             web::web_album,
             web::web_albums,
             web::web_complete,
