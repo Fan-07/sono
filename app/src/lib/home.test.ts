@@ -54,6 +54,7 @@ it("says things in words", () => {
   expect(company(["The Killers", "Blur", "Foo Fighters"])).toBe("With The Killers, Blur and Foo Fighters");
   expect(company([])).toBe("");
   expect(among({ number: 1, artists: ["Weezer", "Blur", "Cake", "Pixies"].map((name) => ({ name })) } as Blend)).toBe("Weezer, Blur, Cake and more");
+  expect(among({ number: 1, artists: [{ name: "Blur" }, { name: "Cake" }] } as Blend)).toBe("Blur and Cake");
   expect([madeFor("Fawn"), madeFor("")]).toEqual(["Made for Fawn", "Made for you"]);
   const on = { artist: { name: "Weezer" }, with: [{ name: "Blur" }] };
   expect(onIt({ ...on, song: "Holiday" } as Station)).toBe("Weezer, with Blur");

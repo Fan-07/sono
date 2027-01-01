@@ -12,7 +12,7 @@
 </div>
 
 <style>
-  .art { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: var(--r-m); background: var(--surface-2); container-type: inline-size; display: grid; grid-template: 1fr 1fr / 2fr 1fr; gap: 1.5cqw; }
+  .art { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: var(--r-m); background: var(--surface-2); container-type: inline-size; display: grid; grid-template: 1fr 1fr / 2fr 1fr; gap: 2px; }
   .one { grid-template: 1fr / 1fr; }
   .face { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
   .face:first-child { grid-row: 1 / -1; }

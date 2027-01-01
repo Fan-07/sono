@@ -88,9 +88,9 @@ export function cameOut(r: Release, locale?: string): string {
 
 /** "With The Killers, Blur and Foo Fighters" */
 export function company(names: string[]): string {
-  if (!names.length) return "";
-  return "With " + (names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
+  return names.length ? "With " + listed(names) : "";
 }
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 /** Who's on a station: "Weezer, with The Killers and Blur" when it starts from a song. */
 export function onIt(s: Station): string {
@@ -99,7 +99,7 @@ export function onIt(s: Station): string {
 }
 
 /** Who's in a mix: "Weezer, Blur, Cake and more" */
-export const among = (b: Blend) => b.artists.slice(0, 3).map((a) => a.name).join(", ") + " and more";
+export const among = (b: Blend) => b.artists.length > 3 ? b.artists.slice(0, 3).map((a) => a.name).join(", ") + " and more" : listed(b.artists.map((a) => a.name));
 
 /** The name over your mixes. */
 export const madeFor = (name: string) => `Made for ${name || "you"}`;
