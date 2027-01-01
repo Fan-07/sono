@@ -10,12 +10,12 @@ Android may also show a "Play Protect" box because Sono isn't from the Play Stor
 
 **Updating:** Sono tells you when there's a new version. Tap **Update now**, the browser downloads it, tap it, **Update**. Your songs and settings stay.
 
-**Uninstalling:** press and hold Sono's icon → **Uninstall**. Everything Sono saved (songs you added, downloads, playlists, settings) goes with it, because it all lives inside the app.
+**Uninstalling:** press and hold Sono's icon → **Uninstall**. Everything Sono saved (songs you added, downloads, playlists, settings) goes with it, because it all lives inside the app, unless you tick **Keep app data** in the box that asks (Android 10 and newer). Then it's all there again when you install Sono the next time.
 
 ## What's different from the computer app
 
 - The bar along the bottom replaces the sidebar. **Themes** is in Settings.
-- **Library → Add songs** picks songs from your phone. Phones don't let apps read whole folders, so Sono keeps its own copy of each song you add (that's also why uninstalling leaves nothing behind).
+- **Library → Add songs** picks songs from your phone. Phones don't let apps read whole folders, so Sono keeps its own copy of each song you add (that's also why uninstalling leaves nothing behind, unless you choose to keep it).
 - **Themes → Just my library → Use it** turns Sono into only your music: it opens on your library with no bar along the bottom, stays offline, and has Spotify-like play buttons. The status bar and the bottom of the screen are the same colour as the page.
 - Want that and nothing else? **[Sono Offline](offline-app.md)** is an app of its own that comes that way and can't go online at all.
 - **Edit info** (long-press a song, or **Select** a few) changes the names inside Sono's copy of the songs. The originals in your Files app stay as they were. (Want the originals changed? [Sono Offline](offline-app.md) does that.)

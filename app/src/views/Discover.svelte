@@ -216,7 +216,7 @@
       <button class="btn tonal small mback" onclick={() => (mood = null)}><Icon name="back" size={16} />{query.trim() ? "Results" : "Discover"}</button>
       <div class="head">
         <h2 class="mname">{mood.is.name}</h2>
-        {#if mood.found?.tracks.length}<button class="btn small" onclick={() => web.play(mood!.found!.tracks, 0)}><Icon name="play" size={16} />Play all</button>{/if}
+        {#if mood.found?.tracks.length}<button class="btn small" onclick={() => web.play(mood!.found!.tracks, 0, true)}><Icon name="play" size={16} />Play all</button>{/if}
       </div>
       {#if !mood.found}
         <div class="loading"><span class="spin"></span>Picking songs…</div>
@@ -336,7 +336,7 @@
         <h2>{web.tasteWords.length ? "For you" : "Popular this week"}</h2>
         <div class="hbtns">
           {#if web.forYou?.tracks.length}
-            <button class="btn small" onclick={() => web.play(web.forYou!.tracks, 0)}><Icon name="play" size={16} />Play all</button>
+            <button class="btn small" onclick={() => web.play(web.forYou!.tracks, 0, true)}><Icon name="play" size={16} />Play all</button>
           {/if}
           <button class="icon-btn" onclick={() => web.loadForYou(true)} aria-label="Refresh" title="Something different"><Icon name="refresh" size={20} /></button>
         </div>

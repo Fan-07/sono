@@ -1396,7 +1396,9 @@ pub fn web_open(url: String) -> Res<()> {
 // ---------------------------------------------------------------- playing
 
 #[tauri::command]
-pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Res<Status> {
+/// `whole`: the list was asked for (Play all), not one song in it: songs that can't play are
+/// skipped.
+pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize, whole: Option<bool>) -> Res<Status> {
     let ticket = crate::state::hush(&app, |st| {
         let web = app.state::<WebState>();
         coming(st, tracks.iter().skip(start).map(|t| Some(play_item(st, &web, t))))
@@ -1421,7 +1423,7 @@ pub async fn web_play(app: AppHandle, tracks: Vec<WebTrack>, start: usize) -> Re
         }
     })
     .await;
-    play_looked_up(app, ticket, items.map(|items| (items, start))).await
+    play_looked_up(app, ticket, items.map(|items| (items, start)), whole.unwrap_or(false)).await
 }
 
 /// What to show while a picked song is looked up: the song, and what follows it (not when
@@ -1432,13 +1434,13 @@ fn coming(st: &AppState, songs: impl Iterator<Item = Option<QItem>>) -> Vec<QIte
 }
 
 /// Play what a look-up came back with, unless another song was picked while it ran.
-async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>) -> Res<Status> {
+async fn play_looked_up(app: AppHandle, ticket: u64, found: Res<(Vec<QItem>, usize)>, whole: bool) -> Res<Status> {
     let st = app.state::<AppState>();
     if !st.starts.is_current(ticket) {
         return Ok(crate::state::status(&st));
     }
     match found {
-        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first).await,
+        Ok((items, first)) if !items.is_empty() => crate::commands::replace_queue(app.clone(), items, first, whole).await,
         other => {
             crate::state::unhush(&app, ticket);
             Err(other.err().unwrap_or_else(|| fail("none of these songs can play yet")))
@@ -1472,6 +1474,10 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
     blocking(move || {
         let web = app.state::<WebState>();
         let keys = web.keys.lock().unwrap().clone();
+        // (here already, under another name or from before Sono was reinstalled: nothing to look up)
+        if let Some(path) = twin(&web, &track).filter(|p| !p.starts_with(&web.offline_dir)) {
+            return Ok(Saved { path, existed: true });
+        }
         // a metadata-only catalog entry: download a full copy if a source has one
         let Some(full) = full_version(&web, &track, &keys) else {
             return Err(fail("no full copy of this song was found online"));
@@ -1538,6 +1544,38 @@ fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     online::tag_file(&tmp, t, t.art.as_deref().and_then(art));
     std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))?;
     Ok(to)
+}
+
+/// Sono was installed again, and the songs it downloaded last time are still in Music/Sono:
+/// put them back in the library, so they show as downloaded and aren't fetched twice. Only
+/// when there's no library yet: someone who took the folder out of theirs keeps it out.
+pub fn find_old_downloads(app: &AppHandle) {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(found) = old_downloads(&st.lib_path, &web.music_dir) else { return };
+    {
+        let mut lib = st.library.lock().unwrap();
+        // (something was added while that was reading: leave it be)
+        if !lib.tracks.is_empty() || !lib.folders.is_empty() {
+            return;
+        }
+        if found.save(&st.lib_path).is_err() {
+            return;
+        }
+        *lib = found;
+    }
+    note_library(app);
+    let _ = app.emit("sono://library", ());
+}
+
+fn old_downloads(lib_path: &Path, music: &Path) -> Option<library::Library> {
+    if lib_path.exists() || !music.is_dir() {
+        return None;
+    }
+    let mut lib = library::Library::default();
+    lib.add_folder(music.to_path_buf());
+    lib.scan();
+    (!lib.tracks.is_empty()).then_some(lib)
 }
 
 /// Songs saved before 1.4.23 were left without their artist and cover: write them in now.
@@ -1969,7 +2007,8 @@ fn playable(st: &AppState, web: &WebState, item: &PItem) -> Option<QItem> {
 /// Play a playlist from song `start` (its place in the playlist). Songs that can't play
 /// (not found online, or a file that's gone) are left out.
 #[tauri::command]
-pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Status> {
+pub async fn playlist_play(app: AppHandle, id: String, start: usize, whole: Option<bool>) -> Res<Status> {
+    let whole = whole.unwrap_or(false);
     let ticket = crate::state::hush(&app, |st| {
         let web = app.state::<WebState>();
         let items: Vec<PItem> = web.playlists.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.items.iter().skip(start).take(40).cloned().collect()).unwrap_or_default();
@@ -1999,13 +2038,16 @@ pub async fn playlist_play(app: AppHandle, id: String, start: usize) -> Res<Stat
                         first += 1;
                     }
                     items.push(q);
+                } else if i == start && !whole {
+                    // (not the one after it: that's another song)
+                    return Err(fail(format!("“{}” can't play: it wasn't found, or its file is gone", it.title)));
                 }
             }
             Ok((items, first))
         }
     })
     .await;
-    play_looked_up(app, ticket, found).await
+    play_looked_up(app, ticket, found, whole).await
 }
 
 /// Line up some of a playlist's songs (by their places in it), in the playlist's order. Songs
@@ -2344,6 +2386,16 @@ pub fn web_downloads(st: State<'_, AppState>, web: State<'_, WebState>) -> Downl
 #[tauri::command]
 pub fn web_have(web: State<'_, WebState>, track: WebTrack) -> bool {
     have_copy(&web, &track)
+}
+
+/// The same for a list of songs: the ids of the ones that are here.
+#[tauri::command]
+pub async fn web_have_these(app: AppHandle, tracks: Vec<WebTrack>) -> Res<Vec<String>> {
+    blocking(move || {
+        let web = app.state::<WebState>();
+        Ok(tracks.iter().filter(|t| have_copy(&web, t)).map(|t| t.id.clone()).collect())
+    })
+    .await
 }
 
 /// The same for a song in the queue. (Your own files have no address to fetch from.)
@@ -2766,6 +2818,36 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn songs_downloaded_before_a_reinstall_come_back() {
+        let dir = std::env::temp_dir().join(format!("sono-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (data, music) = (dir.join("data"), dir.join("Music").join("Sono"));
+        let lib_path = data.join("library.json");
+        std::fs::create_dir_all(&data).unwrap();
+        assert!(old_downloads(&lib_path, &music).is_none(), "nothing was ever downloaded");
+
+        // downloaded by the Sono that was deleted; this one has never heard of it
+        let web = WebState::new(&data, music.clone());
+        let t = WebTrack { duration: 1.0, downloadable: true, ..song("one") };
+        assert!(!have_copy(&web, &t));
+        let file = saved_path(&web, &t);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        sono_core::audio::write_wav(&file, &sono_core::audio::Audio::new(44100, 2, vec![0.1; 88200]), 16).unwrap();
+        online::tag_file(&file, &t, None);
+
+        let lib = old_downloads(&lib_path, &music).expect("it's found again");
+        assert_eq!(lib.tracks.iter().map(|t| &t.path).collect::<Vec<_>>(), [&file]);
+        assert!(have_copy(&web, &t), "and counts as downloaded");
+        let again = save_file_with(&web, &t, |_, _| panic!("fetched a second time"), |_| None).unwrap();
+        assert_eq!(again, file);
+
+        // a library that's there already is left as it is, even without that folder
+        lib.save(&lib_path).unwrap();
+        assert!(old_downloads(&lib_path, &music).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

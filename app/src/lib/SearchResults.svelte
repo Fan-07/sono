@@ -112,7 +112,7 @@
           <h2 class="big">{p.artist.name}</h2>
           <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
-            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
             {@render selectButton(false)}
           {/if}
@@ -195,7 +195,7 @@
           <h2 class="big">{p.album.title}</h2>
           <p class="muted">{p.album.artist}{p.album.year ? ` · ${p.album.year}` : ""}{p.tracks && !p.failed ? ` · ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
-            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
             {@render selectButton(false)}
           {/if}
@@ -385,7 +385,7 @@
       <div class="head">
         <h3>More songs</h3>
         <span class="hbtns">
-          <button class="btn small" onclick={() => search.playSong(r.tracks, 0, true)}><Icon name="play" size={16} />Play all</button>
+          <button class="btn small" onclick={() => search.playSong(r.tracks, 0, true, true)}><Icon name="play" size={16} />Play all</button>
           <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
             {@render selectButton(true)}
         </span>

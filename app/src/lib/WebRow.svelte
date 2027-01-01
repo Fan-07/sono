@@ -21,7 +21,12 @@
   const picks = $derived(!!picking?.on);
   const picked = $derived(picks && picking!.ids.has(t.id));
   const current = $derived(app.status.track?.id === t.id || (!!t.mine && app.status.track?.id === t.mine));
-  const saved = $derived(web.saved.has(t.id));
+  const saved = $derived(web.has(t));
+  // (asked again when the library changes: a download ended, or a song was deleted)
+  $effect(() => {
+    void app.library;
+    if (!isRadio(t)) web.look(t);
+  });
   const saving = $derived(web.saving.has(t.id));
   const kept = $derived(web.kept.has(t.id));
   const unavailable = $derived(!!t.missing || web.missing.has(t.id));

@@ -45,7 +45,7 @@ pub enum Repeat {
     One,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Queue {
     pub items: Vec<QItem>,
@@ -236,6 +236,9 @@ pub struct AppState {
     /// A song that was picked and is still being looked up, and what follows it. It's not in the
     /// queue yet, but it's what the screen shows: the song before has stopped.
     pub coming: Mutex<Option<Vec<QItem>>>,
+    /// The id of the song that's in the player. Usually the queue's own song, but not while
+    /// another one is opening, or after that one couldn't.
+    pub loaded: Mutex<Option<String>>,
     /// Whether songs that have been played carry a hidden message, by path (with the file's
     /// modified time, so an edited file gets scanned again).
     pub hidden: Mutex<HashMap<PathBuf, (u64, Option<Hidden>)>>,
@@ -270,6 +273,7 @@ impl AppState {
             revealed_file: Mutex::new(None),
             loading: AtomicBool::new(false),
             coming: Mutex::new(None),
+            loaded: Mutex::new(None),
             hidden: Mutex::new(HashMap::new()),
             beats: AtomicBool::new(false),
             visuals: AtomicU8::new(VISUALS_FULL),
@@ -656,8 +660,53 @@ fn open_quick(engine: &Engine, path: &std::path::Path, expected: f64, whole: imp
     is_ready.recv().unwrap_or_else(|_| Err("couldn't open that song".into())).map(|_| prepared)
 }
 
-/// Decode and start the track at queue position `at`. Unplayable files are skipped.
+/// Nothing new could start: back to the queue as it was (`before`, if another one took its
+/// place), on the song at `was_at`. Says whether that's the song in the player: if not, Play
+/// has to open it again, or it would play one song under another one's name.
+fn back_to(st: &AppState, before: Option<Queue>, was_at: usize) -> bool {
+    let mut q = st.queue.lock().unwrap();
+    if let Some(before) = before {
+        *q = before;
+    } else if was_at < q.order.len() {
+        q.at = was_at;
+    }
+    settled(st);
+    let loaded = st.loaded.lock().unwrap();
+    q.current().is_some_and(|i| loaded.as_ref() == Some(&i.id))
+}
+
+/// What to tell about a song that couldn't play.
+fn cant_play(item: &QItem, on_the_web: bool, offline: bool) -> String {
+    let title = &item.title;
+    if offline && crate::connection::offline_mode() {
+        format!("Offline mode is on, and “{title}” isn't saved on this device. Turn it off in Settings to stream it.")
+    } else if offline {
+        format!("You're offline, and “{title}” isn't saved on this device yet.")
+    } else if is_live(item) {
+        format!("{title} isn't on the air right now")
+    } else if item.url.as_deref().is_some_and(|u| u.starts_with(sono_core::catalog::PREVIEW_PREFIX)) {
+        format!("Sono couldn't find “{title}” anywhere it can play from.")
+    } else if on_the_web {
+        format!("Couldn't reach “{title}” right now. Try again in a bit.")
+    } else {
+        format!("Couldn't play “{title}”. Its file may be gone or damaged.")
+    }
+}
+
+/// Play on from queue position `at`. Songs that can't play are skipped.
 pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
+    open_at(app, at, true, None)
+}
+
+/// Play the song at queue position `at`: the one that was asked for, so if it can't play,
+/// nothing else does in its place. `before`: the queue this one took the place of, which comes
+/// back then.
+pub fn pick(app: &AppHandle, at: usize, before: Option<Queue>) -> Result<(), String> {
+    open_at(app, at, false, before)
+}
+
+/// `start` (`or_next`) with a queue to go back to, for playing a whole new list.
+pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>) -> Result<(), String> {
     let st = app.state::<AppState>();
     let engine = st.engine().inspect_err(|_| settled(&st))?;
     let ticket = st.starts.begin();
@@ -671,23 +720,22 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
     // online songs passed over because there's no internet: told once at the end, not
     // a toast per song
     let mut offline_skips = 0usize;
-    let give_up = |last_err: String, offline_skips: usize| {
+    let mut before = before;
+    let mut give_up = |last_err: String, offline_skips: usize| {
         // nothing new could start: point the queue back at the song you were on (still
         // loaded, paused if a try silenced it), or the screen would name a song that
         // isn't the one in the player
         // (a newer request owns the queue and the spinner now: leave them be)
         let mine = st.starts.if_current(ticket, || {
-            let mut q = st.queue.lock().unwrap();
-            if was_at < q.order.len() {
-                q.at = was_at;
+            if !back_to(&st, before.take(), was_at) {
+                engine.unload();
             }
-            settled(&st);
         });
         if mine.is_none() {
             return Ok(());
         }
         let _ = app.emit("sono://status", status(&st));
-        if offline_skips > 0 {
+        if offline_skips > 0 && or_next {
             Err(if crate::connection::offline_mode() { MODE_NOTHING } else { OFFLINE_NOTHING }.to_string())
         } else {
             Err(last_err)
@@ -712,11 +760,14 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 }
             }
         };
-        let QItem { path, url, title, artist, duration: expected, .. } = item.clone();
+        let QItem { id, path, url, title, artist, duration: expected, .. } = item.clone();
         // an online song that isn't saved yet, while offline: don't even try
         let needs_web = url.is_some() && !path.exists();
         if needs_web && !crate::connection::is_online() {
             offline_skips += 1;
+            if !or_next {
+                return give_up(cant_play(&item, true, true), offline_skips);
+            }
             at += 1;
             continue;
         }
@@ -752,6 +803,7 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 let mut p = Some(p);
                 let loaded = st.starts.if_current(ticket, || {
                     engine.load(p.take().unwrap(), true);
+                    *st.loaded.lock().unwrap() = Some(id);
                     st.loading.store(false, Ordering::Relaxed);
                 });
                 if loaded.is_none() {
@@ -789,12 +841,17 @@ pub fn start(app: &AppHandle, at: usize) -> Result<(), String> {
                 return Ok(());
             }
             Err(e) => {
+                eprintln!("sono: couldn't play {title}: {e}");
                 // a song that had to come from the web: was it the connection?
-                if needs_web && !path.exists() && !crate::connection::check(app) {
+                let offline = needs_web && !path.exists() && !crate::connection::check(app);
+                if !or_next {
+                    return give_up(cant_play(&item, needs_web, offline), offline as usize);
+                }
+                if offline {
                     offline_skips += 1;
                 } else {
-                    last_err = e;
-                    let _ = app.emit("sono://toast", if is_live(&item) { format!("{title} isn't on the air right now") } else { format!("Skipped {}", path.file_name().unwrap_or_default().to_string_lossy()) });
+                    last_err = cant_play(&item, needs_web, false);
+                    let _ = app.emit("sono://toast", if is_live(&item) { last_err.clone() } else { format!("Skipped “{title}”, it can't play right now") });
                 }
                 at += 1;
             }
@@ -846,6 +903,7 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
         st.starts.if_current(ticket, || {
             engine.load(p, true);
             engine.seek_to(pos);
+            *st.loaded.lock().unwrap() = Some(item.id.clone());
         });
     }
     let _ = app.emit("sono://toast", format!("Sound moved to {}", engine.device_name));
@@ -925,7 +983,7 @@ pub fn play_or_start(app: &AppHandle, engine: &Engine) -> bool {
     st.loading.store(true, Ordering::Relaxed);
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = start(&app, at) {
+        if let Err(e) = pick(&app, at, None) {
             let _ = app.emit("sono://toast", e);
         }
     });
@@ -991,12 +1049,14 @@ pub fn restore_session(app: &AppHandle) {
         let ticket = st.starts.latest();
         let Ok(engine) = st.engine() else { return };
         // (nothing goes online by itself: Play does)
+        let id = item.id.clone();
         let here = QItem { url: None, ..item };
         let Ok(prepared) = open_long(&engine, &here).unwrap_or_else(|| engine.prepare(&here.path).map_err(|e| e.to_string())) else { return };
         // if a song was picked while this one decoded, that one wins
         let loaded = st.starts.if_current(ticket, || {
             engine.load(prepared, false);
             engine.seek_to(session.position);
+            *st.loaded.lock().unwrap() = Some(id);
         });
         if loaded.is_none() {
             return;
@@ -1171,6 +1231,39 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn a_song_that_cant_be_reached_changes_nothing() {
+        let st = AppState::new(std::env::temp_dir().join(format!("sono-back-{}", std::process::id())));
+        let mut before = queue(3);
+        before.at = 1;
+        *st.loaded.lock().unwrap() = Some("1".into());
+        // another song was picked from a search, and couldn't be had
+        let other = QItem { id: "B".into(), title: "B".into(), ..queue(1).items.remove(0) };
+        let picked = Queue { items: vec![other], order: vec![0], ..Queue::default() };
+        *st.queue.lock().unwrap() = picked.clone();
+        st.loading.store(true, Ordering::Relaxed);
+        assert!(back_to(&st, Some(before.clone()), 0), "the song before is still in the player");
+        let s = status(&st);
+        assert_eq!((s.track.unwrap().id.as_str(), s.loading, s.up_next.len()), ("1", false, 1));
+        // the same inside one queue
+        st.queue.lock().unwrap().at = 2;
+        assert!(back_to(&st, None, 1));
+        assert_eq!(status(&st).track.unwrap().id, "1");
+        // the one before hadn't opened yet: what's in the player is neither of them
+        *st.loaded.lock().unwrap() = Some("older".into());
+        *st.queue.lock().unwrap() = picked;
+        assert!(!back_to(&st, Some(before), 0));
+    }
+
+    #[test]
+    fn why_a_song_cant_play_is_said_by_name() {
+        let item = |url: Option<&str>| QItem { title: "Hurt".into(), url: url.map(String::from), ..queue(1).items.remove(0) };
+        assert_eq!(cant_play(&item(Some("https://x/1")), true, false), "Couldn't reach “Hurt” right now. Try again in a bit.");
+        assert_eq!(cant_play(&item(Some("deezer-preview:1")), true, false), "Sono couldn't find “Hurt” anywhere it can play from.");
+        assert!(cant_play(&item(Some("https://x/1")), true, true).contains("“Hurt” isn't saved"));
+        assert!(cant_play(&item(None), false, false).contains("gone or damaged"));
     }
 
     #[test]

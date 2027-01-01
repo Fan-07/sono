@@ -84,7 +84,8 @@ export const api = {
   libraryMergeAlbums: (from: string[], into: string) => invoke<Edited>("library_merge_albums", { from, into }),
   libraryUnmerge: (id: string) => invoke<Edited>("library_unmerge", { id }),
   cover: (albumId: string) => invoke<string | null>("cover", { albumId }),
-  playTracks: (ids: string[], start: number) => invoke<Status>("play_tracks", { ids, start }),
+  /** `whole`: all of them were asked for, so one that can't play is skipped. */
+  playTracks: (ids: string[], start: number, whole = false) => invoke<Status>("play_tracks", { ids, start, whole }),
   playFiles: (paths: string[]) => invoke<Status>("play_files", { paths }),
   playIndex: (index: number) => invoke<Status>("play_index", { index }),
   queueAdd: (ids: string[], next: boolean) => invoke<Status>("queue_add", { ids, next }),
