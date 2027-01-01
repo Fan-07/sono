@@ -290,7 +290,9 @@ mockIPC(
         return null;
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
-      case "web_artist": return webTracks.filter((t) => t.artist === a.name);
+      case "web_artist": return webTracks.map((t) => ({ ...t, artist: a.name }));
+      case "web_artist_albums": return ["Rooftop Sessions", "Night Tram", "Salt Year", "Slow Bloom", "Field Notes", "Paper Moons", "Low Tide Hours"].map((title, i) => ({ title, artist: a.name, art: "x", tracks: [], year: 2026 - i, kind: ["album", "album", "album", "ep", "single", "single", "single"][i], id: "deezer:" + i }));
+      case "web_artist_songs": return new Promise((r) => setTimeout(() => r([...a.have, ...a.have.map((t: any) => ({ ...t, id: t.id + "b", title: t.title + " II" }))]), 900));
       case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];
       case "web_complete": { const s = String(a.input).toLowerCase().trim(); return new Promise((r) => setTimeout(() => r([s, s + " live", s + " acoustic", s + " slowed", s + " lyrics", s + " remix"]), 80)); }

@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { albumArtId, artistArtId, playlistArtId, webapi, fame, type PlaylistHit, type SearchUpdate, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, playlistArtId, webapi, fame, type AlbumHit, type PlaylistHit, type SearchUpdate, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -59,6 +59,12 @@
     if (!n) return "";
     return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
   }
+  /** An artist's records, by kind. */
+  function records(all: AlbumHit[]): [string, AlbumHit[]][] {
+    const of = (...kinds: (AlbumHit["kind"])[]) => all.filter((a) => kinds.includes(a.kind));
+    const lists: [string, AlbumHit[]][] = [["Albums", of("album", undefined)], ["EPs", of("ep")], ["Singles", of("single")], ["Compilations", of("compile")]];
+    return lists.filter(([, l]) => l.length);
+  }
   function playLocalIds(i: number) {
     search.playLocal(local.map((t) => t!.id), i);
   }
@@ -83,14 +89,14 @@
 {#if search.page}
   {@const p = search.page}
   <div class="page">
-    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : "Results"}</button>
+    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : p.kind === "album" && p.back?.kind === "artist" ? p.back.artist.name : "Results"}</button>
     {#if p.kind === "artist"}
       <div class="hero">
         <Cover id={artistArtId(p.artist)} name={p.artist.name} size="132px" radius="50%" />
         <div>
           <p class="kicker">Artist</p>
           <h2 class="big">{p.artist.name}</h2>
-          <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          <p class="muted">{[p.artist.followers ? fame(p.artist, plays) : "", p.tracks?.length && !p.filling ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : p.filling ? "Getting all their songs…" : ""].filter(Boolean).join(" · ")}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
@@ -106,12 +112,28 @@
           <button class="btn tonal own" onclick={() => search.inLibrary(p.artist.name)}><Icon name="library" size={18} />Their songs in your library</button>
         {/if}
       {:else}
-        <h3>Popular</h3>
+        {@const every = p.all || picking.on || !p.albums?.length}
+        <h3>{p.all ? "All songs" : "Popular"}</h3>
         <div class="list">
-          {#each p.tracks as t, i (t.id)}
+          {#each every ? p.tracks : p.tracks.slice(0, 10) as t, i (t.id)}
             <WebRow {t} onplay={() => search.playSong(p.tracks!, i, true)} {picking} all={pickIds} />
           {/each}
         </div>
+        {#if p.albums?.length && p.tracks.length > 10}
+          <button class="btn tonal small more" onclick={() => (p.all = !p.all)}>{p.all ? "Show fewer" : p.filling ? "Show all songs" : `Show all ${p.tracks.length} songs`}</button>
+        {/if}
+        {#each records(p.albums ?? []) as [name, list] (name)}
+          <h3>{name}</h3>
+          <div class="shelf">
+            {#each list as al (al.id)}
+              <button class="card" onclick={() => search.openAlbum(al)}>
+                <Cover id={albumArtId(al)} size="120px" />
+                <span class="cname">{al.title}</span>
+                <span class="cmeta">{al.year ?? ""}</span>
+              </button>
+            {/each}
+          </div>
+        {/each}
       {/if}
     {:else if p.kind === "playlist"}
       <div class="hero">
@@ -467,6 +489,7 @@
   .kicker { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }
+  .more { align-self: flex-start; margin: 10px 6px 0; }
   .own { align-self: flex-start; margin: 0 6px; }
   .hero p.muted { margin: 0; }
   .from { margin: 18px 0 0; font-size: 12.5px; }
