@@ -44,6 +44,7 @@ pub mod saavn;
 pub mod tidal;
 pub mod ytm;
 pub mod lyrics;
+pub mod translate;
 pub mod search;
 pub mod similar;
 pub mod net;

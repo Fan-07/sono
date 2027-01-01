@@ -202,6 +202,7 @@ pub fn run() {
             web::web_downloads,
             web::web_download_all,
             lyrics::lyrics_get,
+            lyrics::lyrics_translate,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Sono")

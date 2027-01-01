@@ -140,7 +140,7 @@
   <div class="stage" class:bleed={["wave", "dots", "mirror"].includes(skin.vis.style) && !words.on && skin.s.player.stage !== "cover"} bind:this={stage}
     class:pulling={grown > 0} style:transform={grown ? `scale(${1 + grown * 0.08})` : undefined} use:drag={{ ...pullFull, off: words.on || !skin.has("fullscreen") }}>
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && words.on}{#if !app.fullscreenVis}<Lyrics track={t} {position} duration={s.duration} />{/if}{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && words.on}{#if !app.fullscreenVis}<Lyrics track={t} {position} duration={s.duration} exact={s.exact} paused={!s.playing} />{/if}{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}

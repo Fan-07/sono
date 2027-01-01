@@ -165,10 +165,20 @@ pub fn post_json(url: &str, body: &[u8], user_agent: &str, timeout: Duration) ->
     post_json_with(url, body, &[], user_agent, timeout)
 }
 
+/// POST a form, the way a web page sends one.
+pub fn post_form(url: &str, fields: &[(&str, &str)], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let body = fields.iter().map(|(k, v)| format!("{k}={}", crate::online::enc(v))).collect::<Vec<_>>().join("&");
+    post(url, body.as_bytes(), "application/x-www-form-urlencoded;charset=utf-8", &[], user_agent, timeout)
+}
+
 /// `post_json` with extra "Name: value" headers.
 pub fn post_json_with(url: &str, body: &[u8], headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    post(url, body, "application/json", headers, user_agent, timeout)
+}
+
+fn post(url: &str, body: &[u8], kind: &str, headers: &[&str], user_agent: &str, timeout: Duration) -> Result<Vec<u8>, String> {
     allowed()?;
-    let mut req = agent().post(url).header("User-Agent", user_agent).header("Content-Type", "application/json").header("Accept", "application/json");
+    let mut req = agent().post(url).header("User-Agent", user_agent).header("Content-Type", kind).header("Accept", "application/json");
     for h in headers {
         if let Some((k, v)) = h.split_once(':') {
             req = req.header(k.trim(), v.trim());

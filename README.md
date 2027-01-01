@@ -40,7 +40,7 @@ Mix your own files with songs from Discover. Paste a public **Spotify** or **You
 
 ### And the small stuff
 
-- **Lyrics** that follow the song line by line. Tap a line to jump there.
+- **Lyrics** that follow the song line by line. Tap a line to jump there, or read them in your own language.
 - **Songs run into each other** instead of stopping and starting. Turn it off in Settings → Playback.
 - **Liked songs**: tap the heart and the song is in a playlist of its own.
 - **Speed** from 0.1× to 10×, and a **sleep timer** that fades the music out.
