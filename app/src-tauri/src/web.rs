@@ -1385,6 +1385,10 @@ pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
     blocking(move || {
         let web = app.state::<WebState>();
         let keys = web.keys.lock().unwrap().clone();
+        // (here already, under another name or from before Sono was reinstalled: nothing to look up)
+        if let Some(path) = twin(&web, &track).filter(|p| !p.starts_with(&web.offline_dir)) {
+            return Ok(Saved { path, existed: true });
+        }
         // a metadata-only catalog entry: download a full copy if a source has one
         let Some(full) = full_version(&web, &track, &keys) else {
             return Err(fail("no full copy of this song was found online"));
@@ -1451,6 +1455,38 @@ fn save_file_with(web: &WebState, t: &WebTrack, download: impl Fn(&str, &Path) -
     online::tag_file(&tmp, t, t.art.as_deref().and_then(art));
     std::fs::rename(&tmp, &to).map_err(|e| format!("couldn't save the song ({e})"))?;
     Ok(to)
+}
+
+/// Sono was installed again, and the songs it downloaded last time are still in Music/Sono:
+/// put them back in the library, so they show as downloaded and aren't fetched twice. Only
+/// when there's no library yet: someone who took the folder out of theirs keeps it out.
+pub fn find_old_downloads(app: &AppHandle) {
+    let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+    let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(found) = old_downloads(&st.lib_path, &web.music_dir) else { return };
+    {
+        let mut lib = st.library.lock().unwrap();
+        // (something was added while that was reading: leave it be)
+        if !lib.tracks.is_empty() || !lib.folders.is_empty() {
+            return;
+        }
+        if found.save(&st.lib_path).is_err() {
+            return;
+        }
+        *lib = found;
+    }
+    note_library(app);
+    let _ = app.emit("sono://library", ());
+}
+
+fn old_downloads(lib_path: &Path, music: &Path) -> Option<library::Library> {
+    if lib_path.exists() || !music.is_dir() {
+        return None;
+    }
+    let mut lib = library::Library::default();
+    lib.add_folder(music.to_path_buf());
+    lib.scan();
+    (!lib.tracks.is_empty()).then_some(lib)
 }
 
 /// Songs saved before 1.4.23 were left without their artist and cover: write them in now.
@@ -2263,6 +2299,16 @@ pub fn web_have(web: State<'_, WebState>, track: WebTrack) -> bool {
     have_copy(&web, &track)
 }
 
+/// The same for a list of songs: the ids of the ones that are here.
+#[tauri::command]
+pub async fn web_have_these(app: AppHandle, tracks: Vec<WebTrack>) -> Res<Vec<String>> {
+    blocking(move || {
+        let web = app.state::<WebState>();
+        Ok(tracks.iter().filter(|t| have_copy(&web, t)).map(|t| t.id.clone()).collect())
+    })
+    .await
+}
+
 /// The same for a song in the queue. (Your own files have no address to fetch from.)
 pub(crate) fn here_for_good(web: &WebState, item: &QItem) -> bool {
     item.url.is_none() || item.song.as_ref().is_some_and(|t| have_copy(web, t))
@@ -2683,6 +2729,36 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn songs_downloaded_before_a_reinstall_come_back() {
+        let dir = std::env::temp_dir().join(format!("sono-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (data, music) = (dir.join("data"), dir.join("Music").join("Sono"));
+        let lib_path = data.join("library.json");
+        std::fs::create_dir_all(&data).unwrap();
+        assert!(old_downloads(&lib_path, &music).is_none(), "nothing was ever downloaded");
+
+        // downloaded by the Sono that was deleted; this one has never heard of it
+        let web = WebState::new(&data, music.clone());
+        let t = WebTrack { duration: 1.0, downloadable: true, ..song("one") };
+        assert!(!have_copy(&web, &t));
+        let file = saved_path(&web, &t);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        sono_core::audio::write_wav(&file, &sono_core::audio::Audio::new(44100, 2, vec![0.1; 88200]), 16).unwrap();
+        online::tag_file(&file, &t, None);
+
+        let lib = old_downloads(&lib_path, &music).expect("it's found again");
+        assert_eq!(lib.tracks.iter().map(|t| &t.path).collect::<Vec<_>>(), [&file]);
+        assert!(have_copy(&web, &t), "and counts as downloaded");
+        let again = save_file_with(&web, &t, |_, _| panic!("fetched a second time"), |_| None).unwrap();
+        assert_eq!(again, file);
+
+        // a library that's there already is left as it is, even without that folder
+        lib.save(&lib_path).unwrap();
+        assert!(old_downloads(&lib_path, &music).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
