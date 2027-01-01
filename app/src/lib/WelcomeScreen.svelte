@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The first time Sono opens: hello, which genres they like (skippable), and that things move
-  // here and where to turn that off. Settings can show it again.
+  // The first time Sono opens: hello, a name and picture (optional), which genres they like
+  // (skippable), and that things move here and where to turn that off. Settings can show it again.
   import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { app } from "./store.svelte";
@@ -11,10 +11,14 @@
   import { GENRES, MOST, withGenres, type Genre } from "./genres";
   import { closeOnBack } from "./back.svelte";
   import { enter, moving, out } from "./motion";
+  import { profile } from "./profile.svelte";
+  import ProfileFields from "./ProfileFields.svelte";
   import { buzz, mac } from "./platform";
   import DotField from "./DotField.svelte";
 
   let step = $state(0);
+  let name = $state(untrack(() => profile.name));
+  let picture = $state.raw(untrack(() => profile.picture));
   let picked = $state.raw<Genre[]>(untrack(() => web.genres));
   let tap = $state<{ x: number; y: number } | null>(null);
   /** The computer or phone itself asks for less movement: nothing to choose here then. */
@@ -22,6 +26,7 @@
   const styles: [Motion["style"], string][] = [["max", "Max"], ["lively", "Lively"], ["calm", "Calm"], ["off", "Off"]];
 
   // phones: back goes a step back
+  closeOnBack(() => step >= 3, () => (step = 2));
   closeOnBack(() => step >= 2, () => (step = 1));
   closeOnBack(() => step >= 1, () => (step = 0));
 
@@ -36,7 +41,16 @@
 
   function keep() {
     web.setTaste(withGenres(web.tasteWords, picked));
-    step = 2;
+    step = 3;
+  }
+
+  function meet() {
+    try {
+      profile.save({ name, picture });
+      step = 2;
+    } catch {
+      app.oops("There's no room left to save that picture");
+    }
   }
 
   function finish() {
@@ -50,15 +64,23 @@
 </script>
 
 <div class="welcome" role="dialog" aria-modal="true" aria-label="Welcome to Sono" out:fade={{ duration: moving() ? 260 : 1 }} data-tauri-drag-region={mac || undefined}>
-  <DotField scene={step === 0 ? "name" : step === 1 ? "waves" : "bars"} picked={picked.length} {tap} />
+  <DotField scene={step === 0 ? "name" : step < 3 ? "waves" : "bars"} picked={picked.length} {tap} />
   {#key step}
-    <div class="step" class:pick={step === 1} in:enter={{ y: 56 }} out:fade={out()}>
+    <div class="step" class:pick={step === 1 || step === 2} in:enter={{ y: 56 }} out:fade={out()}>
       {#if step === 0}
         <h1 tabindex="-1" use:start>Your music, without the ads</h1>
         <p>Play the songs you have, find new ones, and keep them for when you're offline. No account.</p>
         <div class="go"><button class="btn big" onclick={() => (step = 1)}>Get started</button></div>
       {:else if step === 1}
-        <h1 tabindex="-1" use:start>What do you like?</h1>
+        <h1 tabindex="-1" use:start>Make it yours</h1>
+        <p>A name and a picture, if you like. No email, no password, and they stay on this device.</p>
+        <form id="me" onsubmit={(e) => { e.preventDefault(); meet(); }}><ProfileFields bind:name bind:picture /></form>
+        <div class="go">
+          <button class="btn big" form="me" disabled={!name.trim() && !picture}>Continue</button>
+          <button class="btn big tonal" onclick={() => (step = 2)}>Skip</button>
+        </div>
+      {:else if step === 2}
+        <h1 tabindex="-1" use:start>What do you like{profile.name ? `, ${profile.name}` : ""}?</h1>
         <p>Discover picks songs for you from these. {picked.length >= MOST ? "That's all 8." : "Pick up to 8."}</p>
         <div class="genres" role="group" aria-label="Genres">
           {#each GENRES as g, i (g.word)}
@@ -67,7 +89,7 @@
         </div>
         <div class="go">
           <button class="btn big" disabled={!picked.length} onclick={keep}>Continue</button>
-          <button class="btn big tonal" onclick={() => (step = 2)}>Skip</button>
+          <button class="btn big tonal" onclick={() => (step = 3)}>Skip</button>
         </div>
       {:else}
         <h1 tabindex="-1" use:start>{still ? "Things keep still here" : "Things move around here"}</h1>
@@ -99,7 +121,8 @@
     background: linear-gradient(transparent, var(--surface) 110px);
   }
   .step.pick { background: linear-gradient(transparent, color-mix(in srgb, var(--surface) 72%, transparent) 110px); }
-  h1 { font-size: clamp(34px, 6vw, 56px); outline: none; text-wrap: balance; }
+  h1 { font-size: clamp(34px, 6vw, 56px); outline: none; text-wrap: balance; overflow-wrap: anywhere; }
+  form { width: 100%; margin-top: 6px; }
   p { margin: 0; max-width: 46ch; font-size: 16px; color: var(--ink-2); }
   .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
   /* small phones: the genres scroll under the buttons */

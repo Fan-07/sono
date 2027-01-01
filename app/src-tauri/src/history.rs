@@ -180,6 +180,15 @@ impl History {
         all.into_iter().take(n).map(|(name, _)| name).collect()
     }
 
+    /// The artists you've played most, each with the song of theirs you've played most.
+    pub fn favourites(&self, n: usize) -> Vec<sono_core::home::Seed> {
+        let who = |p: &Played| search::squash(&sono_core::catalog::primary_artist(&p.item.artist));
+        let names = self.top_artists(n);
+        let d = self.data.lock().unwrap();
+        let most = |key: String| d.played.iter().filter(|p| who(p) == key).max_by_key(|p| (p.plays, p.last)).map(|p| p.item.title.clone());
+        names.into_iter().map(|artist| sono_core::home::Seed { song: most(search::squash(&artist)), artist }).collect()
+    }
+
     /// Online songs you've played, as search candidates. Offline, only those still in the
     /// cache (they're the ones that can play).
     pub fn played_web(&self, offline: bool) -> Vec<WebTrack> {
@@ -312,7 +321,7 @@ pub async fn recent_play(app: AppHandle, ids: Vec<String>, start: usize) -> Res<
         return Err(fail("nothing to play"));
     }
     let start = start.min(items.len() - 1);
-    crate::commands::replace_queue(app, items, start).await
+    crate::commands::replace_queue(app, items, start, false).await
 }
 
 #[cfg(test)]

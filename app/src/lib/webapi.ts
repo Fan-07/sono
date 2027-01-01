@@ -65,7 +65,7 @@ export type Received = { playlists: number; searches: number; played: number };
 /** An artist a search found: `id` ("audius:…") when they have a page on a library. */
 export type ArtistHit = { name: string; art: string | null; songs: number; plays: number; followers: number | null; id: string | null; verified?: boolean };
 /** `tracks` are the ones the search found; `count` is how many the album has, when known. */
-export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; id?: string };
+export type AlbumHit = { title: string; artist: string; art: string | null; tracks: WebTrack[]; count?: number; year?: number; /** where that's known */ kind?: "album" | "ep" | "single" | "compile"; id?: string };
 /** All of an album's songs, and who listed them: [name, page]. */
 export type AlbumSongs = { tracks: WebTrack[]; from: [string, string | null][] };
 /** A public playlist a search found. */
@@ -77,6 +77,16 @@ export type ListedSong = { title: string; artist: string; duration: number };
 export type Extras = { playlists: PlaylistHit[]; mixes: WebTrack[] };
 /** Things to leave on: free mixes that play like any song, and radio stations. */
 export type Lasting = { mixes: WebTrack[]; stations: WebTrack[] };
+/** Endless songs around a song or an artist; they're asked for when it's opened. */
+export type Station = { song: string | null; artist: ArtistHit; with: ArtistHit[] };
+/** A record that came out lately: `date` "2026-08-21", `kind` "album", "ep" or "single". */
+export type Release = AlbumHit & { date: string; kind: string };
+/** A public playlist whose songs all play in Sono. */
+export type Mix = { id: string; title: string; art: string | null };
+/** A few of your artists who go together, in one mix: "Mix 1". */
+export type Blend = { number: number; artists: ArtistHit[] };
+/** What Discover starts with. `old`: kept from before, worth asking for again. */
+export type Home = { blends?: Blend[]; stations: Station[]; releases: Release[]; mixes: Mix[]; old?: boolean };
 /** Live radio: it has no length, and there's nothing to jump in or save. */
 export const isRadio = (t: { id: string } | null | undefined) => !!t?.id.startsWith("radio:");
 /** The big result at the top: an artist, an online song, or one of your own songs (library id). */
@@ -86,6 +96,8 @@ export type SearchResults = { top: Top | null; tracks: WebTrack[]; artists: Arti
 export type SearchUpdate = {
   seq: number; query: string; results: SearchResults; pending: string[]; failed: string[];
   done: boolean; offline: boolean; provisional: boolean;
+  /** Every song was looked for: no more of them will turn out to be unplayable. */
+  checked: boolean;
 };
 /** A recent search: words typed, or a song / artist / song of yours picked from results. */
 export type SearchEntry = { kind: "query" | "song" | "artist" | "local"; text: string; track?: WebTrack | null; artist?: ArtistHit | null; local?: string | null; at?: number };
@@ -97,11 +109,12 @@ export const sourceNames: Record<Source, string> = { tidal: "TIDAL Lossless", sa
 
 export const webapi = {
   search: (query: string, sources?: Sources) => invoke<Found>("web_search", { query, sources }),
-  suggest: (taste: string[]) => invoke<Found>("web_suggest", { taste }),
+  /** Songs for these words. `mix`: other music goes in between. */
+  suggest: (taste: string[], mix = false) => invoke<Found>("web_suggest", { taste, mix }),
   keysGet: () => invoke<Keys>("web_keys_get"),
   keysSet: (keys: Keys) => invoke<void>("web_keys_set", { keys }),
   open: (url: string) => invoke<void>("web_open", { url }),
-  play: (tracks: WebTrack[], start: number) => invoke<Status>("web_play", { tracks, start }),
+  play: (tracks: WebTrack[], start: number, whole = false) => invoke<Status>("web_play", { tracks, start, whole }),
   queue: (tracks: WebTrack[], next: boolean) => invoke<Status>("web_queue", { tracks, next }),
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
   /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
@@ -109,15 +122,22 @@ export const webapi = {
   /** Which of these online songs play with no internet (downloaded, or in the cache), by id. */
   offlineReady: (tracks: WebTrack[]) => invoke<string[]>("web_offline_ready", { tracks }),
   /** Answers arrive as "sono://search" events (SearchUpdate), newest `seq` wins. */
-  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean) => invoke<void>("web_search_live", { seq, query, sources, typing }),
+  /** `genres`: the words of their taste; songs of the genres among them come first. */
+  searchLive: (seq: number, query: string, sources: Sources | undefined, typing: boolean, genres: string[]) => invoke<void>("web_search_live", { seq, query, sources, typing, genres }),
   artist: (name: string, id: string | null) => invoke<WebTrack[]>("web_artist", { name, id }),
+  /** An artist's albums, EPs and singles, newest first. */
+  artistAlbums: (name: string, id: string | null) => invoke<AlbumHit[]>("web_artist_albums", { name, id }),
+  /** All of an artist's songs: `have` first, then the rest on those records. */
+  artistSongs: (name: string, id: string | null, have: WebTrack[], albums: AlbumHit[]) => invoke<WebTrack[]>("web_artist_songs", { name, id, have, albums }),
   /** All of an album's songs, in its order (a search only finds some of them). Quick: what
    *  one place has, at once, instead of what they all make of it. */
   album: (al: AlbumHit, quick = false) => invoke<AlbumSongs>("web_album", { title: al.title, artist: al.artist, id: al.id ?? null, tracks: al.tracks, quick }),
   /** Albums for a search, best match first, with how many songs each has. */
   albums: (query: string) => invoke<AlbumHit[]>("web_albums", { query }),
   /** What someone still typing probably means to search for. */
-  complete: (input: string) => invoke<string[]>("web_complete", { input }),
+  complete: (input: string, taste: string[], genresOnly = false) => invoke<string[]>("web_complete", { input, taste, genresOnly }),
+  /** Get the songs of the genres picked ready for searches. */
+  genresReady: (taste: string[]) => invoke<void>("web_genres_ready", { taste }),
   /** Playlists for a search, and long mixes when it asks for something long. */
   extras: (query: string) => invoke<Extras>("web_extras", { query }),
   /** Free long mixes (`always`: even if the words don't ask for something long) and radio
@@ -128,6 +148,15 @@ export const webapi = {
   listed: (id: string) => invoke<ListedSong[]>("web_playlist", { id }),
   /** Artists to start from: the ones you play most, then what everyone's playing. */
   topArtists: () => invoke<ArtistHit[]>("web_top_artists"),
+  /** Stations, new records and playlists for what you play. What's kept from last time comes
+   *  at once (empty the first time); `fresh` asks for all of it again. */
+  home: (taste: string[], fresh: boolean) => invoke<Home>("web_home", { taste, fresh }),
+  /** A station for an artist, and playlists they're on. */
+  featuring: (name: string, id: string | null) => invoke<Home>("web_featuring", { name, id }),
+  /** A station's songs, different ones each time. */
+  station: (s: Station) => invoke<WebTrack[]>("web_station", { song: s.song, artist: s.artist.name, id: s.artist.id }),
+  blend: (b: Blend) => invoke<WebTrack[]>("web_blend", { artists: b.artists }),
+  mix: (id: string) => invoke<WebTrack[]>("web_mix", { id }),
   history: () => invoke<SearchEntry[]>("search_history"),
   historyAdd: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_add", { entry }),
   historyRemove: (entry: SearchEntry) => invoke<SearchEntry[]>("search_history_remove", { entry }),
@@ -138,8 +167,10 @@ export const webapi = {
   playlists: () => invoke<Playlist[]>("playlists_get"),
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
+  /** Put songs in Liked songs (the newest first), or take them out. */
+  like: (songs: PItem[], on: boolean) => invoke<Playlist[]>("songs_like", { songs, on }),
   add: (id: string, localIds: string[], tracks: WebTrack[]) => invoke<Playlist[]>("playlist_add", { id, localIds, tracks }),
-  playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
+  playPlaylist: (id: string, start: number, whole = false) => invoke<Status>("playlist_play", { id, start, whole }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
   /** Whether to use the other release found for a missing song (`PItem.maybe`). */
   answer: (id: string, title: string, artist: string, yes: boolean) => invoke<Playlist[]>("playlist_answer", { id, title, artist, yes }),
@@ -159,6 +190,8 @@ export const webapi = {
   kept: () => invoke<string[]>("web_kept"),
   /** Whether an online song is on this device for good (downloaded, kept, or yours already). */
   have: (track: WebTrack) => invoke<boolean>("web_have", { track }),
+  /** The same for many songs: the ids of the ones that are here. */
+  haveThese: (tracks: WebTrack[]) => invoke<string[]>("web_have_these", { tracks }),
   downloads: () => invoke<DownloadsView>("web_downloads"),
   /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
   downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),
@@ -239,11 +272,22 @@ export function playlistArtId(p: { id: string }): string {
   return "web:ytlist:" + p.id;
 }
 
+/** The cover-art id for one of Discover's playlists. */
+export const mixArtId = (m: { id: string }) => "web:mix:" + m.id;
+
 /** Suggestions worth showing: not what's typed already, and a few at most. */
 export function worthSuggesting(q: string, found: string[], most = 6): string[] {
   const same = squashName(q);
   const seen = new Set([same]);
   return found.filter((s) => !seen.has(squashName(s)) && seen.add(squashName(s))).slice(0, most);
+}
+
+/** Which songs that can't be played to leave out of the results. One already on screen only goes
+ *  when that moves nothing (`below`: it's further down than the screen) or at the end, all at
+ *  once, so the list doesn't keep jumping while songs are being looked for. */
+export function leftOut(tracks: string[], dead: (id: string) => boolean, was: { out: Set<string>; seen: Set<string> }, checked: boolean, below: (id: string) => boolean): { out: Set<string>; seen: Set<string> } {
+  const out = new Set(tracks.filter((id) => dead(id) && (checked || was.out.has(id) || !was.seen.has(id) || below(id))));
+  return { out, seen: new Set(tracks.filter((id) => !out.has(id))) };
 }
 
 /** The albums a search for albums found, then the ones only its songs know of. One entry

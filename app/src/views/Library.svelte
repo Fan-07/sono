@@ -29,7 +29,8 @@
   let newOfflinePl = $state<Playlist | null>(null);
   let query = $state(app.librarySearch);
   app.librarySearch = "";
-  let album = $state<Album | null>(null);
+  let album = $state<Album | null>(app.library.albums.find((a) => a.id === app.libraryAlbum) ?? null);
+  app.libraryAlbum = "";
   closeOnBack(() => !!album, () => closeAlbum());
 
   function loadDownloads() {
@@ -158,12 +159,13 @@
 
   const addFolder = () => app.addMusic();
 
-  function playList(list: Track[], start: number) {
-    app.apply(api.playTracks(list.map((t) => t.id), start));
+  /** `any`: the list was asked for, not the song at `start`: one that can't play is skipped. */
+  function playList(list: Track[], start: number, any = false) {
+    app.apply(api.playTracks(list.map((t) => t.id), start, any));
   }
   async function shuffleAlbum(list: Track[]) {
     await api.setShuffle(true);
-    playList(list, Math.floor(Math.random() * list.length));
+    playList(list, Math.floor(Math.random() * list.length), true);
   }
 
   /** The whole albums that are picked, when there's nothing else picked: those can be merged. */
@@ -199,7 +201,7 @@
             {album.tracks.length} {album.tracks.length === 1 ? "song" : "songs"}, {fmt.length(album.duration)}{album.year ? `, ${album.year}` : ""}
           </div>
           <div class="abtns">
-            <button class="btn" onclick={() => playList(albumTracks, 0)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => playList(albumTracks, 0, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => shuffleAlbum(albumTracks)}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="icon-btn tonal" onclick={(e) => app.openMenu(e, albumTracks.map((t) => t.id), album!.id)} aria-label="More for this album" title="Play next, merge and more"><Icon name="more" /></button>
           </div>
@@ -355,7 +357,7 @@
               <div class="dlhead">
                 <h2 class="dlsec">Songs</h2>
                 <div class="dlbtns">
-                  <button class="btn small" onclick={() => playList(dlSongs, 0)}><Icon name="play" size={16} />Play all</button>
+                  <button class="btn small" onclick={() => playList(dlSongs, 0, true)}><Icon name="play" size={16} />Play all</button>
                   <button class="btn tonal small" onclick={() => shuffleAlbum(dlSongs)}><Icon name="shuffle" size={16} />Shuffle</button>
                 </div>
               </div>

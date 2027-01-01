@@ -38,6 +38,10 @@
   import { needsBack, TABS } from "./lib/layout";
   import WelcomeScreen from "./lib/WelcomeScreen.svelte";
   import { welcome } from "./lib/welcome.svelte";
+  import Avatar from "./lib/Avatar.svelte";
+  import ProfileEditor from "./lib/ProfileEditor.svelte";
+  import { profile } from "./lib/profile.svelte";
+  import { standalone } from "./lib/standalone";
   import YouTubePlayer from "./lib/YouTubePlayer.svelte";
 
   // only ask the backend for what's on screen: the visualizer on Listen, a progress bar
@@ -55,6 +59,9 @@
     if (pageHidden || skin.s.motion.style !== "max" || !app.status.playing) return;
     return followBeat();
   });
+
+  // the hearts need to know what's liked, whatever screen Sono opens on
+  $effect(() => void web.init());
 
   let dropping = $state(false);
 
@@ -248,7 +255,14 @@
 <div class="shell" class:playing={app.screen !== "listen" && !!app.status.track} class:nobar={!bar.shown} class:nolabels={!skin.s.layout.labels} class:under={app.fullscreenVis} inert={app.fullscreenVis || welcome.open} data-tauri-drag-region={mac || undefined}>
   {#if bar.shown}
   <nav class="rail" aria-label="Sections" data-tauri-drag-region={mac || undefined}>
-    <div class="brand" title="Sono"><span class="mark"></span></div>
+    {#if profile.set && !standalone}
+      <button class="brand me" onclick={() => (profile.editing = true)} aria-label="Your profile" title="Your profile">
+        <Avatar size={44} />
+        {#if profile.name}<span class="label">{profile.name}</span>{/if}
+      </button>
+    {:else}
+      <div class="brand" title="Sono"><span class="mark"></span></div>
+    {/if}
     {#each nav as n (n.id)}
       <button class="dest" aria-label={skin.tabName(n.id, n.label)} aria-current={app.screen === n.id ? "page" : undefined} onclick={(e) => (n.id === "listen" && app.screen !== "listen" ? zoomTo(e.currentTarget.querySelector(".pill"), "player", () => (app.screen = n.id)) : go(n.id))}>
         <span class="pill"><Icon name={n.icon} /></span>
@@ -333,6 +347,7 @@
 <TagEditor />
 <RenameDialog />
 <MergeDialog />
+{#if profile.editing}<ProfileEditor />{/if}
 {#if welcome.open}<WelcomeScreen />{:else}<UpdateCard />{/if}
 
 {#if app.toast}
@@ -360,6 +375,8 @@
     padding: 22px 0 18px;
   }
   .brand { height: 44px; display: grid; place-items: center; margin-bottom: 18px; }
+  .brand.me { height: auto; gap: 6px; margin-bottom: 14px; max-width: 100%; padding: 0 6px; color: var(--ink); }
+  .me .label { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* room for the Mac's red/yellow/green window buttons, which sit over the top-left corner */
   @media (min-width: 701px) { :global(html.mac) .rail { padding-top: 40px; } }
   /* no bar: the page gets the whole window */

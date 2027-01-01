@@ -9,11 +9,13 @@ import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
 import { Picking } from "./selection.svelte";
-import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { web } from "./web.svelte";
+import { tick } from "svelte";
+import { webapi, leftOut, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Blend, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
-export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "mixes" | "radio" | "yours";
+export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "moods" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
-export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean };
+export type Page = { kind: "artist"; artist: ArtistHit; tracks: WebTrack[] | null; failed?: boolean; /** opened from the player: back goes there */ fromPlayer?: boolean; albums?: AlbumHit[]; /** the rest of their songs are on the way */ filling?: boolean; /** every song is listed, not just the best known */ all?: boolean } | { kind: "album"; album: AlbumHit; tracks: WebTrack[] | null; from?: [string, string | null][]; failed?: boolean; /** the artist's page it was opened from */ back?: Page } | { kind: "playlist"; list: PlaylistHit; tracks: ListedSong[] | null; failed?: boolean } | { kind: "mix"; of: Station | Mix | Blend; tracks: WebTrack[] | null; failed?: boolean };
 
 class Search {
   query = $state(sessionStorage.getItem("sono.discover.q") ?? "");
@@ -29,6 +31,12 @@ class Search {
   suggestions = $state<string[]>([]);
   private suggestSeq = 0;
   private suggestTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Songs of this search that can't be played, and aren't listed. */
+  out = $state<Set<string>>(new Set());
+  /** List them too. */
+  showAll = $state(false);
+  private seen = new Set<string>();
+  private outFor = "";
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
   /** Songs being picked in the results. */
@@ -53,12 +61,46 @@ class Search {
       // a similar earlier search's songs only fill an empty screen; they never replace
       // real answers already showing
       if (e.payload.provisional && this.update?.query === e.payload.query && !this.update.provisional) return;
-      this.update = e.payload;
+      this.show(e.payload);
     }).catch(() => {});
     await listen("sono://played", () => this.loadRecent()).catch(() => {});
     this.history = (await app.run(webapi.history())) ?? [];
     this.loadRecent();
+    webapi.genresReady(web.tasteWords).catch(() => {});
     if (this.query.trim()) this.run(false);
+  }
+
+  /** The songs to list: those that can be played, unless the others were asked for. */
+  get tracks(): WebTrack[] {
+    const all = this.update?.results.tracks ?? [];
+    return this.showAll || !this.out.size ? all : all.filter((t) => !this.out.has(t.id));
+  }
+
+  private show(u: SearchUpdate) {
+    if (u.query !== this.outFor) {
+      this.outFor = u.query;
+      this.showAll = false;
+      this.out = this.seen = new Set();
+    }
+    const dead = new Set(u.results.tracks.filter((t) => t.missing).map((t) => t.id));
+    const rows = new Map<string, number>();
+    for (const r of document.querySelectorAll<HTMLElement>(".results [data-song]")) {
+      // (a song can be listed twice: the higher one counts)
+      if (!rows.has(r.dataset.song!)) rows.set(r.dataset.song!, r.getBoundingClientRect().top);
+    }
+    const now = leftOut(u.results.tracks.map((t) => t.id), (id) => dead.has(id), { out: this.out, seen: this.seen }, u.checked, (id) => (rows.get(id) ?? Infinity) > innerHeight);
+    // what's being looked at stays where it is when rows above it go
+    const kept = [...rows].find(([id, top]) => top >= 0 && top < innerHeight && !now.out.has(id));
+    const going = !this.showAll && [...now.out].some((id) => !this.out.has(id) && (rows.get(id) ?? 0) < 0);
+    this.out = now.out;
+    this.seen = now.seen;
+    this.update = u;
+    if (kept && going) tick().then(() => {
+      const row = document.querySelector<HTMLElement>(`.results [data-song="${CSS.escape(kept[0])}"]`);
+      let box = row?.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      if (row && box) box.scrollTop += row.getBoundingClientRect().top - kept[1];
+    });
   }
 
   async loadRecent() {
@@ -85,9 +127,9 @@ class Search {
     const seq = ++this.suggestSeq;
     const typed = q.trim().toLowerCase();
     this.suggestions = this.suggestions.filter((s) => typed && s !== typed && s.startsWith(typed));
-    if (typed.length < 2 || sources?.ytm === false || !net.online || net.offlineMode) return;
+    if (typed.length < 2 || !net.online || net.offlineMode) return;
     this.suggestTimer = setTimeout(async () => {
-      const found = await webapi.complete(q.trim()).catch(() => null);
+      const found = await webapi.complete(q.trim(), web.tasteWords, sources?.ytm === false).catch(() => null);
       if (found && seq === this.suggestSeq) this.suggestions = worthSuggesting(q, found);
     }, 120);
   }
@@ -152,7 +194,7 @@ class Search {
     if (!q) return;
     const seq = ++this.seq;
     this.lastSources = sources;
-    app.run(webapi.searchLive(seq, q, sources, typing));
+    app.run(webapi.searchLive(seq, q, sources, typing, web.tasteWords));
     this.extrasLeft = 0;
     const also = <T>(asking: Promise<T>, show: (x: T) => void) => {
       this.extrasLeft++;
@@ -212,11 +254,13 @@ class Search {
   }
 
   /** Play an online song from the results; it goes into recent searches.
-   *  `whole`: the list plays on in its order (an album, an artist's songs, Play all). */
-  playSong(list: WebTrack[], i: number, whole = false) {
+   *  `whole`: the list plays on in its order (an album, an artist's songs, Play all).
+   *  `any`: the list was asked for, not song `i`: one that can't play is skipped. */
+  playSong(list: WebTrack[], i: number, whole = false, any = false) {
     const t = list[i];
     if (t) this.remember({ kind: "song", text: t.title, track: t });
-    app.apply(webapi.play(...(whole ? ([list, i] as [WebTrack[], number]) : this.alone(list, i))));
+    const [songs, at] = whole ? [list, i] : this.alone(list, i);
+    app.apply(webapi.play(songs, at, any));
   }
 
   /** Play one of your own songs from the results. */
@@ -246,6 +290,10 @@ class Search {
 
   /** Close an artist's or album's page: back to the results, or to the player it came from. */
   closePage() {
+    if (this.page?.kind === "album" && this.page.back) {
+      this.page = this.page.back;
+      return;
+    }
     const toPlayer = this.page?.kind === "artist" && this.page.fromPlayer;
     this.page = null;
     if (toPlayer) app.screen = "listen";
@@ -262,7 +310,16 @@ class Search {
       who = { ...a, name: firstOf(a.name) };
       tracks = await webapi.artist(who.name, null).catch(() => null);
     }
-    if (this.page?.kind === "artist" && this.page.artist.name === a.name) this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks };
+    if (this.page?.kind !== "artist" || this.page.artist.name !== a.name) return;
+    this.page = { ...page, artist: tracks?.length ? who : a, tracks: tracks ?? [], failed: !tracks, filling: !!tracks };
+    // (kept by reference: an album opened from here comes back to it, filled in meanwhile)
+    const shown = this.page as Extract<Page, { kind: "artist" }>;
+    if (!tracks) return;
+    const albums = await webapi.artistAlbums(who.name, who.id).catch(() => []);
+    shown.albums = albums;
+    const all = albums.length ? await webapi.artistSongs(who.name, who.id, tracks, albums).catch(() => null) : null;
+    if (all?.length) shown.tracks = all;
+    shown.filling = false;
   }
 
   /** A public playlist's page: the names of its songs. */
@@ -273,11 +330,57 @@ class Search {
     if (this.page === opened) this.page = { kind: "playlist", list, tracks: tracks ?? [], failed: !tracks };
   }
 
+  /** The station or playlist whose songs are being fetched to play. */
+  fetching = $state<Station | Mix | Blend | null>(null);
+
+  private songsOf(m: Station | Mix | Blend) {
+    return "id" in m ? webapi.mix(m.id) : "artists" in m ? webapi.blend(m) : webapi.station(m);
+  }
+
+  /** A station's or a playlist's page, with its songs. */
+  async openMix(of: Station | Mix | Blend) {
+    this.page = { kind: "mix", of, tracks: null };
+    const opened = this.page;
+    const tracks = await this.songsOf(of).catch(() => null);
+    if (this.page === opened) this.page = { kind: "mix", of, tracks: tracks ?? [], failed: !tracks?.length };
+  }
+
+  /** Play it from the start without opening it. */
+  async playMix(of: Station | Mix | Blend) {
+    await this.playSoon(of, () => this.songsOf(of));
+  }
+
+  /** Play an artist's songs without opening their page. */
+  async playArtist(a: ArtistHit) {
+    const of = { song: null, artist: a, with: [] };
+    await this.playSoon(of, () => webapi.artist(a.name, a.id));
+  }
+
+  /** The last thing tapped is what plays: a slower one before it is forgotten. */
+  private async playSoon(of: Station | Mix | Blend, ask: () => Promise<WebTrack[]>) {
+    this.fetching = of;
+    const mine = this.fetching;
+    const tracks = await app.run(ask());
+    if (this.fetching !== mine) return;
+    this.fetching = null;
+    if (tracks?.length) app.apply(webapi.play(tracks, 0, true));
+    else if (tracks) app.say("No songs came up for this just now");
+  }
+
+  /** A station and playlists with the artist at the top of the results, and for whom. */
+  featured = $state<{ name: string; home: Home | null } | null>(null);
+  async loadFeatured(a: ArtistHit) {
+    if (this.featured?.name === a.name) return;
+    this.featured = { name: a.name, home: null };
+    const home = await webapi.featuring(a.name, a.id).catch(() => null);
+    if (this.featured?.name === a.name) this.featured = home ? { name: a.name, home } : null;
+  }
+
   /** The search found some of the album's songs: get them all. One place's list shows at
    *  once, then the one all the places agree on. When both fail or take too long, the songs
    *  the search found are shown, and the page says so. */
   async openAlbum(al: AlbumHit) {
-    this.page = { kind: "album", album: al, tracks: null };
+    this.page = { kind: "album", album: al, tracks: null, back: this.page?.kind === "artist" ? this.page : undefined };
     const opened = this.page;
     // closed, or something else opened, while waiting
     const here = () => this.page === opened;

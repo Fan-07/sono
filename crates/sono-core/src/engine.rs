@@ -849,6 +849,10 @@ impl Engine {
         let s = self.shared.state.lock().unwrap();
         s.track.as_ref().map_or(0.0, |t| t.length() as f64 / self.sample_rate as f64)
     }
+    /// The song is all in, so `duration` is how long it really is and not what its name said.
+    pub fn is_whole(&self) -> bool {
+        self.shared.state.lock().unwrap().track.as_ref().is_some_and(|t| t.is_done() && t.failed().is_none())
+    }
     /// Waiting for a downloading song to catch up.
     pub fn is_buffering(&self) -> bool {
         self.shared.state.lock().unwrap().buffering

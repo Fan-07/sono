@@ -911,9 +911,10 @@ pub fn rank(tracks: &mut [WebTrack], query: &str) {
 }
 
 /// Songs picked for someone's taste: a few words like "lofi, jazz, Bonobo".
-/// Genres go to each source's genre lists; anything else is searched as a name.
-/// With no taste, this week's most played.
-pub fn suggest(taste: &[String], keys: &Keys) -> Found {
+/// A genre's songs come from playlists about it and each source's genre lists, never from
+/// searching for the word (see `genres`). With no taste, this week's most played.
+/// `besides`: the artists somebody plays most, when other music should go in between.
+pub fn suggest(taste: &[String], keys: &Keys, besides: Option<&[String]>) -> Found {
     let taste: Vec<String> = taste.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(8).collect();
     let mut jobs: Vec<Job> = Vec::new();
     if taste.is_empty() {
@@ -922,34 +923,37 @@ pub fn suggest(taste: &[String], keys: &Keys) -> Found {
         jobs.push(("Audius", Box::new(|| audius_trending(None))));
     }
     for word in &taste {
-        let w = word.clone();
-        jobs.push(("JioSaavn", Box::new(move || crate::saavn::search_songs(&w, 15))));
-        let w = word.clone();
-        jobs.push(("YouTube Music", Box::new(move || crate::ytm::search_songs(&w, 15))));
-        match audius_genre(word) {
-            Some(g) => jobs.push(("Audius", Box::new(move || audius_trending(Some(g)).map(|l| l.into_iter().take(15).collect())))),
-            None => jobs.push(("Audius", Box::new(move || audius_search(word, 12)))),
-        }
+        jobs.push(("Catalog", Box::new(move || match crate::genres::songs(word, 24) {
+            Ok(found) if found.len() >= 5 => Ok(found),
+            // uploads tagged with the genre by who made them (mostly unknown), or a plain search
+            found => match audius_genre(word) {
+                Some(g) => audius_trending(Some(g)),
+                None => crate::saavn::search_songs(&format!("{word} hits"), 20).or_else(|_| crate::ytm::search_songs(&format!("{word} hits"), 20)),
+            }
+            .or(found),
+        })));
     }
     if let Some(k) = keys.jamendo.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         let tags = taste.clone();
         if tags.is_empty() {
             jobs.push(("Jamendo", Box::new(move || jamendo(k, "&limit=30&order=popularity_week"))));
         } else {
-            jobs.push(("Jamendo", Box::new(move || jamendo_tags(k, &tags, 30))));
+            jobs.push(("Jamendo", Box::new(move || jamendo_tags(k, &tags, 6))));
         }
     }
-    if let Some(word) = taste.first() {
-        let w = word.clone();
-        jobs.push(("Internet Archive", Box::new(move || archive_search(&w, 3, 4))));
-    }
-    for word in taste.iter().take(3) {
-        jobs.push(("Openverse", Box::new(move || openverse_search(word, 10))));
-    }
-    let (lists, mut failed) = run_all(jobs);
+    let extra = match besides {
+        Some(artists) if !taste.is_empty() => std::thread::scope(|sc| {
+            let e = sc.spawn(|| crate::genres::besides(artists, 20));
+            let lists = run_all(jobs);
+            (lists, e.join().unwrap_or_default())
+        }),
+        _ => (run_all(jobs), Vec::new()),
+    };
+    let ((lists, mut failed), extra) = extra;
     failed.sort();
     failed.dedup();
-    Found { tracks: interleave(lists), failed }
+    let tracks = crate::search::one_copy_each(interleave(lists));
+    Found { tracks: crate::genres::work_in(tracks, extra), failed }
 }
 
 // ---------------------------------------------------------------- matching

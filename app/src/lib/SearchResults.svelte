@@ -4,7 +4,7 @@
   // Clicking an artist or album opens its page here.
   import { app } from "./store.svelte";
   import { search, type Filter } from "./search.svelte";
-  import { albumArtId, artistArtId, playlistArtId, webapi, fame, type PlaylistHit, type SearchUpdate, type WebTrack } from "./webapi";
+  import { albumArtId, artistArtId, mixArtId, playlistArtId, webapi, fame, type AlbumHit, type Blend, type Mix, type PlaylistHit, type SearchUpdate, type Station, type WebTrack } from "./webapi";
   import Icon from "./Icon.svelte";
   import Cover from "./Cover.svelte";
   import WebRow from "./WebRow.svelte";
@@ -13,27 +13,49 @@
   import { closeOnBack } from "./back.svelte";
   import SelectBar from "./SelectBar.svelte";
 
-  let { u }: { u: SearchUpdate } = $props();
+  import { among, madeFor, moodsFor, onIt, together } from "./home";
+  import { profile } from "./profile.svelte";
+  import type { Mood } from "./moods";
+  import StationArt from "./StationArt.svelte";
+  import BlendArt from "./BlendArt.svelte";
+  import Tile from "./Tile.svelte";
+
+  let { u, onmood }: { u: SearchUpdate; /** a mood or genre was picked */ onmood: (m: Mood) => void } = $props();
   // back closes an artist's or album's page before it leaves the search
   closeOnBack(() => !!search.page, () => search.closePage());
   const r = $derived(u.results);
+  const songs = $derived(search.tracks);
+  /** The top result, or the best song that can be played when that one can't. */
+  const top = $derived(r.top?.kind === "song" && search.out.has(r.top.id) && !search.showAll ? (songs[0] ? { kind: "song" as const, ...songs[0] } : null) : r.top);
   const picking = search.picking;
+  const mixName = (m: Station | Mix | Blend) => ("id" in m ? m.title : "artists" in m ? `Mix ${m.number}` : m.song ? `${m.song} station` : `${m.artist.name} station`);
   closeOnBack(() => picking.on, () => picking.stop());
   /** The songs that can be picked: the open page's, or the ones the search found. */
-  const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : r.tracks);
+  const pickable = $derived(search.page ? (search.page.kind === "playlist" ? [] : search.page.tracks ?? []) : songs);
   const pickIds = $derived(pickable.map((t) => t.id));
   const chosen = $derived(pickable.filter((t) => picking.ids.has(t.id)));
   /** Where in the results they are. (`u` itself changes with every library that answers.) */
-  const place = $derived(`${u.query}|${search.filter}|${search.page ? `${search.page.kind} ${search.page.kind === "artist" ? search.page.artist.name : search.page.kind === "album" ? `${search.page.album.title} ${search.page.album.artist}` : search.page.list.id}` : ""}`);
+  const place = $derived(`${u.query}|${search.filter}|${search.page ? `${search.page.kind} ${search.page.kind === "artist" ? search.page.artist.name : search.page.kind === "album" ? `${search.page.album.title} ${search.page.album.artist}` : search.page.kind === "mix" ? mixName(search.page.of) : search.page.list.id}` : ""}`);
   // another search, page or kind of result: what was picked isn't on screen any more
   $effect(() => {
     void place;
     return () => picking.stop();
   });
+  const moods = $derived(moodsFor(u.query));
   const lib = $derived(new Map(app.library.tracks.map((t) => [t.id, t])));
   const local = $derived(r.local.map((id) => lib.get(id)).filter((t) => !!t));
-  const topLocal = $derived(r.top?.kind === "local" ? lib.get(r.top.id) : undefined);
+  const topLocal = $derived(top?.kind === "local" ? lib.get(top.id) : undefined);
   const albums = $derived(search.albums);
+  /** The artist at the top, when the search means one: their station, playlists, songs and albums. */
+  const star = $derived(r.top?.kind === "artist" ? r.top : null);
+  const rows = $derived(star ? together(star.name, songs, albums) : []);
+  /** How many songs are shown above "More songs". */
+  const above = $derived(star ? rows.filter((x) => x.kind === "song").length : 4);
+  const featured = $derived(star && search.featured?.name === star.name ? search.featured.home : null);
+  // (once the search is over: who's on top can still change before that)
+  $effect(() => {
+    if (star && u.done && !u.offline) search.loadFeatured(star);
+  });
   const playlists = $derived(search.extras.playlists);
   const videos = $derived(search.extras.mixes);
   /** Free mixes, which play in Sono like any song. */
@@ -41,23 +63,30 @@
   const stations = $derived(search.lasting.stations);
   const chips: [Filter, string, number][] = $derived([
     ["all", "All", 1],
-    ["songs", "Songs", r.tracks.length],
+    ["songs", "Songs", songs.length],
     ["artists", "Artists", r.artists.length],
     ["albums", "Albums", albums.length],
-    ["playlists", "Playlists", playlists.length],
+    ["playlists", "Playlists", playlists.length + (featured?.mixes.length ?? 0)],
+    ["moods", "Moods and genres", moods.length],
     ["mixes", "Long mixes", free.length + videos.length],
     ["radio", "Radio", stations.length],
     ["yours", "Your library", local.length],
   ]);
-  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !albums.length && !playlists.length && !videos.length && !free.length && !stations.length);
+  const nothing = $derived(!r.top && !r.tracks.length && !local.length && !r.artists.length && !albums.length && !playlists.length && !videos.length && !free.length && !stations.length && !moods.length);
   // (a filter this search has nothing for would be an empty screen)
   const f = $derived(chips.some(([k, , n]) => k === search.filter && n > 0) ? search.filter : "all");
   /** (One place being down isn't worth a word while the others found plenty.) */
-  const missing = $derived(u.done && !u.offline && u.failed.length > 0 && (u.failed.includes("Catalog") || !r.tracks.length));
+  const missing = $derived(u.done && !u.offline && u.failed.length > 0 && (u.failed.includes("Catalog") || !songs.length));
 
   function plays(n: number | null | undefined) {
     if (!n) return "";
     return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+  }
+  /** An artist's records, by kind. */
+  function records(all: AlbumHit[]): [string, AlbumHit[]][] {
+    const of = (...kinds: (AlbumHit["kind"])[]) => all.filter((a) => kinds.includes(a.kind));
+    const lists: [string, AlbumHit[]][] = [["Albums", of("album", undefined)], ["EPs", of("ep")], ["Singles", of("single")], ["Compilations", of("compile")]];
+    return lists.filter(([, l]) => l.length);
   }
   function playLocalIds(i: number) {
     search.playLocal(local.map((t) => t!.id), i);
@@ -67,10 +96,12 @@
     app.screen = "library";
     await web.importFrom("https://music.youtube.com/playlist?list=" + l.id);
   }
+  /** The artist's songs are on their way, to play. */
+  const starting = $derived(!!search.fetching && "artist" in search.fetching && !search.fetching.with.length);
   function playTopSong(t: WebTrack) {
-    const i = r.tracks.findIndex((x) => x.id === t.id);
-    if (i >= 0) search.playSong(r.tracks, i);
-    else search.playSong([t, ...r.tracks], 0);
+    const i = songs.findIndex((x) => x.id === t.id);
+    if (i >= 0) search.playSong(songs, i);
+    else search.playSong([t, ...songs], 0);
   }
 </script>
 
@@ -83,16 +114,16 @@
 {#if search.page}
   {@const p = search.page}
   <div class="page">
-    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : "Results"}</button>
+    <button class="btn tonal small back" onclick={() => search.closePage()}><Icon name="back" size={16} />{p.kind === "artist" && p.fromPlayer ? "Listen" : p.kind === "album" && p.back?.kind === "artist" ? p.back.artist.name : search.query.trim() ? "Results" : "Discover"}</button>
     {#if p.kind === "artist"}
       <div class="hero">
         <Cover id={artistArtId(p.artist)} name={p.artist.name} size="132px" radius="50%" />
         <div>
           <p class="kicker">Artist</p>
           <h2 class="big">{p.artist.name}</h2>
-          <p class="muted">{p.artist.followers ? fame(p.artist, plays) : p.tracks ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          <p class="muted">{[p.artist.followers ? fame(p.artist, plays) : "", p.tracks?.length && !p.filling ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : p.filling ? "Getting all their songs…" : ""].filter(Boolean).join(" · ")}</p>
           {#if p.tracks?.length}
-            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
             {@render selectButton(false)}
           {/if}
@@ -106,10 +137,54 @@
           <button class="btn tonal own" onclick={() => search.inLibrary(p.artist.name)}><Icon name="library" size={18} />Their songs in your library</button>
         {/if}
       {:else}
-        <h3>Popular</h3>
+        {@const every = p.all || picking.on || !p.albums?.length}
+        <h3>{p.all ? "All songs" : "Popular"}</h3>
+        <div class="list">
+          {#each every ? p.tracks : p.tracks.slice(0, 10) as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(p.tracks!, i, true)} {picking} all={pickIds} />
+          {/each}
+        </div>
+        {#if p.albums?.length && p.tracks.length > 10}
+          <button class="btn tonal small more" onclick={() => (p.all = !p.all)}>{p.all ? "Show fewer" : p.filling ? "Show all songs" : `Show all ${p.tracks.length} songs`}</button>
+        {/if}
+        {#each records(p.albums ?? []) as [name, list] (name)}
+          <h3>{name}</h3>
+          <div class="shelf">
+            {#each list as al (al.id)}
+              <button class="card" onclick={() => search.openAlbum(al)}>
+                <Cover id={albumArtId(al)} size="120px" />
+                <span class="cname">{al.title}</span>
+                <span class="cmeta">{al.year ?? ""}</span>
+              </button>
+            {/each}
+          </div>
+        {/each}
+      {/if}
+    {:else if p.kind === "mix"}
+      {@const st = "artist" in p.of ? p.of : null}
+      {@const blend = "artists" in p.of ? p.of : null}
+      <div class="hero">
+        <div class="pic">{#if st}<StationArt s={st} />{:else if blend}<BlendArt b={blend} />{:else}<Cover id={mixArtId(p.of as Mix)} name={mixName(p.of)} />{/if}</div>
+        <div>
+          <p class="kicker">{st ? "Station" : blend ? madeFor(profile.name) : "Playlist"}</p>
+          <h2 class="big">{st ? st.song ?? st.artist.name : mixName(p.of)}</h2>
+          <p class="muted">{st ? onIt(st) : blend ? among(blend) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          {#if p.tracks?.length}
+            <button class="btn" onclick={() => web.play(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            {#if st || blend}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
+            <button class="btn tonal" onclick={() => (web.picker = { localIds: [], tracks: p.tracks! })}><Icon name="playlist-add" size={18} />Add to playlist</button>
+            {@render selectButton(false)}
+          {/if}
+        </div>
+      </div>
+      {#if !p.tracks}
+        <div class="loading"><span class="spin"></span>Picking songs…</div>
+      {:else if p.failed}
+        <p class="muted pad">Couldn't get these songs just now. <button class="again" onclick={() => search.openMix(p.of)}>Try again</button></p>
+      {:else}
         <div class="list">
           {#each p.tracks as t, i (t.id)}
-            <WebRow {t} onplay={() => search.playSong(p.tracks!, i, true)} {picking} all={pickIds} />
+            <WebRow {t} onplay={() => web.play(p.tracks!, i)} {picking} all={pickIds} />
           {/each}
         </div>
       {/if}
@@ -148,7 +223,7 @@
           <h2 class="big">{p.album.title}</h2>
           <p class="muted">{p.album.artist}{p.album.year ? ` · ${p.album.year}` : ""}{p.tracks && !p.failed ? ` · ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
-            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => search.playSong(p.tracks!, 0, true, true)}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={() => web.downloadAll(p.tracks!)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={18} />Download all</button>
             {@render selectButton(false)}
           {/if}
@@ -174,6 +249,7 @@
     {/if}
   </div>
 {:else}
+<div class="results">
   <div class="chips">
     {#each chips.filter(([k, , n]) => k === "all" || n > 0) as [k, label] (k)}
       <button class="chip" aria-pressed={f === k} onclick={() => (search.filter = k)}>{label}</button>
@@ -203,19 +279,48 @@
       </div>
     {/if}
   {:else if f === "all"}
+    {#if star}
+      <div class="banner">
+        <button class="bopen" onclick={() => search.openArtist(star)}>
+          <Cover id={artistArtId(star)} name={star.name} size="88px" radius="20px" />
+          <span class="btext"><span class="bname">{star.name}</span><span class="tmeta">{star.followers ? `Artist, ${fame(star, plays)}` : "Artist"}</span></span>
+        </button>
+        <button class="bplay" onclick={() => search.playArtist(star)} disabled={starting} aria-label="Play {star.name}" title="Play their most popular songs">
+          {#if starting}<span class="spin dark"></span>{:else}<Icon name="play" size={24} />{/if}
+        </button>
+      </div>
+      {#if featured && (featured.stations.length || featured.mixes.length)}
+        <h3>Featuring {star.name}</h3>
+        <div class="shelf tiles">
+          {#each featured.stations as s (s.artist.name)}
+            <Tile title="{s.artist.name} station" sub={onIt(s)} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
+          {/each}
+          {#each featured.mixes as m (m.id)}{@render mixTile(m)}{/each}
+        </div>
+      {/if}
+      {#if rows.length}
+        <h3>Songs and albums</h3>
+        <div class="list">
+          {#each rows as x (x.kind === "song" ? x.song.id : "album:" + x.album.title)}
+            {#if x.kind === "song"}
+              <WebRow t={x.song} label="Song" onplay={() => search.playSong(songs, x.at)} {picking} all={pickIds} />
+            {:else}
+              <button class="lrow" onclick={() => search.openAlbum(x.album)}>
+                <Cover id={albumArtId(x.album)} size="44px" radius="12px" />
+                <span class="text"><span class="title">{x.album.title}</span><span class="artist">Album{x.album.year ? `, ${x.album.year}` : ""}{x.album.count ? `, ${x.album.count} ${x.album.count === 1 ? "song" : "songs"}` : ""}</span></span>
+                <span class="go"><Icon name="back" size={18} /></span>
+              </button>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    {:else}
     <div class="topgrid">
-      {#if r.top}
+      {#if top}
         <section>
           <h3>Top result</h3>
-          {#if r.top.kind === "artist"}
-            {@const a = r.top}
-            <button class="topcard" onclick={() => search.openArtist(a)}>
-              <Cover id={artistArtId(a)} name={a.name} size="96px" radius="50%" />
-              <span class="tname">{a.name}</span>
-              <span class="tmeta"><span class="badge">Artist</span>{fame(a, plays)}</span>
-            </button>
-          {:else if r.top.kind === "song"}
-            {@const t = r.top}
+          {#if top.kind === "song"}
+            {@const t = top}
             <button class="topcard" onclick={() => playTopSong(t)}>
               <Cover id={"web:" + t.id} size="96px" />
               <span class="tname">{t.title}</span>
@@ -232,15 +337,21 @@
           {/if}
         </section>
       {/if}
-      {#if r.tracks.length}
+      {#if songs.length}
         <section class="songs4">
           <h3>Songs</h3>
-          {#each r.tracks.slice(0, 4) as t, i (t.id)}
-            <WebRow {t} onplay={() => search.playSong(r.tracks, i)} {picking} all={pickIds} />
+          {#each songs.slice(0, 4) as t, i (t.id)}
+            <WebRow {t} onplay={() => search.playSong(songs, i)} {picking} all={pickIds} />
           {/each}
         </section>
       {/if}
     </div>
+    {/if}
+
+    {#if moods.length}
+      <h3>Moods and genres</h3>
+      {@render moodTiles()}
+    {/if}
 
     {#if free.length || videos.length}
       <h3>Long mixes</h3>
@@ -259,10 +370,10 @@
       </div>
     {/if}
 
-    {#if r.artists.length}
-      <h3>Artists</h3>
+    {#if r.artists.length > (star ? 1 : 0)}
+      <h3>{star ? "Other artists" : "Artists"}</h3>
       <div class="shelf">
-        {#each r.artists as a (a.name)}
+        {#each r.artists.filter((a) => a.name !== star?.name) as a (a.name)}
           <button class="card" onclick={() => search.openArtist(a)}>
             <Cover id={artistArtId(a)} name={a.name} size="120px" radius="50%" />
             <span class="cname">{a.name}</span>
@@ -299,34 +410,36 @@
       </div>
     {/if}
 
-    {#if r.tracks.length > 4}
+    {#if songs.length > above}
       <div class="head">
         <h3>More songs</h3>
         <span class="hbtns">
-          <button class="btn small" onclick={() => search.playSong(r.tracks, 0, true)}><Icon name="play" size={16} />Play all</button>
-          <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+          <button class="btn small" onclick={() => search.playSong(songs, 0, true, true)}><Icon name="play" size={16} />Play all</button>
+          <button class="btn tonal small" onclick={() => web.downloadAll(songs)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
             {@render selectButton(true)}
         </span>
       </div>
       <div class="list" class:dim={u.provisional}>
-        {#each r.tracks.slice(4) as t, i (t.id)}
-          <WebRow {t} onplay={() => search.playSong(r.tracks, i + 4)} {picking} all={pickIds} />
+        {#each songs.slice(above) as t, i (t.id)}
+          <WebRow {t} onplay={() => search.playSong(songs, i + above)} {picking} all={pickIds} />
         {/each}
       </div>
     {/if}
+    {@render unplayable()}
   {:else if f === "songs"}
     <div class="head">
-      <h3>{r.tracks.length} songs</h3>
+      <h3>{songs.length} songs</h3>
       <span class="hbtns">
-      <button class="btn tonal small" onclick={() => web.downloadAll(r.tracks)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
+      <button class="btn tonal small" onclick={() => web.downloadAll(songs)} disabled={!!web.batch?.running} title="Download every song in full from free libraries (songs with no free copy are skipped, and counted)"><Icon name="save" size={16} />Download all</button>
             {@render selectButton(true)}
       </span>
     </div>
     <div class="list" class:dim={u.provisional}>
-      {#each r.tracks as t, i (t.id)}
-        <WebRow {t} onplay={() => search.playSong(r.tracks, i)} {picking} all={pickIds} />
+      {#each songs as t, i (t.id)}
+        <WebRow {t} onplay={() => search.playSong(songs, i)} {picking} all={pickIds} />
       {/each}
     </div>
+    {@render unplayable()}
   {:else if f === "artists"}
     <div class="grid">
       {#each r.artists as a (a.name)}
@@ -347,8 +460,11 @@
         </button>
       {/each}
     </div>
+  {:else if f === "moods"}
+    {@render moodTiles()}
   {:else if f === "playlists"}
     <div class="grid">
+      {#each featured?.mixes ?? [] as m (m.id)}{@render mixTile(m)}{/each}
       {#each playlists as l (l.id)}{@render playlistCard(l, "140px")}{/each}
     </div>
   {:else if f === "mixes"}
@@ -367,6 +483,7 @@
       {/each}
     </div>
   {/if}
+</div>
 {/if}
 
 {#if picking.on}
@@ -376,8 +493,24 @@
   </SelectBar>
 {/if}
 
+{#snippet unplayable()}
+  {#if search.out.size}
+    <button class="hushed" onclick={() => (search.showAll = !search.showAll)}>{search.showAll ? "Hide" : "Show"} {search.out.size === 1 ? "1 song" : `${search.out.size} songs`} that can't be played</button>
+  {/if}
+{/snippet}
+
 {#snippet selectButton(small: boolean)}
   <button class="btn tonal" class:small onclick={() => (picking.on ? picking.stop() : picking.start())}><Icon name={picking.on ? "close" : "select"} size={small ? 16 : 18} />{picking.on ? "Cancel" : "Select"}</button>
+{/snippet}
+
+{#snippet mixTile(m: Mix)}
+  <Tile title={m.title} sub="Playlist" busy={search.fetching === m} onopen={() => search.openMix(m)} onplay={() => search.playMix(m)}><Cover id={mixArtId(m)} name={m.title} /></Tile>
+{/snippet}
+
+{#snippet moodTiles()}
+  <div class="moods">
+    {#each moods as m (m.name)}<button class="mood" style="--h:{m.hue}" onclick={() => onmood(m)}>{m.name}</button>{/each}
+  </div>
 {/snippet}
 
 {#snippet playlistCard(l: PlaylistHit, size: string)}
@@ -430,6 +563,19 @@
   }
   .topcard:hover .fab { opacity: 1; transform: none; }
   .songs4 { min-width: 0; }
+  .banner { display: flex; align-items: center; gap: 12px; margin: 14px 6px 0; padding: 12px 20px 12px 12px; border-radius: 28px; background: var(--surface-2); border: 1px solid var(--line); }
+  .bopen { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; text-align: left; border-radius: 20px; }
+  .btext { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .bname { font-size: 28px; font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .bplay { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--on-ink); transition: transform var(--spring-time) var(--spring); }
+  .bplay:active { transform: scale(0.88); transition-duration: 90ms; }
+  .spin.dark { border-color: currentColor; border-top-color: transparent; }
+  .shelf.tiles { gap: 4px; padding: 0 0 6px; margin: 0 -2px; }
+  .moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 6px; }
+  .mood { min-height: 64px; padding: 0 16px; border-radius: 18px; text-align: left; font-weight: 600; background: linear-gradient(100deg, color-mix(in srgb, hsl(var(--h) 60% 45%) 42%, var(--surface-2)), var(--surface-2) 90%); border: 1px solid color-mix(in srgb, hsl(var(--h) 60% 50%) 32%, var(--line)); }
+  .go { rotate: 180deg; color: var(--ink-3); margin-right: 14px; display: grid; }
+  .pic { flex: none; width: 168px; }
+  .grid { --tile: auto; }
   .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 0 6px 6px; scrollbar-width: thin; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 14px 6px; }
   .card { flex: none; width: 148px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 18px; text-align: center; }
@@ -467,6 +613,9 @@
   .kicker { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
   .big { margin: 4px 0; font-size: 34px; font-weight: 800; line-height: 1.1; }
   .pad { padding: 16px 6px; }
+  .more { align-self: flex-start; margin: 10px 6px 0; }
+  .hushed { display: block; margin: 14px 6px 0; padding: 8px 4px; color: var(--ink-3); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+  .hushed:hover { color: var(--ink); }
   .own { align-self: flex-start; margin: 0 6px; }
   .hero p.muted { margin: 0; }
   .from { margin: 18px 0 0; font-size: 12.5px; }
@@ -478,6 +627,11 @@
     .lrow .src { display: none; }
     .lrow .len { margin-right: 0; }
     .big { font-size: 26px; }
+    .bname { font-size: 22px; }
+    .bopen { gap: 14px; }
+    .banner { padding-right: 14px; }
+    .shelf.tiles { --tile: 148px; }
+    .pic { width: 120px; }
     .hero { gap: 14px; }
   }
 </style>

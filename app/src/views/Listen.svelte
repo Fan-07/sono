@@ -10,6 +10,7 @@
   import Squiggle from "../lib/Squiggle.svelte";
   import Visualizer from "../lib/Visualizer.svelte";
   import Lyrics from "../lib/Lyrics.svelte";
+  import LikeButton from "../lib/LikeButton.svelte";
   import SaveButton from "../lib/SaveButton.svelte";
   import PlayerButtons from "../lib/PlayerButtons.svelte";
   import { needsBack } from "../lib/layout";
@@ -19,6 +20,8 @@
   import { Picking } from "../lib/selection.svelte";
   import SleepControl from "../lib/SleepControl.svelte";
   import * as fmt from "../lib/format";
+  import { web } from "../lib/web.svelte";
+  import { fromPlaying } from "../lib/liked";
   import * as sp from "../lib/speed";
   import { search } from "../lib/search.svelte";
   import { artistNames, isKnown } from "../lib/artists";
@@ -81,7 +84,7 @@
     if (picked && picked.length) app.apply(api.playFiles(picked));
   }
 
-  // F: fullscreen visualizer. Up/Down: volume. Shift+N / Shift+P: next / previous song.
+  // F: fullscreen visualizer. L: like. Up/Down: volume. Shift+N / Shift+P: next / previous song.
   function onkey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
     if (app.fullscreenVis || el.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -91,7 +94,10 @@
     if (e.key === "f" || e.key === "F") zoomTo(fullBtn, "fullscreen", () => (app.fullscreenVis = true), "reveal");
     else if (e.key === "ArrowUp" && t) app.setVolume(Math.min(1, Math.round((s.volume + 0.05) * 100) / 100));
     else if (e.key === "ArrowDown" && t) app.setVolume(Math.max(0, Math.round((s.volume - 0.05) * 100) / 100));
-    else if (e.key === "N" && e.shiftKey) app.skip(1);
+    else if ((e.key === "l" || e.key === "L") && t) {
+      const song = fromPlaying(t);
+      if (song) web.like([song], !web.isLiked(song));
+    } else if (e.key === "N" && e.shiftKey) app.skip(1);
     else if (e.key === "P" && e.shiftKey) app.skip(-1);
     else return;
     e.preventDefault();
@@ -134,7 +140,7 @@
   <div class="stage" class:bleed={["wave", "dots", "mirror"].includes(skin.vis.style) && !words.on && skin.s.player.stage !== "cover"} bind:this={stage}
     class:pulling={grown > 0} style:transform={grown ? `scale(${1 + grown * 0.08})` : undefined} use:drag={{ ...pullFull, off: words.on || !skin.has("fullscreen") }}>
     <!-- the fullscreen one replaces this one rather than drawing a second copy -->
-    {#if t && words.on}{#if !app.fullscreenVis}<Lyrics track={t} {position} duration={s.duration} />{/if}{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
+    {#if t && words.on}{#if !app.fullscreenVis}<Lyrics track={t} {position} duration={s.duration} exact={s.exact} paused={!s.playing} />{/if}{:else if t && skin.s.player.stage === "cover"}<div class="bigcover">{#key t.album_id}<div in:fly={spring(0, 60 * app.skipped)}><Cover id={t.album_id} radius="var(--r-m)" /></div>{/key}</div>{:else if !app.fullscreenVis}<Visualizer />{/if}
   </div>
 
   {#if t}
@@ -165,7 +171,10 @@
           {s.hidden.locked ? "Locked message inside" : "Hidden message inside"}
         </button>
       {/if}
-      {#if skin.has("download")}<SaveButton {t} />{/if}
+      <div class="mine">
+        {#if skin.has("like")}<LikeButton {t} />{/if}
+        {#if skin.has("download")}<SaveButton {t} />{/if}
+      </div>
     </div>
 
     <Squiggle {position} live={isRadio(t)} duration={s.duration} playing={s.playing} look={skin.s.player.progress} onseek={(x) => api.seek(x)} />
@@ -262,6 +271,10 @@
   .now { display: flex; align-items: center; gap: 20px; min-width: 0; }
   .song { display: flex; align-items: center; gap: inherit; min-width: 0; }
   .meta { min-width: 0; }
+  .mine { flex: none; display: flex; align-items: center; margin-left: auto; }
+  .mine > :global(.like) { width: 44px; height: 44px; }
+  /* narrow phones: one above the other, so the song's name keeps its room */
+  @media (max-width: 480px) { .mine { flex-direction: column; } .mine > :global(*) { width: 40px; height: 40px; } }
   /* swapping lyrics, cover and visualizer */
   .stage > :global(*) { animation: fade-in 260ms var(--ease); }
   /* the whole name, however long: it wraps instead of being cut off */

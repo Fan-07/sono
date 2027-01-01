@@ -357,13 +357,16 @@ fn qitem(t: &Track) -> QItem {
     }
 }
 
-pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usize) -> Res<Status> {
+/// Play `items` from `first` instead of the queue. `or_next`: the whole list was asked for, so
+/// a song in it that can't play is skipped. Otherwise it's that song or none.
+pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usize, or_next: bool) -> Res<Status> {
     if items.is_empty() {
         return Err(fail("nothing to play"));
     }
-    {
+    let before = {
         let st = app.state::<AppState>();
         let mut q = st.queue.lock().unwrap();
+        let before = q.clone();
         q.items = items;
         q.similar.clear();
         q.order = (0..q.items.len()).collect();
@@ -371,10 +374,11 @@ pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usiz
         if q.shuffle {
             q.reorder();
         }
-    }
+        before
+    };
     blocking(move || {
         let at = app.state::<AppState>().queue.lock().unwrap().at;
-        state::start(&app, at).map_err(fail)?;
+        state::open_at(&app, at, or_next, Some(before)).map_err(fail)?;
         Ok(state::status(&app.state::<AppState>()))
     })
     .await
@@ -382,13 +386,13 @@ pub(crate) async fn replace_queue(app: AppHandle, items: Vec<QItem>, first: usiz
 
 /// Play these library tracks, starting with `start`.
 #[tauri::command]
-pub async fn play_tracks(app: AppHandle, ids: Vec<String>, start: usize) -> Res<Status> {
+pub async fn play_tracks(app: AppHandle, ids: Vec<String>, start: usize, whole: Option<bool>) -> Res<Status> {
     let items: Vec<QItem> = {
         let st = app.state::<AppState>();
         let lib = st.library.lock().unwrap();
         lib.tracks_by_ids(&ids).into_iter().map(qitem).collect()
     };
-    replace_queue(app, items, start).await
+    replace_queue(app, items, start, whole.unwrap_or(false)).await
 }
 
 /// "Play next" (`next: true`) or "Add to queue". Starts playing if nothing was queued.
@@ -479,7 +483,8 @@ pub async fn play_files(app: AppHandle, paths: Vec<PathBuf>) -> Res<Status> {
     if items.is_empty() {
         return Err(fail("none of those are audio files Sono can play"));
     }
-    replace_queue(app, items, 0).await
+    let whole = items.len() > 1;
+    replace_queue(app, items, 0, whole).await
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -501,7 +506,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 #[tauri::command]
 pub async fn play_index(app: AppHandle, index: usize) -> Res<Status> {
     blocking(move || {
-        state::start(&app, index).map_err(fail)?;
+        state::pick(&app, index, None).map_err(fail)?;
         Ok(state::status(&app.state::<AppState>()))
     })
     .await

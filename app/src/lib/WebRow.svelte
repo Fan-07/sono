@@ -12,21 +12,27 @@
   import type { Picking } from "./selection.svelte";
   import * as fmt from "./format";
 
-  let { t, onplay, picking, all = [] }: {
+  let { t, onplay, picking, all = [], label = "" }: {
     t: WebTrack; onplay: () => void;
     /** Songs are being picked in this list: a tap ticks instead of playing. `all`: the list, for Shift. */
     picking?: Picking; all?: string[];
+    /** What it is, in a list that has more than songs. */ label?: string;
   } = $props();
   const picks = $derived(!!picking?.on);
   const picked = $derived(picks && picking!.ids.has(t.id));
   const current = $derived(app.status.track?.id === t.id || (!!t.mine && app.status.track?.id === t.mine));
-  const saved = $derived(web.saved.has(t.id));
+  const saved = $derived(web.has(t));
+  // (asked again when the library changes: a download ended, or a song was deleted)
+  $effect(() => {
+    void app.library;
+    if (!isRadio(t)) web.look(t);
+  });
   const saving = $derived(web.saving.has(t.id));
   const kept = $derived(web.kept.has(t.id));
   const unavailable = $derived(!!t.missing || web.missing.has(t.id));
 </script>
 
-<div class="row" class:picked class:current class:gone={unavailable}>
+<div class="row" data-song={t.id} class:picked class:current class:gone={unavailable}>
   <button class="main" onclick={(e) => (picks ? picking!.toggle(t.id, all, e.shiftKey) : onplay())} oncontextmenu={(e) => web.openMenu(e, [t])} title={picks ? undefined : "Play"} aria-pressed={picks ? picked : undefined}>
     {#if picks}<Tick on={picked} />{/if}
     <span class="cv">
@@ -35,7 +41,7 @@
     </span>
     <span class="text">
       <span class="title">{t.title}</span>
-      <span class="artist">{t.artist || "Unknown artist"}</span>
+      <span class="artist">{label ? `${label}, ` : ""}{t.artist || "Unknown artist"}</span>
     </span>
     {#if t.mine}
       <span class="src" title="You have this song: it plays your own file, in full">Your library</span>

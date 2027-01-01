@@ -21,6 +21,7 @@
   import { Picking } from "../lib/selection.svelte";
   import * as fmt from "../lib/format";
   import { net } from "../lib/net.svelte";
+  import { LIKED } from "../lib/liked";
   import { zoomTo } from "../lib/zoom";
 
   import { untrack } from "svelte";
@@ -104,7 +105,8 @@
   /** Your own ones first, then the ones brought over, by where they came from. */
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const hits = web.playlists.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
+    const pinned = web.liked ? [web.liked, ...web.playlists.filter((p) => p.id !== LIKED)] : web.playlists; // Liked songs first
+    const hits = pinned.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
     const from = (p: Playlist) => (p.source?.includes("spotify") ? "From Spotify" : p.source?.includes("youtu") ? "From YouTube Music" : "Your playlists");
     return ["Your playlists", "From Spotify", "From YouTube Music"].map((name) => ({ name, lists: hits.filter((p) => from(p) === name) })).filter((g) => g.lists.length);
   });
@@ -125,13 +127,14 @@
     return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
   }
 
-  function play(start: number) {
-    if (open) app.apply(webapi.playPlaylist(open.id, start));
+  /** `any`: the playlist was asked for, not song `start`: one that can't play is skipped. */
+  function play(start: number, any = false) {
+    if (open) app.apply(webapi.playPlaylist(open.id, start, any));
   }
   async function shuffle() {
     if (!open) return;
     await api.setShuffle(true);
-    play(Math.floor(Math.random() * open.items.length));
+    play(Math.floor(Math.random() * open.items.length), true);
   }
 
   function rowId(i: PItem) {
@@ -225,7 +228,7 @@
           {#if open.repeats}<div class="note">{open.repeats === 1 ? "1 repeated song was" : `${open.repeats} repeated songs were`} left out.</div>{/if}
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
-            <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => play(0, true)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
             {#if stats.online && (open.offline || !net.offlineMode)}
@@ -264,7 +267,9 @@
 
       {#if !open.items.length}
         <div class="empty">
-          {#if !net.offlineMode && skin.bar.tabs.includes("discover")}
+          {#if open.id === LIKED}
+            <p class="muted">Nothing here right now. Tap the <Icon name="heart" size={16} /> on a song and it lands here.</p>
+          {:else if !net.offlineMode && skin.bar.tabs.includes("discover")}
             <p class="muted">This playlist is empty. Add songs with the <Icon name="playlist-add" size={16} /> button in Discover, or from the ⋯ menu on any song.</p>
             <button class="btn tonal" onclick={() => (app.screen = "discover")}><Icon name="globe" size={18} />Find songs in Discover</button>
           {:else}

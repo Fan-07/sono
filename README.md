@@ -28,7 +28,7 @@ Add your music folder once and Sono sorts it into albums. Nothing gets copied or
 
 ### Songs you don't have yet
 
-**Discover** searches free online music while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
+**Discover** searches free online music while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. Before you search, it has mixes made for you, stations, new releases and playlists picked from what you play. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
 
 <p align="center"><img src="docs/search.webp" width="820" alt="Searching for an artist in Discover: the artist on top, their songs next to it, and songs from your own library underneath"></p>
 
@@ -40,8 +40,9 @@ Mix your own files with songs from Discover. Paste a public **Spotify** or **You
 
 ### And the small stuff
 
-- **Lyrics** that follow the song line by line. Tap a line to jump there.
+- **Lyrics** that follow the song line by line. Tap a line to jump there, or read them in your own language.
 - **Songs run into each other** instead of stopping and starting. Turn it off in Settings → Playback.
+- **Liked songs**: tap the heart and the song is in a playlist of its own.
 - **Speed** from 0.1× to 10×, and a **sleep timer** that fades the music out.
 - **Offline mode**: one switch and Sono never touches the internet.
 - Media keys, headphone buttons and your system's own music controls all work.
@@ -193,9 +194,11 @@ curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/uninstall.sh | sh
 
 It asks once, then removes the app, the `sono` command, and Sono's settings and cache. It never touches your music. Put `-s -- --keep-data` after `sh` to keep your settings for later.
 
-**Windows:** Settings → Apps → Sono → Uninstall, and tick "Delete the application data".
+**Windows:** Settings → Apps → Sono → Uninstall, and tick "Delete the application data". The songs in your Music folder stay.
 
-**Android:** press and hold Sono's icon → **Uninstall**. Songs you added or downloaded inside Sono go with it.
+**Android:** press and hold Sono's icon → **Uninstall**. Tick **Keep app data** if you might come back: your songs, downloads and playlists are then still there when you install Sono again. Without the tick they go with it.
+
+Installed Sono again? Songs still in `Music/Sono` are back in your library, marked as downloaded.
 
 ### How much space it takes
 

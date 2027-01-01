@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sono_core::lyrics::{self, Lyrics};
+use sono_core::translate::{self, Translated};
 use tauri::{AppHandle, Manager};
 
 use crate::commands::{blocking, Fail};
@@ -48,12 +49,20 @@ struct Kept {
     /// How long that version is (0: not known, or saved before 1.4.37, which didn't say).
     #[serde(default)]
     duration: f64,
+    /// Looked up since 1.4.38. Before that, lines could be up to five seconds off.
+    #[serde(default)]
+    on_time: bool,
 }
 
 impl Kept {
     /// These are the lyrics of a copy this long (0: any will do).
     fn fits(&self, duration: f64) -> bool {
         duration <= 0.0 || (self.duration > 0.0 && (self.duration - duration).abs() <= SAME_LENGTH)
+    }
+
+    /// Timed lines that may be too far off to sing along to: worth asking about once more.
+    fn doubtful(&self) -> bool {
+        !self.on_time && self.lyrics.as_ref().is_some_and(|l| !l.synced.is_empty())
     }
 
     /// Nothing was found, long enough ago to ask again.
@@ -108,7 +117,7 @@ fn find(dir: &Path, t: &QItem, ask: impl Fn(&str, &str, &str, f64) -> Result<Opt
     let unsure = |kept: &[Kept]| {
         kept.iter().filter(|k| k.duration <= 0.0).find_map(|k| k.lyrics.clone()).map(|l| Lyrics { synced: Vec::new(), ..l })
     };
-    let fits = kept.iter().find(|k| k.fits(duration) && (sono_core::net::blocked() || !k.stale()));
+    let fits = kept.iter().find(|k| k.fits(duration) && (sono_core::net::blocked() || !(k.stale() || k.doubtful())));
     let found = match fits {
         Some(k) => k.lyrics.clone(),
         // offline on purpose: what's on this device is all there is, and that's no error
@@ -116,13 +125,13 @@ fn find(dir: &Path, t: &QItem, ask: impl Fn(&str, &str, &str, f64) -> Result<Opt
         None => match ask(&t.title, &t.artist, &t.album, duration) {
             Ok(l) => {
                 kept.retain(|k| !k.fits(duration) && k.duration > 0.0);
-                kept.push(Kept { lyrics: l.clone(), at: now(), duration });
+                kept.push(Kept { lyrics: l.clone(), at: now(), duration, on_time: true });
                 if let Ok(bytes) = serde_json::to_vec(&kept) {
                     let _ = crate::web::write_atomic(&path, &bytes);
                 }
                 l
             }
-            Err(e) => Some(unsure(&kept).ok_or(e)?),
+            Err(e) => Some(kept.iter().find(|k| k.fits(duration)).and_then(|k| k.lyrics.clone()).or_else(|| unsure(&kept)).ok_or(e)?),
         },
     };
     Ok(found.map(|mut l| {
@@ -198,9 +207,65 @@ pub async fn lyrics_get(app: AppHandle, track: QItem) -> Res<Option<Lyrics>> {
     .await
 }
 
+/// A song's words in another language, kept on this device: the same words are only asked about
+/// once, and show with no internet after that.
+fn translated(dir: &Path, lines: &[String], to: &str, ask: impl Fn(&[String], &str) -> Result<Translated, String>) -> Result<Translated, String> {
+    let path = dir.join("translated").join(format!("{}.json", sono_core::library::id_of(&format!("{to}\u{1f}{}", lines.join("\n")))));
+    if let Some(t) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Translated>(&b).ok()).filter(|t| t.lines.len() == lines.len()) {
+        return Ok(t);
+    }
+    let t = ask(lines, to)?;
+    if let Ok(bytes) = serde_json::to_vec(&t) {
+        let _ = crate::web::write_atomic(&path, &bytes);
+    }
+    Ok(t)
+}
+
+/// Lyrics, line by line, in the language `to`.
+#[tauri::command]
+pub async fn lyrics_translate(app: AppHandle, lines: Vec<String>, to: String) -> Res<Translated> {
+    blocking(move || {
+        let dir = app.state::<LyricsCache>().dir.clone();
+        translated(&dir, &lines, &to, translate::lines).map_err(|e| crate::connection::explain(&app, e))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translations_are_kept_for_each_language() {
+        let dir = std::env::temp_dir().join(format!("sono-translated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let song = vec!["bonjour".to_string(), String::new()];
+        let ask = |l: &[String], to: &str| Ok(Translated { from: "fr".into(), lines: l.iter().map(|x| format!("{to} {x}")).collect() });
+        assert_eq!(translated(&dir, &song, "en", ask).unwrap().lines[0], "en bonjour");
+        let gone = |_: &[String], _: &str| Err("no internet".to_string());
+        assert_eq!(translated(&dir, &song, "en", gone).unwrap().lines[0], "en bonjour");
+        assert!(translated(&dir, &song, "ne", gone).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lines_saved_by_an_older_sono_are_checked_once_more() {
+        let dir = std::env::temp_dir().join(format!("sono-doubt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = song("audius:1", Some("https://x"), dir.join("cache.mp3"));
+        let old = r#"[{"lyrics":{"plain":"old","synced":[{"at":1.0,"text":"old"}],"instrumental":false,"source":"LRCLIB"},"at":1,"duration":159.0}]"#;
+        std::fs::write(dir.join(format!("{}.json", key(&t))), old).unwrap();
+        // no answer: what's here is still better than nothing
+        let l = find(&dir, &t, |_: &str, _: &str, _: &str, _: f64| Err("no answer".into())).unwrap().unwrap();
+        assert_eq!((l.plain.as_str(), l.synced.len()), ("old", 1));
+        let new = |_: &str, _: &str, _: &str, _: f64| Ok(Some(Lyrics { plain: "new".into(), synced: vec![lyrics::Line { at: 4.0, text: "new".into() }], ..Default::default() }));
+        assert_eq!(find(&dir, &t, new).unwrap().unwrap().plain, "new");
+        let l = find(&dir, &t, |_: &str, _: &str, _: &str, _: f64| Err("asked again".into())).unwrap().unwrap();
+        assert_eq!(l.plain, "new");
+        assert!(!read(&dir.join(format!("{}.json", key(&t))))[0].doubtful());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn song(id: &str, url: Option<&str>, path: PathBuf) -> QItem {

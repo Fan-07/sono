@@ -26,12 +26,16 @@ export type QItem = { id: string; path: string; title: string; artist: string; a
   song?: WebTrack };
 /** A song's words: plain, and timed lines (seconds) when known. */
 export type Lyrics = { plain: string; synced: { at: number; text: string }[]; instrumental: boolean; source: string };
+/** Lines in another language: the one they were in, and one for each line asked about ("" = nothing to say). */
+export type Translated = { from: string; lines: string[] };
 export type Repeat = "off" | "all" | "one";
 /** The sleep timer: when it stops (ms since 1970), or at the end of the song, or neither (off). */
 export type SleepView = { ends_at: number | null; end_of_song: boolean };
 
 export type Status = {
   track: QItem | null; position: number; duration: number; playing: boolean; volume: number;
+  /** `duration` was measured: until all of a song is in, it's only what its name said. */
+  exact?: boolean;
   /** Playback speed: 1 is normal, 0.1 to 10. */
   speed: number;
   shuffle: boolean; repeat: Repeat; index: number; count: number; loading: boolean; up_next: QItem[];
@@ -84,7 +88,8 @@ export const api = {
   libraryMergeAlbums: (from: string[], into: string) => invoke<Edited>("library_merge_albums", { from, into }),
   libraryUnmerge: (id: string) => invoke<Edited>("library_unmerge", { id }),
   cover: (albumId: string) => invoke<string | null>("cover", { albumId }),
-  playTracks: (ids: string[], start: number) => invoke<Status>("play_tracks", { ids, start }),
+  /** `whole`: all of them were asked for, so one that can't play is skipped. */
+  playTracks: (ids: string[], start: number, whole = false) => invoke<Status>("play_tracks", { ids, start, whole }),
   playFiles: (paths: string[]) => invoke<Status>("play_files", { paths }),
   playIndex: (index: number) => invoke<Status>("play_index", { index }),
   queueAdd: (ids: string[], next: boolean) => invoke<Status>("queue_add", { ids, next }),
@@ -103,6 +108,7 @@ export const api = {
   setVisuals: (mode: 0 | 1 | 2) => invoke<void>("set_visuals", { mode }),
   seek: (seconds: number) => invoke<void>("seek", { seconds }),
   lyricsGet: (track: QItem) => invoke<Lyrics | null>("lyrics_get", { track }),
+  lyricsTranslate: (lines: string[], to: string) => invoke<Translated>("lyrics_translate", { lines, to }),
   /** Keep playing songs that go with the last one when the queue ends. */
   setSimilar: (on: boolean) => invoke<Status>("set_similar", { on }),
   /** Leave for another kind of music, by someone else. */

@@ -68,6 +68,17 @@ condition for using it.
 `radio:<address>`: it can be played, but `sources::resolve_url` refuses it, so nothing tries to
 download something that never ends. Long things play through `long.rs`.
 
+## Artist pages and genres
+
+- **All of an artist's songs** (`catalog::artist_albums`, `artist_songs`): their best known songs
+  show first, then every album, EP and single is listed and opened for the rest. Singles whose
+  song is already listed aren't opened, and at most 160 records are (Deezer allows about nine a
+  second). On soundtracks only songs under the artist's own name count.
+- **Genres** (`genres.rs`): a genre in somebody's taste isn't searched for as a word. Its songs
+  come from playlists by Deezer's editors, or from YouTube Music playlists for Bollywood, Nepali
+  and Punjabi. In "For you" every fourth song is something else: like the artists they play most,
+  or what's popular.
+
 ## Search ranking
 
 For every search Sono asks the catalog and the free libraries at once, then:
@@ -90,6 +101,14 @@ For every search Sono asks the catalog and the free libraries at once, then:
    A longer search is often a line of the lyrics, which no title matches. So when both Deezer
    and YouTube Music put the same song first, or YouTube Music does and no title fits (or the
    search is 8 words or more), that song goes on top (`search::by_its_words`).
+   **Picked genres** (`search::Lean`): until a song or artist is typed in full, songs of the
+   genres somebody picked that start that way go first ("one l" with metal: Creed's One Last
+   Breath), and up to three are suggested. What's in a genre comes from up to 20 playlists and
+   the artists like its most listed ones (`genres::Shelf`), kept for a week in
+   `stream-cache/genres`. A known song typed in full, and a hit over a cover of it, still win.
+   **Songs that can't be played** aren't listed once that's known; a line at the end shows them.
+   Ones already on screen go together when the looking ends (`leftOut` in webapi.ts). Artist and
+   album pages keep them, greyed out.
 4. **Top result** (`search::meant`): an artist named exactly wins, and a catalog artist with
    fans beats a same-named library account (the two merge into one, wearing the real
    identity). A famous artist is also found with a typo or two ("kayne west"), run together

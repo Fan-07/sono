@@ -1,6 +1,6 @@
 // Run the interface in a plain browser with a pretend backend, for working on the UI
 // without building Rust:  npm run dev, then open http://localhost:1420/dev/mock.html
-// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen)
+// Query options: &q=kalua (a search on Discover) &history=0 &offline=1 &slow=1 ?screen=listen|library|discover|cipher|settings &tab=playlists (what Library shows) &open=p1 (a playlist) &mode=reveal|hide &theme=light|dark &empty=1 (Cipher with nothing open) &long=1 (a very long song name) &welcome=1 (the first-time screen) &name=Fawn&face=cat (a profile)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src/lib/api";
@@ -8,6 +8,7 @@ import type { CarrierInfo, CipherInfo, Found, LibraryView, Status } from "../src
 const q = new URLSearchParams(location.search);
 if (q.get("theme")) localStorage.setItem("sono.theme", q.get("theme")!);
 localStorage.setItem("sono.volume", "0.7");
+if (q.get("name")) localStorage.setItem("sono.profile", JSON.stringify({ name: q.get("name"), picture: q.get("face") ? `face:${q.get("face")}` : null }));
 if (q.get("welcome")) localStorage.setItem("sono.welcome", '{"state":"due"}');
 
 const albums = [
@@ -57,7 +58,7 @@ let sleep = { ends_at: q.get("sleep") ? Date.now() + Number(q.get("sleep")) * 60
 const status: Status = {
   // &long=1: a song with a very long name and artist, to check nothing gets cut off
   track: playing ? (q.get("long") ? { ...tracks[0], title: "Everything I Never Said Under the Northern Lights (Extended Night Drive Version)", artist: "Mira Vale, The Quiet Hours & Juno Park" } : { ...tracks[0] }) : null,
-  position: 71, duration: tracks[0].duration, playing, volume: 0.7, speed: 1, shuffle: false, repeat: "off",
+  position: 71, duration: tracks[0].duration, exact: true, playing: playing && !q.get("paused"), volume: 0.7, speed: 1, shuffle: false, repeat: "off",
   index: 0, count: 4, loading: false, up_next: tracks.slice(1, 4), similar_from: 1,
   hidden: q.get("secret") ? { copies: 2, locked: q.get("secret") === "locked" } : null,
 };
@@ -160,7 +161,7 @@ let mockHistory: any[] = q.get("history") === "0" ? [] : [
   { kind: "song", text: "Window Seat", track: webTracks[7] },
   { kind: "query", text: "ostrava live" },
 ];
-let mockRecent: any[] = [...webTracks.slice(0, 5).map((w) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: "", album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
+let mockRecent: any[] = [...webTracks.slice(0, 5).map((w, i) => ({ item: { id: w.id, path: "/c", title: w.title, artist: w.artist, album: ["Night Tram", "Salt Year", "Field Notes", "Low Tide Hours", "Slow Bloom"][i], album_id: `web:${w.id}`, duration: w.duration, url: "x", art: "x" }, plays: 2, last: 1 })),
   ...tracks.slice(0, 3).map((t) => ({ item: { ...t }, plays: 1, last: 1 }))];
 
 mockWindows("main");
@@ -188,7 +189,9 @@ mockIPC(
       case "set_volume": case "set_blend": case "seek": case "set_visuals": return null;
       // &beat=0.8: a beat twice a second, that hard
       case "set_beats": clearInterval(beat); if (a.on) beat = setInterval(() => emit("sono://beat", Number(q.get("beat") ?? 0.6)), 500); return null;
-      case "lyrics_get": if (q.get("nolyrics")) return null; return {
+      // &plain=1: words without times. &cut=20: the copy playing is that much longer than its name says
+      case "lyrics_translate": return { from: "en", lines: (a.lines as string[]).map((l) => l && (q.get("say") ?? `(${a.to}) ${[...l].reverse().join("")}`)) };
+      case "lyrics_get": if (q.get("nolyrics")) return null; if (q.get("plain")) return { plain: Array.from({ length: 40 }, (_, i) => (i % 6 === 5 ? "" : `Line ${i + 1} of a song with no times to it`)).join("\n"), synced: [], instrumental: false, source: "LRCLIB" }; return {
         plain: "", instrumental: false, source: "LRCLIB",
         synced: ["Morning light on the water", "I was waiting by the door", "Every song we never finished", "Plays a little louder now", "", "So hold the note a little longer", "Let the river take the rest", "Every song we never finished", "Is the one I love the best"]
           .map((text, i) => ({ at: 58 + i * 4, text })),
@@ -281,18 +284,42 @@ mockIPC(
         const local = library.tracks.filter((t) => hit(`${t.title} ${t.artist}`)).map((t) => t.id);
         const top = artists[0] ? { kind: "artist", ...artists[0] } : songs[0] ? { kind: "song", ...songs[0] } : local[0] ? { kind: "local", id: local[0] } : null;
         const albums = songs.length > 1 ? [{ title: "Rooftop Sessions", artist: songs[0].artist, art: "x", tracks: songs.slice(0, 3) }] : [];
-        const send = (n: number, done: boolean, delay: number) => setTimeout(() => emit("sono://search", {
+        const dead = new Set<string>();
+        const send = (n: number, done: boolean, delay: number, checked = false) => setTimeout(() => emit("sono://search", {
           seq: a.seq, query: a.query, done, offline: q.get("offline") === "1", provisional: false, pending: done ? [] : ["Internet Archive"], failed: [],
-          results: { top, tracks: songs.slice(0, n), artists, albums: done ? albums : [], local },
+          checked, results: { top: top?.kind === "song" ? { ...top, missing: dead.has(top.id) } : top, tracks: songs.slice(0, n).map((t) => ({ ...t, missing: dead.has(t.id) })), artists, albums: done ? albums : [], local },
         }), delay);
         send(Math.ceil(songs.length / 2), false, 120);
         send(songs.length, true, q.get("slow") ? 60_000 : 500);
+        // ?gone=1: some turn out to be unplayable, one after another
+        if (q.get("gone")) {
+          const odd = songs.filter((_, i) => i % 2 === 0);
+          odd.forEach((t, i) => setTimeout(() => dead.add(t.id), 900 + i * 300));
+          odd.forEach((_, i) => send(songs.length, true, 950 + i * 300));
+        }
+        send(songs.length, true, q.get("gone") ? 3200 : 600, true);
         return null;
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
-      case "web_artist": return webTracks.filter((t) => t.artist === a.name);
+      case "web_home": case "web_featuring": {
+        const who = (name: string) => ({ name, art: "x", songs: 0, plays: 0, followers: 90000, id: "deezer:" + name.length });
+        const st = [["Paper Moons", "Mira Vale", "Ostrava", "Juno Park", "Lumen"], [null, "The Quiet Hours", "Kalua", "Mira Vale", "Ostrava"], ["Everything I Never Said Under the Lights", "Juno Park", "Lumen", "Kalua", "Ostrava"], [null, "Ostrava", "Juno Park", "Lumen", "Kalua"], ["Rainy Window", "Kalua", "Mira Vale", "Lumen", "Juno Park"], [null, "Lumen", "Ostrava", "Kalua", "Mira Vale"]]
+          .map(([song, a, ...w]) => ({ song, artist: who(a!), with: w.map((x) => who(x!)) }));
+        const mixes = ["Soft mornings", "90s rock", "Indie road trip", "Rain on the roof", "Acoustic essentials", "Night shift"].map((title, i) => ({ id: "deezer:" + i, title, art: "x" }));
+        if (cmd === "web_featuring") return { stations: [{ ...st[0], song: null, artist: who(a.name) }], releases: [], mixes };
+        // &firsthome=1: nothing kept yet, so it has to be fetched
+        if (!a.fresh && q.get("firsthome")) return { stations: [], releases: [], mixes: [], old: true };
+        const blends = [["Mira Vale", "Ostrava", "Juno Park"], ["The Quiet Hours", "Lumen", "Kalua"], ["Kalua", "Mira Vale", "Lumen"], ["Ostrava", "The Quiet Hours"], ["Juno Park", "Kalua", "Ostrava"]].map((w, i) => ({ number: i + 1, artists: w.map(who) }));
+        const home = { blends, stations: st, mixes, old: false, releases: [["Glass Weather", "Mira Vale", "2026-12-18", "album"], ["Undertow", "Ostrava", "2026-12-04", "single"], ["Small Hours", "Kalua", "2026-11-20", "ep"], ["Letters Home", "Juno Park", "2026-10-30", "album"], ["Second Snow", "The Quiet Hours", "2026-10-09", "single"]].map(([title, artist, date, kind], i) => ({ title, artist, date, kind, art: "x", tracks: [], year: 2026, id: "deezer:r" + i })) };
+        return a.fresh ? new Promise((ok) => setTimeout(() => ok(home), 1500)) : home;
+      }
+      case "web_station": case "web_mix": case "web_blend": return new Promise((ok) => setTimeout(() => ok(webTracks), 400));
+      case "web_artist": return webTracks.map((t) => ({ ...t, artist: a.name }));
+      case "web_artist_albums": return ["Rooftop Sessions", "Night Tram", "Salt Year", "Slow Bloom", "Field Notes", "Paper Moons", "Low Tide Hours"].map((title, i) => ({ title, artist: a.name, art: "x", tracks: [], year: 2026 - i, kind: ["album", "album", "album", "ep", "single", "single", "single"][i], id: "deezer:" + i }));
+      case "web_artist_songs": return new Promise((r) => setTimeout(() => r([...a.have, ...a.have.map((t: any) => ({ ...t, id: t.id + "b", title: t.title + " II" }))]), 900));
       case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];
+      case "web_genres_ready": return null;
       case "web_complete": { const s = String(a.input).toLowerCase().trim(); return new Promise((r) => setTimeout(() => r([s, s + " live", s + " acoustic", s + " slowed", s + " lyrics", s + " remix"]), 80)); }
       case "web_lasting": {
         const st = ["Lofi Kathmandu", "Radio Swiss Jazz", "SomaFM Groove Salad", "BBC World Service", "Nightwave Plaza"].map((title, i) => ({ ...webTracks[0], id: "radio:" + i, source: "radio", title, artist: ["lofi · chill · Nepal", "jazz · Switzerland", "ambient · United States", "news · United Kingdom", "vaporwave"][i], album: "Live radio", duration: 0, stream: "radio:http://x", downloadable: false }));
@@ -320,6 +347,13 @@ mockIPC(
         const was = playlists.find((x) => x.id === p.id);
         if (was) p.pictures = [...new Set([was.picture, ...(was.pictures ?? [])])].filter((x) => x && x !== p.picture);
         playlists = playlists.some((x) => x.id === p.id) ? playlists.map((x) => (x.id === p.id ? p : x)) : [p, ...playlists];
+        return playlists;
+      }
+      case "songs_like": {
+        const was = playlists.find((x) => x.id === "liked") ?? { id: "liked", name: "Liked songs", icon: "❤️", picture: null, description: "", items: [], source: null, created: 9 };
+        const id = (i: any) => i.local ?? i.web?.id ?? i.title;
+        const rest = was.items.filter((i: any) => !a.songs.some((s: any) => id(s) === id(i)));
+        playlists = [...playlists.filter((x) => x.id !== "liked"), { ...was, items: a.on ? [...a.songs, ...rest] : rest }];
         return playlists;
       }
       case "playlist_delete": playlists = playlists.filter((x) => x.id !== a.id); return playlists;
@@ -356,6 +390,7 @@ mockIPC(
       }
       case "web_kept": return [];
       case "web_have": return haveIt.has(a.track.id);
+      case "web_have_these": return a.tracks.filter((t: { id: string }) => haveIt.has(t.id)).map((t: { id: string }) => t.id);
       case "web_download": case "web_keep": return new Promise((ok) => setTimeout(() => (haveIt.add(a.track.id), ok({ path: "/music/Sono/x.mp3", existed: false })), 1200));
       case "web_downloads": return { songs: ["t1", "t2"], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music" };
       case "playlist_download": {

@@ -6,6 +6,7 @@
   import { web, squareImage } from "./web.svelte";
   import { app } from "./store.svelte";
   import { webapi, otherPictures } from "./webapi";
+  import { LIKED } from "./liked";
   import Icon from "./Icon.svelte";
   import PlaylistArt from "./PlaylistArt.svelte";
 
@@ -93,7 +94,7 @@
       </div>
     </div>
     <div class="btns">
-      {#if playlist.id}
+      {#if playlist.id && playlist.id !== LIKED}
         <button type="button" class="btn tonal danger" onclick={del}><Icon name="trash" size={18} />{sureDelete ? "Click again to delete" : "Delete"}</button>
       {/if}
       <span class="grow"></span>
