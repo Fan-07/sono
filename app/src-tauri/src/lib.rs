@@ -179,6 +179,7 @@ pub fn run() {
             web::playlists_get,
             web::playlist_save,
             web::playlist_delete,
+            web::songs_like,
             web::playlist_add,
             web::playlist_play,
             web::playlist_import,

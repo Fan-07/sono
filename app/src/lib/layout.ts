@@ -67,6 +67,7 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
       { id: "next", label: "Next", icon: "next" },
       { id: "repeat", label: "Repeat", icon: "repeat" },
       { id: "volume", label: "Volume", icon: "volume" },
+      { id: "like", label: "Like", icon: "heart" },
       { id: "download", label: "Download", icon: "save" },
       { id: "sleep", label: "Sleep timer", icon: "moon" },
       { id: "lyrics", label: "Lyrics", icon: "lyrics" },
@@ -79,6 +80,7 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
     where: "Song bar",
     hint: "The small player at the bottom",
     items: [
+      { id: "mini-like", label: "Like", icon: "heart" },
       { id: "mini-prev", label: "Previous", icon: "prev" },
       { id: "mini-next", label: "Next", icon: "next" },
       { id: "mini-volume", label: "Volume", icon: "volume" },
@@ -98,6 +100,7 @@ export const BUTTONS: { where: string; hint: string; items: Button[] }[] = [
     where: "Song menu",
     hint: "The ⋯ next to a song",
     items: [
+      { id: "menu-like", label: "Like", icon: "heart" },
       { id: "menu-playlist", label: "Add to playlist", icon: "playlist-add" },
       { id: "menu-edit", label: "Rename and edit info", icon: "edit" },
       { id: "menu-merge", label: "Merge albums", icon: "merge" },

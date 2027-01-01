@@ -67,6 +67,7 @@
 {#if web.menu}
   {@const tracks = web.menu?.tracks ?? []}
   {@const local = web.menu?.local ?? []}
+  {@const likeable = web.likeable(local, tracks)}
   {@const one = tracks.length === 1 && !local.length ? tracks[0] : null}
   {@const oneFile = local.length === 1 && !tracks.length ? app.library.tracks.find((t) => t.id === local[0])?.path : null}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -82,6 +83,10 @@
     {:else if local.length}
       <button role="menuitem" onclick={() => then(() => app.enqueue(local, true))}><Icon name="play-next" size={20} />Play next</button>
       <button role="menuitem" onclick={() => then(() => app.enqueue(local, false))}><Icon name="queue" size={20} />Add to queue</button>
+    {/if}
+    {#if skin.has("menu-like") && likeable.length}
+      {@const all = likeable.every((s) => web.isLiked(s))}
+      <button role="menuitem" onclick={() => { web.like(likeable, !all); close(); }}><Icon name={all ? "heart-full" : "heart"} size={20} />{all ? "Remove from Liked songs" : likeable.length === 1 ? "Like" : `Like ${likeable.length} songs`}</button>
     {/if}
     {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => then(() => (web.picker = { localIds: local, tracks }))}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if one}

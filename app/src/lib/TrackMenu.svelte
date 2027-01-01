@@ -73,6 +73,7 @@
 
 {#if app.menu}
   {@const ids = app.menu?.ids ?? []}
+  {@const likeable = web.likeable(ids, [])}
   {@const album = app.menu?.album ? app.library.albums.find((a) => a.id === app.menu?.album) : undefined}
   {@const merged = album && [...(app.library.merges ?? [])].reverse().find((m) => m.tracks.some((t) => album.tracks.includes(t)))}
   {@const oneFile = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.path : null}
@@ -81,6 +82,10 @@
   <div class="menu" out:leave={{ sheet: narrow.on }} role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
     <button role="menuitem" onclick={() => app.enqueue(ids, true)}><Icon name="play-next" size={20} />Play next</button>
     <button role="menuitem" onclick={() => app.enqueue(ids, false)}><Icon name="queue" size={20} />Add to queue</button>
+    {#if skin.has("menu-like") && likeable.length}
+      {@const all = likeable.every((s) => web.isLiked(s))}
+      <button role="menuitem" onclick={() => { web.like(likeable, !all); close(); }}><Icon name={all ? "heart-full" : "heart"} size={20} />{all ? "Remove from Liked songs" : likeable.length === 1 ? "Like" : `Like ${likeable.length} songs`}</button>
+    {/if}
     {#if skin.has("menu-playlist")}<button role="menuitem" onclick={() => { web.init(); web.picker = { localIds: ids, tracks: [] }; close(); }}><Icon name="playlist-add" size={20} />Add to playlist…</button>{/if}
     {#if skin.has("menu-edit") && album}
       <button role="menuitem" onclick={() => { dialogs.rename = { kind: "album", album: album.id }; close(); }}><Icon name="edit" size={20} />Rename album</button>

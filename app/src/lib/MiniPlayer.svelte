@@ -13,6 +13,7 @@
   import { skin } from "./skin.svelte";
   import { narrow } from "./narrow.svelte";
   import { css, tint } from "./tint.svelte";
+  import LikeButton from "./LikeButton.svelte";
   import PlayIcon from "./PlayIcon.svelte";
 
   // Spotify's song bar on a phone is just the song and play; a swipe does the skipping
@@ -71,6 +72,8 @@
       </span>
     </button>
     <div class="ctl">
+      <!-- (a narrow bar needs the room for the song's name) -->
+      {#if skin.has("mini-like") && (bare || !narrow.on)}<LikeButton {t} size={bare ? 24 : 20} />{/if}
       {#if skin.has("mini-prev") && !bare}<button class="icon-btn" onclick={() => app.skip(-1)} aria-label="Previous"><Icon name="prev" size={20} /></button>{/if}
       <button class="play" onclick={() => app.apply(api.toggle())} aria-label={app.status.playing ? "Pause" : "Play"}>
         <PlayIcon playing={app.status.playing} loading={app.status.loading} size={bare ? 28 : 20} />
