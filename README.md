@@ -193,9 +193,11 @@ curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/uninstall.sh | sh
 
 It asks once, then removes the app, the `sono` command, and Sono's settings and cache. It never touches your music. Put `-s -- --keep-data` after `sh` to keep your settings for later.
 
-**Windows:** Settings → Apps → Sono → Uninstall, and tick "Delete the application data".
+**Windows:** Settings → Apps → Sono → Uninstall, and tick "Delete the application data". The songs in your Music folder stay.
 
-**Android:** press and hold Sono's icon → **Uninstall**. Songs you added or downloaded inside Sono go with it.
+**Android:** press and hold Sono's icon → **Uninstall**. Tick **Keep app data** if you might come back: your songs, downloads and playlists are then still there when you install Sono again. Without the tick they go with it.
+
+Installed Sono again? Songs still in `Music/Sono` are back in your library, marked as downloaded.
 
 ### How much space it takes
 

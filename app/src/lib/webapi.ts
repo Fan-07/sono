@@ -102,7 +102,7 @@ export const webapi = {
   keysGet: () => invoke<Keys>("web_keys_get"),
   keysSet: (keys: Keys) => invoke<void>("web_keys_set", { keys }),
   open: (url: string) => invoke<void>("web_open", { url }),
-  play: (tracks: WebTrack[], start: number) => invoke<Status>("web_play", { tracks, start }),
+  play: (tracks: WebTrack[], start: number, whole = false) => invoke<Status>("web_play", { tracks, start, whole }),
   queue: (tracks: WebTrack[], next: boolean) => invoke<Status>("web_queue", { tracks, next }),
   download: (track: WebTrack) => invoke<{ path: string; existed: boolean }>("web_download", { track }),
   /** Fetch a song into the cache for Cipher (no download to the library); its path comes back. */
@@ -144,7 +144,7 @@ export const webapi = {
   save: (playlist: Playlist) => invoke<Playlist[]>("playlist_save", { playlist }),
   remove: (id: string) => invoke<Playlist[]>("playlist_delete", { id }),
   add: (id: string, localIds: string[], tracks: WebTrack[]) => invoke<Playlist[]>("playlist_add", { id, localIds, tracks }),
-  playPlaylist: (id: string, start: number) => invoke<Status>("playlist_play", { id, start }),
+  playPlaylist: (id: string, start: number, whole = false) => invoke<Status>("playlist_play", { id, start, whole }),
   import: (input: string) => invoke<Playlist[]>("playlist_import", { input }),
   /** Whether to use the other release found for a missing song (`PItem.maybe`). */
   answer: (id: string, title: string, artist: string, yes: boolean) => invoke<Playlist[]>("playlist_answer", { id, title, artist, yes }),
@@ -164,6 +164,8 @@ export const webapi = {
   kept: () => invoke<string[]>("web_kept"),
   /** Whether an online song is on this device for good (downloaded, kept, or yours already). */
   have: (track: WebTrack) => invoke<boolean>("web_have", { track }),
+  /** The same for many songs: the ids of the ones that are here. */
+  haveThese: (tracks: WebTrack[]) => invoke<string[]>("web_have_these", { tracks }),
   downloads: () => invoke<DownloadsView>("web_downloads"),
   /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */
   downloadAll: (tracks: WebTrack[]) => invoke<string>("web_download_all", { tracks }),

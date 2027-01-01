@@ -62,7 +62,7 @@ All of this is in **Themes**, and it happens the moment you tap it.
 
 ## Downloads, media keys and Macs
 
-Downloads land in `Music/Sono` and appear in **Library → Downloads** (separated by Songs, Albums, and Playlists) so you can play them offline or build your own offline playlists.
+Downloads land in `Music/Sono` and appear in **Library → Downloads** (separated by Songs, Albums, and Playlists) so you can play them offline or build your own offline playlists. They stay in that folder when you uninstall Sono, and a new install picks them up again by itself. (On Android they live inside the app: see [docs/phone.md](phone.md).)
 
 Media keys work, and Sono shows up in your system's media controls (GNOME, KDE, waybar, `playerctl`, the Windows volume flyout, the Mac's Now Playing in Control Center and the menu bar, and AirPods taps). Close it and it reopens on the same song, same spot, paused.
 

@@ -212,11 +212,13 @@ class Search {
   }
 
   /** Play an online song from the results; it goes into recent searches.
-   *  `whole`: the list plays on in its order (an album, an artist's songs, Play all). */
-  playSong(list: WebTrack[], i: number, whole = false) {
+   *  `whole`: the list plays on in its order (an album, an artist's songs, Play all).
+   *  `any`: the list was asked for, not song `i`: one that can't play is skipped. */
+  playSong(list: WebTrack[], i: number, whole = false, any = false) {
     const t = list[i];
     if (t) this.remember({ kind: "song", text: t.title, track: t });
-    app.apply(webapi.play(...(whole ? ([list, i] as [WebTrack[], number]) : this.alone(list, i))));
+    const [songs, at] = whole ? [list, i] : this.alone(list, i);
+    app.apply(webapi.play(songs, at, any));
   }
 
   /** Play one of your own songs from the results. */

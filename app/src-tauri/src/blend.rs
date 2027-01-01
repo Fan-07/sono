@@ -139,6 +139,7 @@ impl Blender {
 /// The next song is playing: move the queue on to it, like `state::start` does.
 fn took_over(app: &AppHandle, p: &Pair) {
     let st = app.state::<AppState>();
+    *st.loaded.lock().unwrap() = Some(p.next.clone());
     let item = st.starts.if_current(p.ticket, || {
         let mut q = st.queue.lock().unwrap();
         if let Some(at) = place(&q, p) {

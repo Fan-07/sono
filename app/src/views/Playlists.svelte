@@ -125,13 +125,14 @@
     return { id: "", name: "", icon: "🎵", picture: null, description: "", items: [], source: null, created: 0 };
   }
 
-  function play(start: number) {
-    if (open) app.apply(webapi.playPlaylist(open.id, start));
+  /** `any`: the playlist was asked for, not song `start`: one that can't play is skipped. */
+  function play(start: number, any = false) {
+    if (open) app.apply(webapi.playPlaylist(open.id, start, any));
   }
   async function shuffle() {
     if (!open) return;
     await api.setShuffle(true);
-    play(Math.floor(Math.random() * open.items.length));
+    play(Math.floor(Math.random() * open.items.length), true);
   }
 
   function rowId(i: PItem) {
@@ -225,7 +226,7 @@
           {#if open.repeats}<div class="note">{open.repeats === 1 ? "1 repeated song was" : `${open.repeats} repeated songs were`} left out.</div>{/if}
           {#if open.note}<div class="note">{open.note}</div>{/if}
           <div class="pbtns">
-            <button class="btn" onclick={() => play(0)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
+            <button class="btn" onclick={() => play(0, true)} disabled={!stats.playable}><Icon name="play" size={18} />Play</button>
             <button class="btn tonal" onclick={shuffle} disabled={!stats.playable}><Icon name="shuffle" size={18} />Shuffle</button>
             <button class="btn tonal" onclick={() => (editing = open)}><Icon name="edit" size={18} />Edit</button>
             {#if stats.online && (open.offline || !net.offlineMode)}

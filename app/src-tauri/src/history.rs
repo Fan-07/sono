@@ -312,7 +312,7 @@ pub async fn recent_play(app: AppHandle, ids: Vec<String>, start: usize) -> Res<
         return Err(fail("nothing to play"));
     }
     let start = start.min(items.len() - 1);
-    crate::commands::replace_queue(app, items, start).await
+    crate::commands::replace_queue(app, items, start, false).await
 }
 
 #[cfg(test)]

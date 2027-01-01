@@ -358,6 +358,7 @@ mockIPC(
       }
       case "web_kept": return [];
       case "web_have": return haveIt.has(a.track.id);
+      case "web_have_these": return a.tracks.filter((t: { id: string }) => haveIt.has(t.id)).map((t: { id: string }) => t.id);
       case "web_download": case "web_keep": return new Promise((ok) => setTimeout(() => (haveIt.add(a.track.id), ok({ path: "/music/Sono/x.mp3", existed: false })), 1200));
       case "web_downloads": return { songs: ["t1", "t2"], albums: [], playlists: playlists.filter((x) => x.offline).map((x) => x.id), music_dir: "/music" };
       case "playlist_download": {
