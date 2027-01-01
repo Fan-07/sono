@@ -23,7 +23,7 @@
   import { tick, untrack } from "svelte";
 
   /** What the results page shows before a search has answered (a page can be open by then). */
-  const NOTHING = { seq: 0, query: "", results: { top: null, tracks: [], artists: [], albums: [], local: [] }, pending: [], failed: [], done: true, offline: false, provisional: false };
+  const NOTHING = { seq: 0, query: "", results: { top: null, tracks: [], artists: [], albums: [], local: [] }, pending: [], failed: [], done: true, offline: false, provisional: false, checked: false };
 
   let editingTaste = $state(false);
   let tasteDraft = $state(web.taste);

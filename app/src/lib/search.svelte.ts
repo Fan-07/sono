@@ -9,7 +9,9 @@ import { skin } from "./skin.svelte";
 import { leavePlayer } from "./zoom";
 import { firstOf } from "./artists";
 import { Picking } from "./selection.svelte";
-import { webapi, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Blend, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
+import { web } from "./web.svelte";
+import { tick } from "svelte";
+import { webapi, leftOut, searchDelay, mergeAlbums, worthSuggesting, type Extras, type Lasting, type ListedSong, type Blend, type Mix, type Station, type Home, type PlaylistHit, type ArtistHit, type AlbumHit, type AlbumSongs, type Played, type SearchEntry, type SearchUpdate, type Sources, type WebTrack } from "./webapi";
 
 export type Filter = "all" | "songs" | "artists" | "albums" | "playlists" | "moods" | "mixes" | "radio" | "yours";
 /** A page opened from the results: an artist's songs, an album's or a playlist's. */
@@ -29,6 +31,12 @@ class Search {
   suggestions = $state<string[]>([]);
   private suggestSeq = 0;
   private suggestTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Songs of this search that can't be played, and aren't listed. */
+  out = $state<Set<string>>(new Set());
+  /** List them too. */
+  showAll = $state(false);
+  private seen = new Set<string>();
+  private outFor = "";
   filter = $state<Filter>("all");
   page = $state<Page | null>(null);
   /** Songs being picked in the results. */
@@ -53,12 +61,46 @@ class Search {
       // a similar earlier search's songs only fill an empty screen; they never replace
       // real answers already showing
       if (e.payload.provisional && this.update?.query === e.payload.query && !this.update.provisional) return;
-      this.update = e.payload;
+      this.show(e.payload);
     }).catch(() => {});
     await listen("sono://played", () => this.loadRecent()).catch(() => {});
     this.history = (await app.run(webapi.history())) ?? [];
     this.loadRecent();
+    webapi.genresReady(web.tasteWords).catch(() => {});
     if (this.query.trim()) this.run(false);
+  }
+
+  /** The songs to list: those that can be played, unless the others were asked for. */
+  get tracks(): WebTrack[] {
+    const all = this.update?.results.tracks ?? [];
+    return this.showAll || !this.out.size ? all : all.filter((t) => !this.out.has(t.id));
+  }
+
+  private show(u: SearchUpdate) {
+    if (u.query !== this.outFor) {
+      this.outFor = u.query;
+      this.showAll = false;
+      this.out = this.seen = new Set();
+    }
+    const dead = new Set(u.results.tracks.filter((t) => t.missing).map((t) => t.id));
+    const rows = new Map<string, number>();
+    for (const r of document.querySelectorAll<HTMLElement>(".results [data-song]")) {
+      // (a song can be listed twice: the higher one counts)
+      if (!rows.has(r.dataset.song!)) rows.set(r.dataset.song!, r.getBoundingClientRect().top);
+    }
+    const now = leftOut(u.results.tracks.map((t) => t.id), (id) => dead.has(id), { out: this.out, seen: this.seen }, u.checked, (id) => (rows.get(id) ?? Infinity) > innerHeight);
+    // what's being looked at stays where it is when rows above it go
+    const kept = [...rows].find(([id, top]) => top >= 0 && top < innerHeight && !now.out.has(id));
+    const going = !this.showAll && [...now.out].some((id) => !this.out.has(id) && (rows.get(id) ?? 0) < 0);
+    this.out = now.out;
+    this.seen = now.seen;
+    this.update = u;
+    if (kept && going) tick().then(() => {
+      const row = document.querySelector<HTMLElement>(`.results [data-song="${CSS.escape(kept[0])}"]`);
+      let box = row?.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      if (row && box) box.scrollTop += row.getBoundingClientRect().top - kept[1];
+    });
   }
 
   async loadRecent() {
@@ -85,9 +127,9 @@ class Search {
     const seq = ++this.suggestSeq;
     const typed = q.trim().toLowerCase();
     this.suggestions = this.suggestions.filter((s) => typed && s !== typed && s.startsWith(typed));
-    if (typed.length < 2 || sources?.ytm === false || !net.online || net.offlineMode) return;
+    if (typed.length < 2 || !net.online || net.offlineMode) return;
     this.suggestTimer = setTimeout(async () => {
-      const found = await webapi.complete(q.trim()).catch(() => null);
+      const found = await webapi.complete(q.trim(), web.tasteWords, sources?.ytm === false).catch(() => null);
       if (found && seq === this.suggestSeq) this.suggestions = worthSuggesting(q, found);
     }, 120);
   }
@@ -152,7 +194,7 @@ class Search {
     if (!q) return;
     const seq = ++this.seq;
     this.lastSources = sources;
-    app.run(webapi.searchLive(seq, q, sources, typing));
+    app.run(webapi.searchLive(seq, q, sources, typing, web.tasteWords));
     this.extrasLeft = 0;
     const also = <T>(asking: Promise<T>, show: (x: T) => void) => {
       this.extrasLeft++;

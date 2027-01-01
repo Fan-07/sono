@@ -156,6 +156,7 @@ pub fn run() {
             web::web_album,
             web::web_albums,
             web::web_complete,
+            web::web_genres_ready,
             web::web_extras,
             web::web_lasting,
             youtube::youtube_page,

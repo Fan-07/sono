@@ -284,12 +284,20 @@ mockIPC(
         const local = library.tracks.filter((t) => hit(`${t.title} ${t.artist}`)).map((t) => t.id);
         const top = artists[0] ? { kind: "artist", ...artists[0] } : songs[0] ? { kind: "song", ...songs[0] } : local[0] ? { kind: "local", id: local[0] } : null;
         const albums = songs.length > 1 ? [{ title: "Rooftop Sessions", artist: songs[0].artist, art: "x", tracks: songs.slice(0, 3) }] : [];
-        const send = (n: number, done: boolean, delay: number) => setTimeout(() => emit("sono://search", {
+        const dead = new Set<string>();
+        const send = (n: number, done: boolean, delay: number, checked = false) => setTimeout(() => emit("sono://search", {
           seq: a.seq, query: a.query, done, offline: q.get("offline") === "1", provisional: false, pending: done ? [] : ["Internet Archive"], failed: [],
-          results: { top, tracks: songs.slice(0, n), artists, albums: done ? albums : [], local },
+          checked, results: { top: top?.kind === "song" ? { ...top, missing: dead.has(top.id) } : top, tracks: songs.slice(0, n).map((t) => ({ ...t, missing: dead.has(t.id) })), artists, albums: done ? albums : [], local },
         }), delay);
         send(Math.ceil(songs.length / 2), false, 120);
         send(songs.length, true, q.get("slow") ? 60_000 : 500);
+        // ?gone=1: some turn out to be unplayable, one after another
+        if (q.get("gone")) {
+          const odd = songs.filter((_, i) => i % 2 === 0);
+          odd.forEach((t, i) => setTimeout(() => dead.add(t.id), 900 + i * 300));
+          odd.forEach((_, i) => send(songs.length, true, 950 + i * 300));
+        }
+        send(songs.length, true, q.get("gone") ? 3200 : 600, true);
         return null;
       }
       case "web_top_artists": return ["Arijit Singh", "Creed", "Kanye West", "Taylor Swift", "Tyler, The Creator", "Billie Eilish", "Nameless"].map((name) => ({ name, art: null, songs: 0, plays: 0, followers: null, id: null, verified: true }));
@@ -311,6 +319,7 @@ mockIPC(
       case "web_artist_songs": return new Promise((r) => setTimeout(() => r([...a.have, ...a.have.map((t: any) => ({ ...t, id: t.id + "b", title: t.title + " II" }))]), 900));
       case "web_album": if (q.get("noalbum")) throw "offline"; return new Promise((r) => setTimeout(() => r({ tracks: [...webTracks.filter((t) => !a.tracks.some((x: any) => x.id === t.id)).slice(0, 2), ...a.tracks], from: [["Deezer", "https://www.deezer.com"], ["MusicBrainz", null], ["Discogs", "https://www.discogs.com"]] }), a.quick ? 0 : 1200));
       case "web_albums": return [{ title: "Rooftop Sessions", artist: "Kalua", art: "x", tracks: [], count: 5, year: 2021, id: "deezer:1" }, { title: "Night Tram", artist: "Ostrava", art: "x", tracks: [], count: 12, year: 2019, id: "deezer:2" }];
+      case "web_genres_ready": return null;
       case "web_complete": { const s = String(a.input).toLowerCase().trim(); return new Promise((r) => setTimeout(() => r([s, s + " live", s + " acoustic", s + " slowed", s + " lyrics", s + " remix"]), 80)); }
       case "web_lasting": {
         const st = ["Lofi Kathmandu", "Radio Swiss Jazz", "SomaFM Groove Salad", "BBC World Service", "Nightwave Plaza"].map((title, i) => ({ ...webTracks[0], id: "radio:" + i, source: "radio", title, artist: ["lofi · chill · Nepal", "jazz · Switzerland", "ambient · United States", "news · United Kingdom", "vaporwave"][i], album: "Live radio", duration: 0, stream: "radio:http://x", downloadable: false }));

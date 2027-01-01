@@ -113,7 +113,20 @@ describe("a playlist's old pictures", () => {
   });
 });
 
-import { worthSuggesting } from "./webapi";
+import { leftOut, worthSuggesting } from "./webapi";
+describe("songs that can't be played", () => {
+  const none = { out: new Set<string>(), seen: new Set<string>() };
+  const go = (dead: string, was: { out: Set<string>; seen: Set<string> }, checked = false, below = "") => leftOut([..."abcd"], (id) => dead.includes(id), was, checked, (id) => below.includes(id));
+  it("aren't listed when that's known from the start", () => expect([...go("bd", none).out]).toEqual(["b", "d"]));
+  it("go from the list all at once when the looking ends", () => {
+    const first = go("", none);
+    const during = go("bd", first, false, "d");
+    expect([...during.out]).toEqual(["d"]); // further down than the screen: nobody sees it go
+    expect([...go("bd", during, true).out]).toEqual(["b", "d"]);
+  });
+  it("come back once a copy turns up", () => expect(go("", go("b", none)).out.size).toBe(0));
+});
+
 describe("suggestions", () => {
   it("leaves out what's typed already and repeats", () => {
     expect(worthSuggesting("Blinding Lights", ["blinding lights", "blinding lights live", "Blinding Lights Live!", "blinding light"])).toEqual(["blinding lights live", "blinding light"]);

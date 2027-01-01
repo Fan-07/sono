@@ -101,6 +101,14 @@ For every search Sono asks the catalog and the free libraries at once, then:
    A longer search is often a line of the lyrics, which no title matches. So when both Deezer
    and YouTube Music put the same song first, or YouTube Music does and no title fits (or the
    search is 8 words or more), that song goes on top (`search::by_its_words`).
+   **Picked genres** (`search::Lean`): until a song or artist is typed in full, songs of the
+   genres somebody picked that start that way go first ("one l" with metal: Creed's One Last
+   Breath), and up to three are suggested. What's in a genre comes from up to 20 playlists and
+   the artists like its most listed ones (`genres::Shelf`), kept for a week in
+   `stream-cache/genres`. A known song typed in full, and a hit over a cover of it, still win.
+   **Songs that can't be played** aren't listed once that's known; a line at the end shows them.
+   Ones already on screen go together when the looking ends (`leftOut` in webapi.ts). Artist and
+   album pages keep them, greyed out.
 4. **Top result** (`search::meant`): an artist named exactly wins, and a catalog artist with
    fans beats a same-named library account (the two merge into one, wearing the real
    identity). A famous artist is also found with a typo or two ("kayne west"), run together
