@@ -98,6 +98,9 @@
   <div class="head"><h2>{madeFor(profile.name)}</h2></div>
   <div class="shelf" role="status" aria-label="Picking songs for you">{#each Array(6) as _, i (i)}<div class="ghost"></div>{/each}</div>
 {/if}
+{#if !start.loading && !h && !liked.length && !picks.length}
+  <div class="empty" role="status">Discover picks haven’t loaded yet. Try again in a moment.</div>
+{/if}
 
 <style>
   .chips { display: flex; gap: 8px; margin: 0 6px 16px; overflow-x: auto; scrollbar-width: none; }
@@ -115,6 +118,7 @@
   .shelf { display: flex; gap: 4px; overflow-x: auto; padding: 0 0 8px; margin: 0 -2px 18px; scrollbar-width: thin; }
   .grid { --tile: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 8px 4px; margin: 0 -2px 22px; }
   .ghost { flex: none; width: 148px; aspect-ratio: 1; margin: 8px 8px 52px; border-radius: var(--r-m); background: var(--surface-2); }
+  .empty { padding: 24px 10px; color: var(--ink-2); }
   @media (max-width: 700px) {
     .picks { grid-template-columns: 1fr 1fr; gap: 8px; }
     .pick { gap: 10px; font-size: 13px; }
