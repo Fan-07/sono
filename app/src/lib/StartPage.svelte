@@ -5,7 +5,7 @@
   import { web } from "./web.svelte";
   import { search } from "./search.svelte";
   import { start } from "./home.svelte";
-  import { asSong, cameOut, company, quickPicks, type QuickPick } from "./home";
+  import { asSong, cameOut, onIt, quickPicks, type QuickPick } from "./home";
   import { albumArtId, artistArtId, mixArtId, type ArtistHit } from "./webapi";
   import Cover from "./Cover.svelte";
   import PlaylistArt from "./PlaylistArt.svelte";
@@ -48,7 +48,7 @@
       <button class="pick" onclick={() => open(p)}>
         {#if p.kind === "playlist"}<PlaylistArt playlist={p.playlist} size="56px" radius="0" />
         {:else}<Cover id={p.kind === "artist" ? artistArtId(p) : p.cover} name={p.name} size="56px" radius="0" />{/if}
-        <span class="pn">{p.name}</span>
+        <span class="pt"><span class="pn">{p.name}</span><span class="pk">{p.kind === "album" ? `Album, ${p.artist}` : p.kind === "artist" ? "Artist" : "Playlist"}</span></span>
       </button>
     {/each}
   </div>
@@ -63,7 +63,7 @@
     <div class={part ? "grid" : "shelf"}>
       {#if id === "stations"}
         {#each h.stations as s (s.artist.name)}
-          <Tile title={s.song ? `${s.song} by ${s.artist.name}` : s.artist.name} sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
+          <Tile title={s.song ?? s.artist.name} sub={onIt(s)} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
         {/each}
       {:else if id === "releases"}
         {#each h.releases as r (r.id ?? r.title + r.artist)}
@@ -89,7 +89,9 @@
   .pick { display: flex; align-items: center; gap: 12px; min-width: 0; padding-right: 12px; overflow: hidden; border-radius: 16px; background: var(--surface-2); text-align: left; transition: transform var(--spring-time) var(--spring); }
   .pick:active { transform: scale(0.97); transition-duration: 90ms; }
   @media (hover: hover) { .pick:hover { background: var(--surface-3); } }
-  .pn { font-weight: 600; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .pn { font-weight: 600; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; line-clamp: 1; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .pt { min-width: 0; }
+  .pk { display: block; color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 6px 4px; min-height: 40px; }
   h2 { margin: 0; font-size: 18px; font-weight: 600; }
   .shelf { display: flex; gap: 4px; overflow-x: auto; padding: 0 0 8px; margin: 0 -2px 18px; scrollbar-width: thin; }

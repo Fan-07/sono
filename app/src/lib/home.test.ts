@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cameOut, company, moodsFor, quickPicks, together } from "./home";
-import type { AlbumHit, Played, Playlist, Release, WebTrack } from "./webapi";
+import { cameOut, company, onIt, moodsFor, quickPicks, together } from "./home";
+import type { AlbumHit, Played, Playlist, Release, Station, WebTrack } from "./webapi";
 
 const played = (title: string, artist: string, album: string, plays: number, album_id = "web:x"): Played => ({ item: { id: title, path: "/" + title, title, artist, album, album_id, duration: 1 }, plays, last: 1 });
 const list = (id: string, ids: string[], created = 1) => ({ id, name: id, created, items: ids.map((local) => ({ local, web: null })) }) as unknown as Playlist;
@@ -9,6 +9,9 @@ describe("quickPicks", () => {
   it("takes turns between playlists, albums and artists", () => {
     const got = quickPicks([played("a", "Weezer", "Pinkerton", 5), played("b", "Weezer", "Pinkerton", 3), played("c", "Blur, Gorillaz", "13", 9), played("d", "Unknown artist", "", 50)], [list("empty", []), list("Rain", ["/a"]), list("New", ["/z"], 9)], []);
     expect(got.map((p) => p.name)).toEqual(["Rain", "Pinkerton", "Blur", "New", "Weezer"]);
+  });
+  it("puts liked songs first", () => {
+    expect(quickPicks([played("a", "Blur", "", 9)], [list("Rain", ["/a"]), list("liked", ["/b"])], [])[0].name).toBe("liked");
   });
   it("uses your own album when you have it, and stops at the most", () => {
     const own = { id: "al1", title: "Pinkerton", artist: "Weezer", year: null, tracks: [], duration: 0 };
@@ -36,6 +39,9 @@ it("mixes an artist's albums in between their songs", () => {
 it("says things in words", () => {
   expect(company(["The Killers", "Blur", "Foo Fighters"])).toBe("With The Killers, Blur and Foo Fighters");
   expect(company([])).toBe("");
+  const on = { artist: { name: "Weezer" }, with: [{ name: "Blur" }] };
+  expect(onIt({ ...on, song: "Holiday" } as Station)).toBe("Weezer, with Blur");
+  expect(onIt({ ...on, song: null } as Station)).toBe("With Blur");
   expect(cameOut({ kind: "single", date: "2026-08-21" } as Release, "en-GB")).toBe("Single, 21 Aug");
   expect(cameOut({ kind: "album", date: "?" } as Release)).toBe("Album");
 });

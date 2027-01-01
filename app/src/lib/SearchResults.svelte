@@ -13,7 +13,7 @@
   import { closeOnBack } from "./back.svelte";
   import SelectBar from "./SelectBar.svelte";
 
-  import { moodsFor, company, together } from "./home";
+  import { moodsFor, onIt, together } from "./home";
   import type { Mood } from "./moods";
   import StationArt from "./StationArt.svelte";
   import Tile from "./Tile.svelte";
@@ -140,7 +140,7 @@
         <div>
           <p class="kicker">{st ? "Station" : "Playlist"}</p>
           <h2 class="big">{st ? st.song ?? st.artist.name : mixName(p.of)}</h2>
-          <p class="muted">{st ? company(st.with.map((a) => a.name)) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
+          <p class="muted">{st ? onIt(st) : p.tracks?.length ? `${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}` : ""}</p>
           {#if p.tracks?.length}
             <button class="btn" onclick={() => web.play(p.tracks!, 0, true)}><Icon name="play" size={18} />Play</button>
             {#if st}<button class="btn tonal" onclick={() => search.openMix(p.of)}><Icon name="refresh" size={18} />Other songs</button>{/if}
@@ -264,7 +264,7 @@
         <h3>Featuring {star.name}</h3>
         <div class="shelf tiles">
           {#each featured.stations as s (s.artist.name)}
-            <Tile title="{s.artist.name} station" sub={company(s.with.map((a) => a.name))} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
+            <Tile title="{s.artist.name} station" sub={onIt(s)} busy={search.fetching === s} onopen={() => search.openMix(s)} onplay={() => search.playMix(s)} high><StationArt {s} /></Tile>
           {/each}
           {#each featured.mixes as m (m.id)}{@render mixTile(m)}{/each}
         </div>

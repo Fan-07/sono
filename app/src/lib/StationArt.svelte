@@ -7,7 +7,7 @@
   let { s }: { s: Station } = $props();
   const name = $derived(s.song ?? s.artist.name);
   /** As big as fits on one line, within reason. */
-  const big = $derived(Math.max(8, Math.min(11.5, 84 / (0.62 * name.length))));
+  const big = $derived(Math.max(8, Math.min(11.5, 82 / (0.67 * name.length))));
   const sides = $derived(s.with.slice(0, 2));
 </script>
 

@@ -1,6 +1,6 @@
 // What Discover's start page works out by itself: the quick picks at the top, which moods a
 // search is about, and the one list of songs and albums for a search that means an artist.
-import { squashName, type AlbumHit, type Home, type Played, type Playlist, type QItem, type Source, type Release, type WebTrack } from "./webapi";
+import { squashName, type AlbumHit, type Home, type Played, type Playlist, type QItem, type Source, type Station, type Release, type WebTrack } from "./webapi";
 import type { Album } from "./api";
 import { artistNames } from "./artists";
 import { GENRES } from "./genres";
@@ -39,7 +39,8 @@ export function quickPicks(played: Played[], playlists: Playlist[], albums: Albu
   const by = (a: QuickPick, b: QuickPick) => b.plays - a.plays;
   const lists = playlists.filter((p) => p.items.length)
     .map((p): QuickPick => ({ kind: "playlist", key: "playlist:" + p.id, name: p.name, playlist: p, plays: p.items.reduce((n, i) => n + (times.get(i.local ?? i.web?.id ?? "") ?? 0), 0) }))
-    .sort((a, b) => by(a, b) || (b as { playlist: Playlist }).playlist.created - (a as { playlist: Playlist }).playlist.created);
+    // (Liked songs comes first)
+    .sort((a, b) => +(b.key === "playlist:liked") - +(a.key === "playlist:liked") || by(a, b) || (b as { playlist: Playlist }).playlist.created - (a as { playlist: Playlist }).playlist.created);
   // (one song of an album is the song you like, not the album)
   const kinds: QuickPick[][] = [lists, [...records.values()].filter((r) => r.songs > 1).map(({ songs: _, ...r }) => r).sort(by), [...artists.values()].sort(by)];
   const out: QuickPick[] = [];
@@ -89,6 +90,12 @@ export function cameOut(r: Release, locale?: string): string {
 export function company(names: string[]): string {
   if (!names.length) return "";
   return "With " + (names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
+}
+
+/** Who's on a station: "Weezer, with The Killers and Blur" when it starts from a song. */
+export function onIt(s: Station): string {
+  const others = company(s.with.map((a) => a.name));
+  return s.song ? `${s.artist.name}, w${others.slice(1)}` : others;
 }
 
 /** Whether there's anything on it at all. */
