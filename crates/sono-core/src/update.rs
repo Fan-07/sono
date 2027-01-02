@@ -9,7 +9,7 @@ use std::process::Command;
 
 pub const REPO_URL: &str = "https://github.com/fa-wn/sono";
 /// The installer script; running it again updates Sono in place.
-pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/Fan-07/sono/main/install.sh";
+pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/fa-wn/sono/main/install.sh";
 /// What a person types to update on Linux and macOS.
 pub const UPDATE_COMMAND: &str = "sono update";
 /// This build's version.
