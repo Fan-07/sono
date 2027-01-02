@@ -275,12 +275,12 @@ fn stream_cache(app: &AppHandle) -> Option<PathBuf> {
 }
 
 #[cfg(mobile)]
-fn own_music(app: &AppHandle) -> PathBuf {
+pub(crate) fn own_music(app: &AppHandle) -> PathBuf {
     music_dir(app)
 }
 
 #[cfg(desktop)]
-fn own_music(app: &AppHandle) -> PathBuf {
+pub(crate) fn own_music(app: &AppHandle) -> PathBuf {
     use tauri::Manager as _;
     // desktops: only what Discover downloaded counts as Sono's own
     app.path().audio_dir().unwrap_or_default().join("Sono")
@@ -310,16 +310,11 @@ pub async fn storage_clear_cache(app: AppHandle) -> Result<Storage, Fail> {
     storage_info(app).await
 }
 
-/// Delete a song Sono keeps itself (added from the phone, or downloaded) and drop it from the
-/// library. Refuses anything outside Sono's own Music folder: your other files are never touched.
+/// The folder whose songs are Sono's own: downloaded, or (on phones) added from the phone.
+/// Those are the only ones that can be deleted (see `web::songs_delete`).
 #[tauri::command]
-pub async fn library_delete_own(app: AppHandle, path: PathBuf) -> Result<crate::commands::LibraryView, Fail> {
-    let own = own_music(&app);
-    if !is_inside(&path, &own) {
-        return Err(fail("Sono only deletes songs it saved itself"));
-    }
-    blocking(move || std::fs::remove_file(&path).map_err(|e| fail(format!("couldn't delete it ({e})")))).await?;
-    crate::commands::library_rescan(app).await
+pub fn own_music_dir(app: AppHandle) -> PathBuf {
+    own_music(&app)
 }
 
 /// Whether `path` is inside `dir` (after resolving `..` and links, so no tricks get out).
