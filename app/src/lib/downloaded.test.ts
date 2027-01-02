@@ -34,3 +34,15 @@ it("goes by what's on the device, not by what's remembered", async () => {
   await answered();
   expect(web.has(song("c"))).toBe(true);
 });
+
+it("offers to delete only what Sono saved itself", async () => {
+  const { app } = await import("./store.svelte");
+  const file = (id: string, path: string) => ({ id, path, title: id, artist: "", album: "" }) as never;
+  (web as unknown as { ownMusic: string }).ownMusic = "/home/me/Music/Sono/";
+  app.library = { folders: [], albums: [], merges: [], tracks: [file("a", "/home/me/Music/Sono/Mira/a.mp3"), file("b", "/home/me/Music/b.mp3"), file("c", "/home/me/Music/Sono old/c.mp3")] };
+  expect(web.ownFiles(["a", "b", "c"])).toEqual(["/home/me/Music/Sono/Mira/a.mp3"]);
+  expect(web.ownFiles(["b"])).toEqual([]);
+  (web as unknown as { ownMusic: string }).ownMusic = "C:\\Users\\me\\Music\\Sono";
+  app.library = { ...app.library, tracks: [file("w", "C:\\Users\\me\\Music\\Sono\\w.mp3")] };
+  expect(web.ownFiles(["w"])).toHaveLength(1);
+});

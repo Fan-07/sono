@@ -201,6 +201,27 @@ impl Queue {
         }
     }
 
+    /// Take every song that plays from one of these files out of the queue. Returns whether
+    /// there's a song left to carry on with: the current one if it stays, or else the next
+    /// that does.
+    pub fn leave_files(&mut self, gone: &HashSet<PathBuf>) -> bool {
+        let stays = |i: &usize| self.items.get(*i).is_some_and(|i| !gone.contains(&i.path));
+        let before = self.order.iter().take(self.at).filter(|i| stays(i)).count();
+        let more = self.order.iter().skip(self.at).any(&stays);
+        // where each song that stays ends up in `items`
+        let mut to = Vec::with_capacity(self.items.len());
+        let mut n = 0;
+        for i in 0..self.items.len() {
+            to.push(stays(&i).then_some(n));
+            n += stays(&i) as usize;
+        }
+        self.order = self.order.iter().filter_map(|&i| to.get(i).copied().flatten()).collect();
+        self.items.retain(|i| !gone.contains(&i.path));
+        // (past the end: round to the first one, like Next does unless repeat is off)
+        self.at = if more { before } else { 0 };
+        more || (self.repeat != Repeat::Off && !self.items.is_empty())
+    }
+
     /// What plays when the current track runs out on its own.
     pub fn after_end(&self) -> Option<usize> {
         match self.repeat {
@@ -563,6 +584,37 @@ pub fn leave_online(app: &AppHandle) -> Option<String> {
     save_session(&st); // (or the next start would bring the stopped song back)
     let _ = app.emit("sono://status", status(&st));
     picked.map(|i| i.title).or(stopped)
+}
+
+/// These files are about to be deleted: songs that play from them leave the queue, and if one
+/// is playing now, it stops. Returns the place in the queue to play on from, if it was.
+pub fn leave_files(app: &AppHandle, gone: &HashSet<PathBuf>) -> Option<usize> {
+    let st = app.state::<AppState>();
+    let hit = |i: Option<&QItem>| i.is_some_and(|i| gone.contains(&i.path));
+    let coming = hit(st.coming.lock().unwrap().as_ref().and_then(|c| c.first()));
+    let playing = coming || hit(st.queue.lock().unwrap().current());
+    let on = if playing {
+        // (also calls off a song that's on its way)
+        let ticket = st.starts.begin();
+        st.starts.if_current(ticket, || {
+            let engine = st.engine_if_open();
+            let sounding = st.loading.load(Ordering::Relaxed) || engine.as_ref().is_some_and(|e| e.is_playing());
+            settled(&st);
+            if let Some(e) = engine {
+                e.silence();
+                e.unload();
+            }
+            *st.loaded.lock().unwrap() = None;
+            let mut q = st.queue.lock().unwrap();
+            (q.leave_files(gone) && sounding).then_some(q.at)
+        })
+    } else {
+        st.queue.lock().unwrap().leave_files(gone);
+        None
+    };
+    save_session(&st); // (or the next start would bring them back)
+    let _ = app.emit("sono://status", status(&st));
+    on.flatten()
 }
 
 /// Nothing is on its way any more: the queue's own song shows again.
@@ -1234,6 +1286,27 @@ mod tests {
         let mut q = Queue { items, ..Queue::default() };
         q.reorder();
         q
+    }
+
+    #[test]
+    fn deleted_songs_leave_the_queue() {
+        let gone = |n: &[usize]| n.iter().map(|i| PathBuf::from(format!("{i}.mp3"))).collect::<HashSet<_>>();
+        let order = |q: &Queue| q.order.iter().map(|&i| q.items[i].id.clone()).collect::<Vec<_>>().join("");
+        let mut q = queue(5);
+        q.order = vec![4, 2, 0, 1, 3]; // shuffled
+        q.at = 2;
+        assert!(q.leave_files(&gone(&[2, 3])));
+        assert_eq!((order(&q).as_str(), q.current().unwrap().id.as_str()), ("401", "0"), "the one playing plays on");
+        assert!(q.leave_files(&gone(&[0])));
+        assert_eq!(q.current().unwrap().id, "1", "it was deleted: on to the next");
+        assert!(!q.leave_files(&gone(&[1])), "that was the last one");
+        assert_eq!((order(&q).as_str(), q.at), ("4", 0));
+        assert!(!q.leave_files(&gone(&[4])) && q.current().is_none());
+
+        let mut q = queue(2);
+        (q.at, q.repeat) = (1, Repeat::All);
+        assert!(q.leave_files(&gone(&[1])), "round to the first");
+        assert_eq!(q.current().unwrap().id, "0");
     }
 
     #[test]
