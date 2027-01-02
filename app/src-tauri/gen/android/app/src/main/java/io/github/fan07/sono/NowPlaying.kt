@@ -546,8 +546,9 @@ object NowPlaying {
   private fun startService(ctx: Context) {
     try {
       ctx.startForegroundService(Intent(ctx, PlaybackService::class.java))
-    } catch (_: Exception) {
+    } catch (e: Exception) {
       // Android refuses to start it from the background; the next play from the app will
+      Log.w("Sono", "the background service wasn't allowed to start: $e")
     }
   }
 
@@ -759,7 +760,8 @@ class PlaybackService : Service() {
         stopForeground(STOP_FOREGROUND_DETACH)
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NowPlaying.NOTIFICATION_ID, n)
       }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      Log.w("Sono", "not allowed to count as playing: $e")
       (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NowPlaying.NOTIFICATION_ID, n)
     }
   }

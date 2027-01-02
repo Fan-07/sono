@@ -106,6 +106,13 @@ impl Queue {
         }
     }
 
+    /// The first song after this one that `plays`, going round when everything repeats.
+    pub fn next_that(&self, plays: impl Fn(&QItem) -> bool) -> Option<&QItem> {
+        let again = if self.repeat == Repeat::Off { 0 } else { self.at };
+        let after = self.order.iter().skip(self.at + 1).chain(self.order.iter().take(again));
+        after.filter_map(|&i| self.items.get(i)).find(|i| plays(i))
+    }
+
     /// Put tracks right after the current one ("Play next"), or at the end of what was picked:
     /// before any similar songs Sono lined up after that.
     pub fn add(&mut self, new: Vec<QItem>, next: bool) {
@@ -472,6 +479,11 @@ pub fn status(st: &AppState) -> Status {
     }
 }
 
+/// Whether the music goes on by itself after this song.
+fn follows(q: &Queue) -> bool {
+    q.after_end().is_some() || crate::similar::carries_on(q)
+}
+
 /// Just what's playing and where: cheaper than `status` for things that poll.
 #[cfg_attr(mobile, allow(dead_code))] // the media keys read it; phones have none yet
 pub struct Now {
@@ -484,6 +496,9 @@ pub struct Now {
 
 #[cfg_attr(mobile, allow(dead_code))]
 pub fn now(st: &AppState) -> Now {
+    // (a song that ran out with another to follow is between two songs, not paused. Android
+    // would take Sono's place as the music player away, and not give it back with the screen off)
+    let between = st.advancing.load(Ordering::SeqCst) || (st.engine_if_open().is_some_and(|e| e.is_finished()) && follows(&st.queue.lock().unwrap()));
     let e = st.engine_if_open();
     let (position, duration) = progress(st, e.as_deref());
     Now {
@@ -492,7 +507,7 @@ pub fn now(st: &AppState) -> Now {
         duration,
         // (a song that's loading plays in a moment: the phone's player shouldn't blink to
         // "paused" and back on every switch)
-        playing: st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_playing()),
+        playing: between || st.loading.load(Ordering::Relaxed) || e.as_ref().is_some_and(|e| e.is_playing()),
         speed: e.as_ref().map_or(1.0, |e| e.speed()),
     }
 }
@@ -775,6 +790,8 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
     // online songs passed over because there's no internet: told once at the end, not
     // a toast per song
     let mut offline_skips = 0usize;
+    // and the ones that were known not to play
+    let mut passed: Vec<String> = Vec::new();
     let mut before = before;
     let mut give_up = |last_err: String, offline_skips: usize| {
         // nothing new could start: point the queue back at the song you were on (still
@@ -802,6 +819,10 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
         }
         let item = {
             let mut q = st.queue.lock().unwrap();
+            // (the last ones couldn't play, but the queue goes round)
+            if at >= q.order.len() && or_next && q.repeat == Repeat::All {
+                at = 0;
+            }
             if at >= q.order.len() {
                 drop(q);
                 return give_up(last_err, offline_skips);
@@ -823,6 +844,13 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
             if !or_next {
                 return give_up(cant_play(&item, true, true), offline_skips);
             }
+            at += 1;
+            continue;
+        }
+        // it was tried a moment ago, in vain: straight on to the next, no silence while it fails again
+        if or_next && crate::web::cant_now(&item) {
+            last_err = cant_play(&item, needs_web, false);
+            passed.push(title);
             at += 1;
             continue;
         }
@@ -879,6 +907,7 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
         };
         match prepared {
             Ok(()) => {
+                crate::web::note_cant(&path, false);
                 let _ = app.emit("sono://status", status(&st));
                 if let Some(item) = st.queue.lock().unwrap().current().cloned() {
                     crate::history::record_play(app, &item);
@@ -890,6 +919,11 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
                 }
                 crate::web::prefetch_next(app);
                 crate::similar::top_up(app);
+                match passed.as_slice() {
+                    [] => {}
+                    [title] => drop(app.emit("sono://toast", format!("Skipped “{title}”, it can't play right now"))),
+                    more => drop(app.emit("sono://toast", format!("Skipped {} songs that can't play right now", more.len()))),
+                }
                 if offline_skips > 0 {
                     let _ = app.emit("sono://toast", offline_skipped(offline_skips));
                 }
@@ -905,6 +939,7 @@ pub fn open_at(app: &AppHandle, at: usize, or_next: bool, before: Option<Queue>)
                 if offline {
                     offline_skips += 1;
                 } else {
+                    crate::web::note_cant(&path, true);
                     last_err = cant_play(&item, needs_web, false);
                     let _ = app.emit("sono://toast", if is_live(&item) { last_err.clone() } else { format!("Skipped “{title}”, it can't play right now") });
                 }
@@ -965,6 +1000,36 @@ fn recover_audio(app: &AppHandle, old: Arc<Engine>) {
     let _ = app.emit("sono://status", status(&st));
 }
 
+/// `start`, for music that should keep going: when nothing that's left in the queue can play,
+/// on to a song that goes with it. The last try is one that's on this device.
+pub fn go_on(app: &AppHandle, at: usize) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let mut before = st.starts.latest();
+    let mut r = start(app, at);
+    for here in [false, false, true] {
+        // (each start takes one ticket: any more, and another song was picked meanwhile)
+        let ticket = before + 1;
+        if r.is_ok() || !st.starts.is_current(ticket) || !crate::similar::carries_on(&st.queue.lock().unwrap()) {
+            break;
+        }
+        // still on the way to a song, for the screen and for the phone's own player
+        st.starts.if_current(ticket, || st.loading.store(true, Ordering::Relaxed));
+        let _ = app.emit("sono://status", status(&st));
+        let found = crate::similar::wait_for_one(app, ticket, here);
+        if st.starts.if_current(ticket, || settled(&st)).is_none() {
+            return Ok(());
+        }
+        if found {
+            let next = st.queue.lock().unwrap().at + 1;
+            before = ticket;
+            r = start(app, next);
+        } else {
+            let _ = app.emit("sono://status", status(&st));
+        }
+    }
+    r
+}
+
 /// The song ran out: start the next one on a thread of its own, since an online song may
 /// have to be fetched first and the visualizer, the progress bar and the session saves
 /// mustn't stop meanwhile. If nothing can play, stop instead of trying again ten times a
@@ -982,7 +1047,7 @@ fn advance(app: &AppHandle, at: Option<usize>) {
             Some(at) => at,
             None => {
                 let ticket = st.starts.latest();
-                if crate::similar::wait_for_one(&app, ticket) && st.starts.is_current(ticket) {
+                if crate::similar::wait_for_one(&app, ticket, false) && st.starts.is_current(ticket) {
                     st.queue.lock().unwrap().at + 1
                 } else {
                     // nothing goes with it: stop at the end (unless another song was picked)
@@ -998,7 +1063,7 @@ fn advance(app: &AppHandle, at: Option<usize>) {
                 }
             }
         };
-        if let Err(e) = start(&app, at) {
+        if let Err(e) = go_on(&app, at) {
             if let Some(engine) = st.engine_if_open()
                 && engine.is_finished()
             {
@@ -1026,6 +1091,11 @@ pub fn play_or_start(app: &AppHandle, engine: &Engine) -> bool {
         return false;
     }
     if engine.has_track() {
+        // (after a restart nothing has looked ahead yet)
+        if !engine.is_playing() {
+            crate::web::prefetch_next(app);
+            crate::similar::top_up(app);
+        }
         return true;
     }
     let at = {

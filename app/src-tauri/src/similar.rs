@@ -54,14 +54,28 @@ impl Queue {
 
     /// Whether this queue has (almost) run out of what was picked for it.
     fn wants_more(&self, fewer_than: usize) -> bool {
-        let left = self.order.len().saturating_sub(self.at + 1);
-        self.repeat == Repeat::Off && self.current().is_some_and(|i| !state::is_live(i)) && left < fewer_than && self.upcoming_ids().all(|id| self.similar.contains(id))
+        if self.repeat != Repeat::Off || !self.current().is_some_and(|i| !state::is_live(i)) {
+            return false;
+        }
+        // (songs that can't play don't count: the music would stop there)
+        let mut left = self.order.iter().skip(self.at + 1).filter_map(|&i| self.items.get(i)).filter(|i| !crate::web::cant_now(i)).take(fewer_than);
+        let mut n = 0;
+        left.all(|i| {
+            n += 1;
+            self.similar.contains(&i.id)
+        }) && n < fewer_than
     }
 
     fn add_similar(&mut self, item: QItem) {
         self.similar.push(item.id.clone());
         self.order.push(self.items.len());
         self.items.push(item);
+    }
+
+    /// Take out one song Sono chose that hasn't played yet. False if you queued it yourself.
+    pub fn drop_similar_one(&mut self, id: &str) -> bool {
+        let pos = (self.at + 1..self.order.len()).find(|&p| self.items[self.order[p]].id == id);
+        self.similar.iter().any(|s| s == id) && pos.is_some_and(|p| self.remove(p))
     }
 
     /// Take out the songs Sono chose that haven't played yet.
@@ -111,20 +125,21 @@ pub fn top_up(app: &AppHandle) {
     let _ = std::thread::Builder::new().name("sono-similar".into()).spawn(move || {
         let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
         if wants(&app) {
-            line_up(&app, AHEAD);
+            line_up(&app, AHEAD, false);
         }
     });
 }
 
 /// The queue ran out before anything was lined up (Next was quick, or the look-up slow): wait
-/// for a similar song now. Says whether there is one to go on to.
-pub fn wait_for_one(app: &AppHandle, ticket: u64) -> bool {
+/// for a similar song now, `here`: one that's on this device. Says whether there is one to go
+/// on to.
+pub fn wait_for_one(app: &AppHandle, ticket: u64, here: bool) -> bool {
     let st = app.state::<AppState>();
     let since = Instant::now();
     while on() && st.starts.is_current(ticket) && since.elapsed() < PATIENCE {
         {
             let q = st.queue.lock().unwrap();
-            if q.next_index().is_some() {
+            if q.next_that(|i| !crate::web::cant_now(i)).is_some() {
                 return true;
             }
             if !q.wants_more(1) {
@@ -132,7 +147,7 @@ pub fn wait_for_one(app: &AppHandle, ticket: u64) -> bool {
             }
         }
         match LOOKING.try_lock() {
-            Ok(_one) => return line_up(app, 1),
+            Ok(_one) => return line_up(app, 1, here),
             Err(std::sync::TryLockError::Poisoned(_)) => return false,
             Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -165,6 +180,7 @@ impl Pick {
             Pick::Yours(t) => Some(crate::web::own_song(t)),
             Pick::Online(t) => crate::web::ready_to_play(app, &t),
         }
+        .filter(|i| !crate::web::cant_now(i))
     }
 }
 
@@ -186,12 +202,13 @@ fn yours(app: &AppHandle, now: &QItem, alike: bool, dice: &mut Dice) -> Vec<Pick
     similar::arrange(found.into_iter().map(Pick::Yours).collect(), Pick::name, &heard, &now.artist)
 }
 
-/// Put songs like the one playing after it until `goal` are waiting. Says whether any were.
-fn line_up(app: &AppHandle, goal: usize) -> bool {
+/// Put songs like the one playing after it until `goal` are waiting, only from this device if
+/// they have to be `here`. Says whether any were.
+fn line_up(app: &AppHandle, goal: usize, here: bool) -> bool {
     let st = app.state::<AppState>();
     let Some(now) = st.queue.lock().unwrap().current().cloned() else { return false };
     let mut picks = Vec::new();
-    if crate::connection::is_online() {
+    if !here && crate::connection::is_online() {
         let found = similar::like(&now.title, &now.artist).unwrap_or_default();
         picks = similar::arrange(found.into_iter().map(Pick::Online).collect(), Pick::name, &heard(app, RECENT), &now.artist);
         picks.truncate(TRIES);
@@ -352,6 +369,39 @@ mod tests {
         q.at = AHEAD - FEW + 1;
         assert!(q.wants_more(FEW));
         assert!(!q.wants_more(1));
+    }
+
+    #[test]
+    fn an_album_that_cant_play_on_is_followed_by_similar_songs() {
+        let mut q = Queue::default();
+        q.add(["a0", "a1", "a2", "a3"].map(item).to_vec(), false);
+        assert!(!q.wants_more(1), "the album goes first");
+        for gone in ["a1.mp3", "a2.mp3"] {
+            crate::web::note_cant(gone.as_ref(), true);
+        }
+        assert!(!q.wants_more(1), "one of it still plays");
+        assert_eq!(q.next_that(|i| !crate::web::cant_now(i)).unwrap().id, "a3", "and it's fetched ahead");
+        crate::web::note_cant("a3.mp3".as_ref(), true);
+        assert!(carries_on(&q) && q.wants_more(FEW));
+        q.add_similar(item("s0"));
+        assert!(!q.wants_more(1), "there's one to go on to");
+        q.repeat = Repeat::All;
+        assert!(!q.wants_more(1), "it goes round instead");
+        crate::web::note_cant("a3.mp3".as_ref(), false);
+        assert_eq!(q.next_that(|i| !crate::web::cant_now(i)).unwrap().id, "a3", "it can play after all");
+        crate::web::note_cant("a3.mp3".as_ref(), true);
+        crate::web::note_cant("s0.mp3".as_ref(), true);
+        q.at = 3;
+        assert_eq!(q.next_that(|i| !crate::web::cant_now(i)).unwrap().id, "a0", "round to the start");
+    }
+
+    #[test]
+    fn a_similar_song_that_cant_play_makes_way_but_yours_stay() {
+        let mut q = queue(2);
+        q.add_similar(item("s0"));
+        assert!(!q.drop_similar_one("1"), "you queued it");
+        assert!(q.drop_similar_one("s0") && !q.drop_similar_one("s0"));
+        assert_eq!(ids(&q), ["0", "1"]);
     }
 
     #[test]
