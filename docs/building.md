@@ -5,7 +5,7 @@ This part is for working on Sono's code. To just use Sono, the install command i
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+. On Linux you also need the WebKit and ALSA dev packages (`sudo apt install libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev`, or `webkit2gtk-4.1 alsa-lib` on Arch). On Windows you need the "Desktop development with C++" part of Visual Studio Build Tools. On a Mac you need Apple's command line tools (`xcode-select --install`). On desktop, [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) is used as a fallback for YouTube Music playback when direct InnerTube streams are bot-gated or capped (optional otherwise).
 
 ```sh
-git clone https://github.com/Fan-07/sono && cd sono/app
+git clone https://github.com/fa-wn/sono && cd sono/app
 npm ci
 npm run tauri dev       # opens the app and reloads as you edit. the quickest way in
 npm run tauri build     # the real installers, in target/release/bundle (slow: it optimises everything)

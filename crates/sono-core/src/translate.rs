@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 const URL: &str = "https://translate.googleapis.com/translate_a/single";
-const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
+const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fa-wn/sono)");
 /// As much as is asked for in one go, in letters.
 const AT_ONCE: usize = 4000;
 

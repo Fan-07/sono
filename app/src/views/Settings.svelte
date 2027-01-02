@@ -16,7 +16,7 @@
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
-  const NEWEST = "https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk";
+  const NEWEST = "https://github.com/fa-wn/sono/releases/latest/download/Sono-Offline-android.apk";
 
   let cli = $state<CliStatus | null>(null);
   $effect(() => {

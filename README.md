@@ -99,9 +99,9 @@ Pick your system. Each one is a single step and takes about a minute.
 | you have | get it |
 |---|---|
 | **Linux** | [paste one line](#linux-any-distro) |
-| **Windows** 10 / 11 | [Sono-windows-setup.exe](https://github.com/Fan-07/sono/releases/latest/download/Sono-windows-setup.exe) ([notes](#windows-10--11)) |
+| **Windows** 10 / 11 | [Sono-windows-setup.exe](https://github.com/fa-wn/sono/releases/latest/download/Sono-windows-setup.exe) ([notes](#windows-10--11)) |
 | **Mac** (macOS 11+) | [paste one line](#macos-11-or-newer) |
-| **Android** 8+ | [Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk) ([notes](#android-phone)) |
+| **Android** 8+ | [Sono-android.apk](https://github.com/fa-wn/sono/releases/latest/download/Sono-android.apk) ([notes](#android-phone)) |
 
 You get **Sono** in your app menu. Computers also get the [`sono` command](#the-terminal-version). These links always give you the newest version.
 
@@ -118,7 +118,7 @@ It works out which Linux you have and installs Sono the normal way for it. It ma
 <details>
 <summary>What it does on each Linux, and how to do it by hand</summary>
 
-| you're on | what the command does | by hand, from the [releases page](https://github.com/Fan-07/sono/releases/latest) |
+| you're on | what the command does | by hand, from the [releases page](https://github.com/fa-wn/sono/releases/latest) |
 |---|---|---|
 | **Arch**, Manjaro, EndeavourOS, CachyOS | installs the `sono-bin` package with pacman | download `sono-bin-x.y.z-1-x86_64.pkg.tar.zst`, then `sudo pacman -U` it |
 | **Ubuntu**, Debian, Mint, Pop!_OS, Zorin | installs the `.deb` with apt | download `Sono_x.y.z_amd64.deb`, then `sudo apt install ./Sono_*_amd64.deb` |
@@ -142,7 +142,7 @@ Put them after `sh -s --`, like `curl -fsSL …/install.sh | sh -s -- --user`.
 
 ### Windows 10 / 11
 
-Download **[Sono-windows-setup.exe](https://github.com/Fan-07/sono/releases/latest/download/Sono-windows-setup.exe)** and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
+Download **[Sono-windows-setup.exe](https://github.com/fa-wn/sono/releases/latest/download/Sono-windows-setup.exe)** and run it. No admin rights needed. Windows might show a blue "unknown publisher" box because the installer isn't code-signed (that costs money): click **More info**, then **Run anyway**.
 
 ### macOS 11 or newer
 
@@ -157,7 +157,7 @@ Sono lands in your Applications folder. No password, nothing to click through, a
 <details>
 <summary>Rather not use Terminal?</summary>
 
-Download **[Sono-mac.dmg](https://github.com/Fan-07/sono/releases/latest/download/Sono-mac.dmg)**, open it and drag Sono into Applications. The first time you open it, macOS says it "can't check it for malicious software", because Sono isn't signed by Apple (that costs $99 a year). That's expected. To open it anyway:
+Download **[Sono-mac.dmg](https://github.com/fa-wn/sono/releases/latest/download/Sono-mac.dmg)**, open it and drag Sono into Applications. The first time you open it, macOS says it "can't check it for malicious software", because Sono isn't signed by Apple (that costs $99 a year). That's expected. To open it anyway:
 
 1. Right-click (or Control-click) Sono in Applications and pick **Open**.
 2. Click **Open** in the box that pops up.
@@ -168,9 +168,9 @@ On macOS 15 (Sequoia) and newer that box has no Open button. Click **Done**, the
 
 ### Android phone
 
-On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser).
+On your phone, open **[Sono-android.apk](https://github.com/fa-wn/sono/releases/latest/download/Sono-android.apk)**, tap the download, then **Install** (Android asks once to allow installs from your browser).
 
-**Only want your own music?** **[Sono Offline](https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk)** is a separate app that opens straight on your library and can't go online at all. You can have both. [How it works](docs/offline-app.md).
+**Only want your own music?** **[Sono Offline](https://github.com/fa-wn/sono/releases/latest/download/Sono-Offline-android.apk)** is a separate app that opens straight on your library and can't go online at all. You can have both. [How it works](docs/offline-app.md).
 
 ### iPhone
 
@@ -237,7 +237,7 @@ Scripts can set `SONO_PASSPHRASE` so nothing gets typed. `sono <command> --help`
 Only for working on Sono's code. You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20+, plus [a few system packages](docs/building.md).
 
 ```sh
-git clone https://github.com/Fan-07/sono && cd sono/app
+git clone https://github.com/fa-wn/sono && cd sono/app
 npm ci
 npm run tauri dev
 ```

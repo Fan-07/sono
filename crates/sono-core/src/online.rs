@@ -79,7 +79,7 @@ pub struct Keys {
     pub tidal_url: Option<String>,
 }
 
-pub(crate) const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
+pub(crate) const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fa-wn/sono)");
 /// Audius answers at a main address and at its "discovery" nodes; the first that works is
 /// used for the rest of the session.
 const AUDIUS_HOSTS: &[&str] = &["https://api.audius.co/v1", "https://discoveryprovider.audius.co/v1", "https://discoveryprovider2.audius.co/v1"];

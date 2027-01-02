@@ -14,4 +14,4 @@ Already have Sono? Run `sono update` instead.
 
 Prefer to pick a file yourself? `.deb` for Ubuntu/Debian, `.pkg.tar.zst` for Arch (`sudo pacman -U` it), `.rpm` for Fedora/openSUSE, `.AppImage` for anything else. The `sono-terminal-only-…` archives hold just the `sono` command, without the app.
 
-See the [README](https://github.com/Fan-07/sono#readme) for how to use it, and how to uninstall.
+See the [README](https://github.com/fa-wn/sono#readme) for how to use it, and how to uninstall.
