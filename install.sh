@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs Sono (the desktop app and the `sono` terminal command) on Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/install.sh | sh
 #
 # It downloads a ready-made package from the newest GitHub release, so nothing gets compiled.
 # Linux: your package manager (pacman, apt, dnf, zypper) installs it along with the libraries
@@ -16,7 +16,7 @@
 #   --from FILE     macOS: install from a Sono .dmg you already have, instead of downloading
 set -eu
 
-REPO="Fan-07/sono"
+REPO="fa-wn/sono"
 GH="https://github.com/$REPO"
 
 say()  { printf '\033[1msono:\033[0m %s\n' "$*"; }

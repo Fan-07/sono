@@ -326,7 +326,7 @@ sono graph song.sono.wav</code></pre>
   <div class="group">
     <h2>About</h2>
     <p>Sono {cli?.version ?? ""}{standalone ? " (the offline app)" : ""}. Free and open source under the MIT license.</p>
-    <p class="faint small">github.com/Fan-07/sono</p>
+    <p class="faint small">github.com/fa-wn/sono</p>
   </div>
 </section>
 

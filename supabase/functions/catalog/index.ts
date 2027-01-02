@@ -258,7 +258,7 @@ function room(place: string, aMinute: number) {
   recent.push(now);
 }
 
-const APP = "Sono/1 (+https://github.com/Fan-07/sono)";
+const APP = "Sono/1 (+https://github.com/fa-wn/sono)";
 
 async function get(place: string, url: string, headers: Record<string, string> = {}): Promise<any> {
   const res = await fetch(url, { headers: { "User-Agent": APP, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(6000) });
@@ -550,7 +550,7 @@ async function byIsrc(code: string) {
 
 const LB = "https://api.listenbrainz.org/1";
 const SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json?algorithm=session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30&artist_mbids=";
-const UA = { "User-Agent": "Sono index (+https://github.com/Fan-07/sono)", Accept: "application/json" };
+const UA = { "User-Agent": "Sono index (+https://github.com/fa-wn/sono)", Accept: "application/json" };
 /** Their song lists need a (free) account's token: listenbrainz.org/settings. */
 const TOKEN = Deno.env.get("LISTENBRAINZ_TOKEN") ?? "";
 /** They ask for one call a second at most, and a run starts every minute. */
