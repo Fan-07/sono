@@ -19,6 +19,7 @@
   import { fly } from "svelte/transition";
   import { rest, resting, spring } from "../lib/motion";
   import { zoomTo } from "../lib/zoom";
+  import { LongList } from "../lib/rows.svelte";
   import { pull } from "../lib/pull.svelte";
   import { closeOnBack } from "../lib/back.svelte";
 
@@ -135,6 +136,7 @@
   const dlAlbumSet = $derived(new Set(downloads.albums));
   const dlPlaylistSet = $derived(new Set(downloads.playlists));
   const dlSongs = $derived(songs.filter((t) => dlSongSet.has(t.id)));
+  const dlRows = new LongList(() => dlSongs.length);
   const dlAlbums = $derived(albums.filter((a) => dlAlbumSet.has(a.id)));
   const dlPlaylists = $derived(
     web.playlists.filter((p) => dlPlaylistSet.has(p.id) && (!q || `${p.name} ${p.description}`.toLowerCase().includes(q))),
@@ -343,7 +345,7 @@
             {#if (dlFilter === "all" || dlFilter === "albums") && dlAlbums.length}
               <h2 class="dlsec">Albums</h2>
               <div class="grid">
-                {#each dlAlbums as a, i (a.id)}
+                {#each dlAlbums.slice(0, ready) as a, i (a.id)}
                   <button class="album" style="--i:{i}" class:picked={picked(a.tracks)} onclick={(e) => (selection.on ? selection.toggleAll(a.tracks) : openAlbum(a, e))} oncontextmenu={(e) => app.openMenu(e, a.tracks, a.id)}>
                     <span class="art" data-zoom="album-{a.id}"><Cover id={a.id} /></span>
                     <span class="aname">{a.title}</span>
@@ -361,8 +363,9 @@
                   <button class="btn tonal small" onclick={() => shuffleAlbum(dlSongs)}><Icon name="shuffle" size={16} />Shuffle</button>
                 </div>
               </div>
-              <ol class="tracks">
-                {#each dlSongs as t, i (t.id)}
+              <ol class="tracks" style={dlRows.space} {@attach dlRows.attach}>
+                {#each dlSongs.slice(dlRows.from, dlRows.to) as t, k (t.id)}
+                  {@const i = dlRows.from + k}
                   <li class="hasmore dlrow">
                     <button class="trow" class:current={t.id === playingId} class:picked={selection.ids.has(t.id)} onclick={(e) => (selection.on ? selection.toggle(t.id, dlSongs.map((x) => x.id), e.shiftKey) : playList(dlSongs, i))} oncontextmenu={(e) => app.openMenu(e, [t.id])}>
                       {#if selection.on}<span class="tick" class:on={selection.ids.has(t.id)}><Icon name="check" size={14} /></span>{/if}

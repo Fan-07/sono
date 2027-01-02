@@ -9,11 +9,7 @@
   import { skin } from "./skin.svelte";
   import { dialogs, selection } from "./selection.svelte";
   import { web } from "./web.svelte";
-  import { api } from "./api";
-  import { phone } from "./platform";
   import { net } from "./net.svelte";
-  import { isPhonesOwn } from "./standalone";
-  import { ask } from "@tauri-apps/plugin-dialog";
 
   let el = $state<HTMLDivElement>();
   let pos = $state({ left: 0, top: 0 });
@@ -48,13 +44,6 @@
     app.menu = null;
   }
 
-  // phones keep their own copy of every song in the library, so they can let go of one
-  async function deleteSong(path: string, title: string) {
-    close();
-    const sure = await ask(`"${title}" will be deleted from your phone. Playlists keep a gap where it was.`, { title: "Delete this song?", kind: "warning", okLabel: "Delete", cancelLabel: "Keep" });
-    if (sure) await app.withLibrary(api.libraryDeleteOwn(path));
-  }
-
   function key(e: KeyboardEvent) {
     if (!app.menu) return;
     if (e.key === "Escape") {
@@ -77,6 +66,7 @@
   {@const album = app.menu?.album ? app.library.albums.find((a) => a.id === app.menu?.album) : undefined}
   {@const merged = album && [...(app.library.merges ?? [])].reverse().find((m) => m.tracks.some((t) => album.tracks.includes(t)))}
   {@const oneFile = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.path : null}
+  {@const deletable = web.ownFiles(ids)}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="catcher" out:fade={gone()} onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }} onwheel={close}></div>
   <div class="menu" out:leave={{ sheet: narrow.on }} role="menu" bind:this={el} style="left:{pos.left}px; top:{pos.top}px">
@@ -109,11 +99,11 @@
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "reveal")}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => app.openInCipher({ path: oneFile }, "hide")}><Icon name="hide" size={20} />Hide a message in it</button>
       {/if}
-      {#if phone && !isPhonesOwn(oneFile)}
-        {@const title = app.library.tracks.find((t) => t.id === ids[0])?.title ?? "This song"}
-        <div class="sep" role="separator"></div>
-        <button role="menuitem" class="danger" onclick={() => deleteSong(oneFile, title)}><Icon name="close" size={20} />Delete from phone</button>
-      {/if}
+    {/if}
+    {#if deletable.length}
+      {@const title = ids.length === 1 ? app.library.tracks.find((t) => t.id === ids[0])?.title : undefined}
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" class="danger" onclick={() => { web.deleteSongs(deletable, deletable.length, title); close(); }}><Icon name="trash" size={20} />{deletable.length === ids.length ? (title ? "Delete song" : `Delete ${ids.length} songs`) : `Delete ${deletable.length} downloaded ${deletable.length === 1 ? "song" : "songs"}`}</button>
     {/if}
   </div>
 {/if}

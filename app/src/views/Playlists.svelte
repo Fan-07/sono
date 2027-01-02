@@ -23,6 +23,7 @@
   import { net } from "../lib/net.svelte";
   import { LIKED } from "../lib/liked";
   import { zoomTo } from "../lib/zoom";
+  import { LongList } from "../lib/rows.svelte";
 
   import { untrack } from "svelte";
 
@@ -154,6 +155,8 @@
   // picking many songs, each by its place in the playlist (the same song can be in it twice)
   const picking = new Picking();
   closeOnBack(() => picking.on, () => picking.stop());
+  // (drawing every row of a playlist of hundreds froze the app for a moment)
+  const rows = new LongList(() => open?.items.length ?? 0, () => dragFrom);
   const places = $derived(open?.items.map((_, n) => String(n)) ?? []);
   $effect(() => {
     void spot;
@@ -278,8 +281,9 @@
           {/if}
         </div>
       {:else}
-        <ol class="tracks">
-          {#each open.items as it, n (n + rowId(it))}
+        <ol class="tracks" style={rows.space} {@attach rows.attach}>
+          {#each open.items.slice(rows.from, rows.to) as it, i (rows.from + i + rowId(it))}
+            {@const n = rows.from + i}
             {@const kind = itemKind(it)}
             {@const lt = it.local ? byPath.get(it.local) : undefined}
             {@const other = !looking && !!it.maybe && (kind === "missing" || kind === "preview")}
