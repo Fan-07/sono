@@ -102,6 +102,48 @@ pub fn plain_query(want: &Want) -> String {
 /// Multiple targeted queries for cross-source lookup (modeled on Armonia's `TrackMatcher`):
 /// handles `"Artist - Title"` uploads, label/channel artist names (VEVO, Topic, Records…),
 /// and title-only fallbacks for tracks filed under a composer or film instead of the singer.
+#[allow(dead_code)]
+/// Strip upload packaging from a title: brackets, dash/pipe tails, "feat." markers,
+/// and trailing noise words (official, video, audio, lyrics, etc.). Mirrors
+/// Armonia's `parseTitle` logic but returns just the cleaned "core" title.
+fn strip_title_packaging(title: &str) -> String {
+    let mut t = title.to_lowercase();
+    // Bracketed asides, innermost first: "(From "Satyamev Jayate")", "[Official Audio]", "(Live at Wembley)".
+    for _ in 0..3 {
+        if !t.contains('(') { break; }
+        if let Some(open) = t.find('(') {
+            if let Some(close) = t[open+1..].find(')') {
+                let close = open + 1 + close;
+                let inside = &t[open + 1..close];
+                let junk = ["official", "music", "video", "audio", "lyric", "visualizer", "hd", "hq", "4k", "remaster", "mv", "m/v"]
+                    .iter().any(|w| inside.contains(w));
+                if junk { t.replace_range(open..=close, ""); }
+                else { t = format!("{}{}", &t[..open], &t[close + 1..]); }
+            } else { break; }
+        } else { break; }
+    }
+    // Dash/pipe-separated tails: "Paniyon Sa - Satyamev Jayate", "Song | Official Video".
+    for _ in 0..3 {
+        if let Some(dash) = t.find(" - ") {
+            let head = &t[..dash];
+            let tail = &t[dash + 3..];
+            // If head has 2 or fewer "meaningful" words (length > 2), treat it as artist and keep tail
+            let head_count = head.split_whitespace().filter(|w| w.len() > 2).count();
+            if head_count <= 2 { t = tail.to_string(); }
+            else { t = head.to_string(); }
+        } else { break; }
+    }
+    // Remove "feat.", "ft.", "featuring" and anything after it (replace with space, then collapse)
+    let t = t.replace("feat", " ").replace("ft", " ").replace("featuring", " ");
+    // trailing noise words: keep only words that are not noise, and filter by length > 2
+    let noise = ["official", "video", "audio", "lyrics", "lyric", "hd", "hq", "4k", "remaster",
+        "explicit", "clean", "bonus", "track", "deluxe", "original", "album", "single", "full", "music"];
+    let t: String = t.split_whitespace()
+        .filter(|w| !noise.iter().any(|nw| *w == nw.to_lowercase()))
+        .filter(|w| w.len() > 2)
+        .collect::<Vec<_>>().join(" ");
+    t.trim().to_string()
+}
 pub fn match_queries(want: &Want) -> Vec<String> {
     let title = online::norm(&want.title);
     if title.is_empty() {

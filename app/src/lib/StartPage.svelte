@@ -98,8 +98,12 @@
   <div class="head"><h2>{madeFor(profile.name)}</h2></div>
   <div class="shelf" role="status" aria-label="Picking songs for you">{#each Array(6) as _, i (i)}<div class="ghost"></div>{/each}</div>
 {/if}
-{#if !start.loading && !h && !liked.length && !picks.length}
-  <div class="empty" role="status">Discover picks haven’t loaded yet. Try again in a moment.</div>
+{#if start.loading}
+  <div class="sono-loading" role="status" aria-label="Sono is loading Discover">
+    <span class="sono-mark" aria-hidden="true">♪</span>
+    <span class="sono-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span>Finding your music…</span>
+  </div>
 {/if}
 
 <style>
@@ -118,7 +122,16 @@
   .shelf { display: flex; gap: 4px; overflow-x: auto; padding: 0 0 8px; margin: 0 -2px 18px; scrollbar-width: thin; }
   .grid { --tile: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 8px 4px; margin: 0 -2px 22px; }
   .ghost { flex: none; width: 148px; aspect-ratio: 1; margin: 8px 8px 52px; border-radius: var(--r-m); background: var(--surface-2); }
-  .empty { padding: 24px 10px; color: var(--ink-2); }
+  .sono-loading { display: flex; align-items: center; gap: 12px; padding: 18px 10px; color: var(--ink-2); }
+  .sono-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: var(--surface-3); color: var(--ink); font-size: 22px; animation: sono-pulse 1.2s ease-in-out infinite; }
+  .sono-wave { display: flex; align-items: center; gap: 3px; height: 22px; }
+  .sono-wave i { width: 3px; height: 7px; border-radius: 3px; background: var(--ink); animation: sono-wave 850ms ease-in-out infinite alternate; }
+  .sono-wave i:nth-child(2), .sono-wave i:nth-child(4) { animation-delay: 180ms; }
+  .sono-wave i:nth-child(3) { animation-delay: 360ms; }
+  .sono-wave i:nth-child(5) { animation-delay: 520ms; }
+  @keyframes sono-wave { to { height: 20px; } }
+  @keyframes sono-pulse { 50% { transform: scale(.9); opacity: .7; } }
+  @media (prefers-reduced-motion: reduce) { .sono-mark, .sono-wave i { animation: none; } }
   @media (max-width: 700px) {
     .picks { grid-template-columns: 1fr 1fr; gap: 8px; }
     .pick { gap: 10px; font-size: 13px; }
