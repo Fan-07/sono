@@ -130,27 +130,33 @@
     text-wrap: balance; overflow-wrap: anywhere; color: var(--ink);
     transform-origin: 0 50%; transform: scale(0.88);
     opacity: calc(0.46 - var(--far) * 0.085);
-    transition: transform 520ms var(--glide), opacity 420ms var(--ease), filter 420ms var(--ease);
+    transition: transform 520ms var(--glide), opacity 420ms var(--ease);
   }
   .line.rtl { direction: rtl; transform-origin: 100% 50%; }
   .center .line { text-align: center; transform-origin: 50% 50%; }
-  .blur .line { filter: blur(calc(var(--far) * 0.7px)); }
+  /* (the lines right beside the sung one stay sharp: its glow reaches them, and a blurred line that
+     anything touches is blurred all over again, every frame) */
+  .blur .line { filter: blur(calc(max(0, var(--far) - 1) * 0.95px)); }
   .line.on { transform: none; opacity: 1; filter: none; color: var(--lit); }
   /* reading ahead: everything sharp */
   .free .line { filter: none; opacity: 0.6; }
   .free .line.on { opacity: 1; }
   .line:active { transform: scale(0.85); }
 
-  /* a word filling with light, left to right (or right to left), then lifting a hair and glowing */
+  /* a word filling with light, left to right (or right to left), then lifting a hair. The glow
+     grows with it, and is a soft patch behind the word: a real text-shadow was blurred again on
+     every frame, which cost more than all the rest of the page */
   .w {
+    --fill: 90deg;
+    --halo: radial-gradient(closest-side, color-mix(in srgb, var(--glow) calc(var(--p) * 25%), transparent), transparent);
     display: inline-block; color: transparent;
-    -webkit-background-clip: text; background-clip: text;
-    background-image: linear-gradient(90deg, var(--lit) calc(var(--p) * 130% - 30%), var(--dim) calc(var(--p) * 130%));
-    padding: 0.08em 0; margin: -0.08em 0; /* room for the tails of g and y */
-    transition: transform 420ms var(--spring), text-shadow 700ms var(--ease);
+    background-image: linear-gradient(var(--fill), var(--lit) calc(var(--p) * 130% - 30%), var(--dim) calc(var(--p) * 130%)), var(--halo);
+    -webkit-background-clip: text, border-box; background-clip: text, border-box;
+    padding: 0.2em 0.3em; margin: -0.2em -0.3em; /* room for the glow, and the tails of g and y */
+    transition: transform 420ms var(--spring);
   }
-  .rtl .w { background-image: linear-gradient(-90deg, var(--lit) calc(var(--p) * 130% - 30%), var(--dim) calc(var(--p) * 130%)); }
-  .w.done { color: var(--lit); background: none; transform: translateY(-0.045em); text-shadow: 0 0 0.7em color-mix(in srgb, var(--glow) 75%, transparent); }
+  .rtl .w { --fill: -90deg; }
+  .w.done { color: var(--lit); background: var(--halo); transform: translateY(-0.045em); }
 
   /* the same line in another language */
   .also {
@@ -172,7 +178,8 @@
 
   /* no show: just readable */
   .simple .line { transform: none; font-weight: 650; font-size: calc(clamp(19px, 5.2cqw, 30px) * var(--size)); }
-  .simple .w.done { transform: none; text-shadow: none; }
+  .simple .w { --halo: none; }
+  .simple .w.done { transform: none; }
 
   /* one line at a time, as big as it can be */
   .single { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 5cqh; overflow: hidden; }
