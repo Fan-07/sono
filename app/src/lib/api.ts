@@ -142,7 +142,6 @@ export const api = {
   phoneMusic: (ask: boolean) => invoke<LibraryView | null>("phone_music", { ask }),
   libraryImport: (paths: string[]) => invoke<LibraryView>("library_import", { paths }),
   /** Deletes a song Sono saved itself (added on a phone, or downloaded), and refreshes the library. */
-  libraryDeleteOwn: (path: string) => invoke<LibraryView>("library_delete_own", { path }),
   /** How much room Sono's own songs and its stream cache take. */
   storageInfo: () => invoke<Storage>("storage_info"),
   /** Empties the stream cache (saved songs stay). */
