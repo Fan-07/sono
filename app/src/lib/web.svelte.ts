@@ -2,8 +2,10 @@
 import { listen } from "@tauri-apps/api/event";
 import { app } from "./store.svelte";
 import { api } from "./api";
-import { buzz } from "./platform";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { buzz, phone } from "./platform";
 import { net } from "./net.svelte";
+import { standalone } from "./standalone";
 import { LIKED, fromFile, fromWeb, songKeys } from "./liked";
 import { genresIn, type Genre } from "./genres";
 import { webapi, parseTaste, importSummary, type Found, type ImportProgress, type Keys, type OfflineProgress, type Playlist, type WebTrack, type Batch, type PItem, downloadSummary } from "./webapi";
@@ -20,7 +22,8 @@ function readList(key: string): string[] {
 }
 
 class Web {
-  playlists = $state<Playlist[]>([]);
+  // (raw: it's always replaced whole, and watching every field of every song in it is slow)
+  playlists = $state.raw<Playlist[]>([]);
   /** The playlist open on the Playlists screen. */
   openId = $state<string | null>(null);
   /** Words that steer "For you", like "lofi, jazz, Bonobo". */
@@ -32,6 +35,10 @@ class Web {
    *  Sono was reinstalled (`saved` is forgotten then), and a deleted one doesn't. */
   private here = $state<Map<string, boolean>>(new Map());
   private asking = new Map<string, WebTrack>();
+  /** Every song asked about so far, to ask again after some are deleted. */
+  private looked = new Map<string, WebTrack>();
+  /** Where Sono keeps the songs it saved itself: the ones that can be deleted. */
+  private ownMusic = $state("");
   saving = $state<Set<string>>(new Set());
   /** Streaming-only songs saved for offline inside the app, by id. */
   kept = $state<Set<string>>(new Set());
@@ -62,6 +69,7 @@ class Web {
     if (this.started) return;
     this.started = true;
     await listen<ImportProgress>("sono://import", (e) => this.lookedUp(e.payload)).catch(() => {});
+    await listen("sono://playlists", () => webapi.playlists().then((all) => this.setPlaylists(all), () => {})).catch(() => {});
     await listen<OfflineProgress>("sono://offline", (e) => {
       const p = e.payload;
       this.offline = { ...this.offline, [p.id]: p };
@@ -83,6 +91,7 @@ class Web {
     this.playlists = (await app.run(webapi.playlists())) ?? [];
     this.keys = (await app.run(webapi.keysGet())) ?? { jamendo: null, tidal_url: null };
     this.kept = new Set((await webapi.kept().catch(() => [])) ?? []);
+    this.ownMusic = (await webapi.ownMusic().catch(() => "")) || "";
     await this.resumeDownloads();
     // a download the internet cut short carries on once it's back
     net.onBack(() => this.resumeDownloads());
@@ -93,7 +102,7 @@ class Web {
     const all = await webapi.offlineProgress().catch(() => [] as OfflineProgress[]);
     this.offline = { ...this.offline, ...Object.fromEntries(all.map((p) => [p.id, p])) };
     if (!net.online) return;
-    for (const p of all) if (p.done < p.total && !p.running) await webapi.downloadPlaylist(p.id).catch(() => {});
+    for (const p of all) if (p.done < p.total && !p.running) await webapi.downloadPlaylist(p.id, true).catch(() => {});
   }
 
   /** Count again how many of a playlist's songs are on this device. */
@@ -108,10 +117,16 @@ class Web {
     this.importing = p.running ? p : null;
     if (p.running && Date.now() - this.refreshing < 1200) return;
     this.refreshing = Date.now();
+    if (p.running) {
+      // (just its songs: all the playlists with all their pictures is a lot to read every second)
+      const items = await webapi.playlistSongs(p.id).catch(() => null);
+      if (items) this.playlists = this.playlists.map((x) => (x.id === p.id ? { ...x, items } : x));
+      return;
+    }
     const all = await webapi.playlists().catch(() => undefined);
     this.setPlaylists(all);
     const list = all?.find((x) => x.id === p.id);
-    if (p.running || !list) return;
+    if (!list) return;
     await this.count(p.id); // more were found: there may be more to download now
     if (p.total) app.say(importSummary(list.items));
     if (this.thenDownload.delete(p.id) && !list.offline) this.downloadList(list);
@@ -255,6 +270,7 @@ class Web {
   look(t: WebTrack) {
     if (!this.asking.size) setTimeout(() => this.ask(), 0);
     this.asking.set(t.id, t);
+    this.looked.set(t.id, t);
   }
 
   private async ask() {
@@ -267,6 +283,40 @@ class Web {
     const here = new Map(this.here);
     for (const t of tracks) here.set(t.id, ids.has(t.id));
     this.here = here;
+  }
+
+  /** The files of these songs of yours that Sono saved itself: your own music stays out of it. */
+  ownFiles(localIds: string[]): string[] {
+    const dir = this.ownMusic.replace(/[\\/]+$/, "");
+    if (!dir) return [];
+    const ids = new Set(localIds);
+    return app.library.tracks.filter((t) => ids.has(t.id) && t.path.startsWith(dir) && /[\\/]/.test(t.path[dir.length] ?? "")).map((t) => t.path);
+  }
+
+  /** Delete downloaded songs for good, once they've said so. `title`: when it's just one. */
+  async deleteSongs(paths: string[], count: number, title?: string) {
+    const what = title ? `“${title}”` : `${count} songs`;
+    const stays = standalone // (Sono Offline never goes online)
+      ? `Playlists keep a gap where ${title ? "it was" : "they were"}.`
+      : title
+        ? "It stays in your playlists, and plays online when Sono can find it there."
+        : "They stay in your playlists, and play online when Sono can find them there.";
+    const sure = await ask(`${what} will be deleted from this ${phone ? "phone" : "computer"} for good. ${stays}`, {
+      title: title ? "Delete this song?" : "Delete these songs?",
+      kind: "warning",
+      okLabel: "Delete",
+      cancelLabel: "Keep",
+    });
+    if (!sure) return;
+    const r = await app.run(webapi.deleteSongs(paths));
+    if (!r) return;
+    app.library = r.library;
+    this.setPlaylists(r.playlists);
+    this.kept = new Set(r.kept);
+    // the ticks on screen: what's here has changed
+    for (const t of [...this.looked.values()]) this.look(t);
+    if (r.failed.length) app.oops(r.failed[0]);
+    else app.say(title ? `Deleted ${what}` : `${count} songs deleted`);
   }
 
   /** A song that was downloaded and has been deleted since: it can be downloaded again. */

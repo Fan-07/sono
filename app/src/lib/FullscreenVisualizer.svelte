@@ -12,6 +12,7 @@
   import { skin } from "./skin.svelte";
   import Lyrics from "./Lyrics.svelte";
   import { words } from "./words.svelte";
+  import { moving, rest } from "./motion";
   import { swipe } from "./swipe";
   import { drag } from "./drag";
   import { css, tint } from "./tint.svelte";
@@ -37,16 +38,20 @@
   const at = $derived(Math.max(-0.12, Math.min(1.12, page - slide / wide)));
   // the page that's out of sight isn't drawn, once it has slid away
   let settled = $state(true);
+  // (the visualizer goes first: fading something that size costs more than the words sliding in)
+  let faded = $state(true);
   $effect(() => {
     void page;
-    if (slide) return void (settled = false);
+    if (slide) return void (settled = faded = false);
+    const gone = setTimeout(() => (faded = true), 180);
     const done = setTimeout(() => (settled = true), 520);
-    return () => clearTimeout(done);
+    return () => (clearTimeout(gone), clearTimeout(done));
   });
-  const showVis = $derived(page === 0 || !settled);
+  const showVis = $derived(page === 0 || !faded);
   const showWords = $derived(words.can && (page === 1 || !settled));
   function turn(to: boolean) {
-    settled = false;
+    settled = faded = false;
+    if (moving()) rest(520); // one thing at a time: the visualizer holds still while the pages slide
     words.set(to);
     wake();
   }
@@ -161,14 +166,15 @@
   @keyframes in { from { opacity: 0; transform: scale(1.02); } }
   .full.held { transition: none; }
   .page { position: absolute; inset: 0; transition: transform var(--glide-time) var(--glide), opacity var(--glide-time) var(--ease); }
+  .page.vis { transition-duration: 150ms; }
   .held .page, .held .aurora { transition: none; }
   .words { inset: 84px 5vw calc(4vh + 84px); max-width: 1100px; margin-inline: auto; }
-  /* the cover's colours drifting behind the words, 10 steps a second: they're far too soft for
+  /* the cover's colours drifting behind the words, 2 steps a second: they're far too soft for
      anyone to see the steps, and every one redraws the whole screen */
   .aurora { position: absolute; inset: 0; pointer-events: none; overflow: hidden; transition: opacity var(--glide-time) var(--ease); }
   .aurora i { position: absolute; width: 130vmax; height: 130vmax; border-radius: 50%; opacity: 0.42; will-change: transform; }
-  .aurora i:nth-child(1) { left: -60vmax; top: -70vmax; background: radial-gradient(closest-side, var(--c0), transparent); animation: roam 26s steps(260) infinite alternate; }
-  .aurora i:nth-child(2) { right: -70vmax; bottom: -75vmax; background: radial-gradient(closest-side, var(--c1), transparent); animation: roam 34s steps(340) infinite alternate-reverse; }
+  .aurora i:nth-child(1) { left: -60vmax; top: -70vmax; background: radial-gradient(closest-side, var(--c0), transparent); animation: roam 26s steps(52) infinite alternate; }
+  .aurora i:nth-child(2) { right: -70vmax; bottom: -75vmax; background: radial-gradient(closest-side, var(--c1), transparent); animation: roam 34s steps(68) infinite alternate-reverse; }
   @keyframes roam { to { transform: translate(22vmax, 26vmax) scale(1.15); } }
   .head { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; align-items: center; padding: 6px 0 10px; transition: opacity 500ms var(--ease); }
   .grab { width: 120px; height: 22px; display: grid; place-items: center; }

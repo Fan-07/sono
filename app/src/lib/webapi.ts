@@ -1,6 +1,6 @@
 // The public library and playlists: typed wrappers around app/src-tauri/src/web.rs.
 import { invoke } from "@tauri-apps/api/core";
-import type { Status } from "./api";
+import type { LibraryView, Status } from "./api";
 
 export type Source = "tidal" | "saavn" | "ytm" | "youtube" | "audius" | "archive" | "jamendo" | "openverse" | "ccmixter" | "radio" | "deezer" | "itunes" | "musicbrainz" | "discogs";
 export type WebTrack = {
@@ -179,7 +179,8 @@ export const webapi = {
   transferSend: () => invoke<string>("transfer_send"),
   transferReceive: (code: string) => invoke<Received>("transfer_receive", { code }),
   /** Download a whole playlist (runs in the background; "sono://offline" events say how far). */
-  downloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_download", { id }),
+  /** `resume`: carrying on by itself, so songs that were deleted stay deleted. */
+  downloadPlaylist: (id: string, resume = false) => invoke<Playlist[]>("playlist_download", { id, resume }),
   queuePlaylist: (id: string, places: number[], next: boolean) => invoke<Status>("playlist_queue", { id, places, next }),
   undownloadPlaylist: (id: string) => invoke<Playlist[]>("playlist_undownload", { id }),
   playlistCount: (id: string) => invoke<OfflineProgress>("playlist_count", { id }),
@@ -191,6 +192,11 @@ export const webapi = {
   /** Whether an online song is on this device for good (downloaded, kept, or yours already). */
   have: (track: WebTrack) => invoke<boolean>("web_have", { track }),
   /** The same for many songs: the ids of the ones that are here. */
+  /** The files of each of these songs that Sono saved itself. */
+  copies: (tracks: WebTrack[]) => invoke<string[][]>("web_copies", { tracks }),
+  deleteSongs: (paths: string[]) => invoke<{ library: LibraryView; playlists: Playlist[]; kept: string[]; failed: string[] }>("songs_delete", { paths }),
+  ownMusic: () => invoke<string>("own_music_dir"),
+  playlistSongs: (id: string) => invoke<PItem[] | null>("playlist_songs", { id }),
   haveThese: (tracks: WebTrack[]) => invoke<string[]>("web_have_these", { tracks }),
   downloads: () => invoke<DownloadsView>("web_downloads"),
   /** Download many songs in the background; "sono://downloads" events (Batch) say how it goes. */

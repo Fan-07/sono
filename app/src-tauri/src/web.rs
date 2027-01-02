@@ -88,6 +88,10 @@ pub struct WebState {
     /// Songs saved for offline one at a time, by id: removing a playlist's download leaves them.
     kept: Mutex<Vec<String>>,
     kept_path: PathBuf,
+    /// Songs deleted on purpose: a downloaded playlist that has one doesn't fetch it again,
+    /// until it's asked for.
+    let_go: Mutex<Vec<Gone>>,
+    let_go_path: PathBuf,
     /// Playlists being downloaded right now, by id.
     jobs: Mutex<HashSet<String>>,
     /// Songs already on this device, whatever they were called where they came from: your
@@ -143,6 +147,8 @@ impl WebState {
             offline_dir: data_dir.join("offline"),
             kept: Mutex::new(read(&data_dir.join("offline").join("kept.json")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             kept_path: data_dir.join("offline").join("kept.json"),
+            let_go: Mutex::new(read(&data_dir.join("offline").join("deleted.json")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            let_go_path: data_dir.join("offline").join("deleted.json"),
             jobs: Mutex::new(HashSet::new()),
             here: Mutex::new(HashMap::new()),
             saving: Mutex::new(HashSet::new()),
@@ -357,6 +363,56 @@ struct Here {
     artist: String,
     duration: f64,
     path: PathBuf,
+}
+
+/// A song that was deleted, whichever id or file it had.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Gone {
+    title: String,
+    artist: String,
+    duration: f64,
+}
+
+impl Gone {
+    fn is(&self, title: &str, artist: &str, duration: f64) -> bool {
+        use sono_core::catalog::{recording_key, same_recording};
+        recording_key(&self.title) == recording_key(title) && same_recording((&self.artist, self.duration), (artist, duration))
+    }
+}
+
+/// Whether this song was deleted on purpose (and hasn't been asked for since).
+fn was_let_go(web: &WebState, t: &WebTrack) -> bool {
+    web.let_go.lock().unwrap().iter().any(|g| g.is(&t.title, &t.artist, t.duration))
+}
+
+fn let_go(web: &WebState, songs: &[Gone]) {
+    let mut all = web.let_go.lock().unwrap();
+    for g in songs {
+        if !all.iter().any(|x| x.is(&g.title, &g.artist, g.duration)) {
+            all.push(g.clone());
+        }
+    }
+    save_let_go(web, &all);
+}
+
+/// These are being downloaded by hand: they're wanted again.
+fn want_again(web: &WebState, songs: &[WebTrack]) {
+    let mut all = web.let_go.lock().unwrap();
+    let n = all.len();
+    all.retain(|g| !songs.iter().any(|t| g.is(&t.title, &t.artist, t.duration)));
+    if all.len() != n {
+        save_let_go(web, &all);
+    }
+}
+
+fn save_let_go(web: &WebState, all: &[Gone]) {
+    if let Some(dir) = web.let_go_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_vec(all) {
+        let _ = write_atomic(&web.let_go_path, &json);
+    }
 }
 
 /// The file of this same recording that's already on this device under another name: from
@@ -1630,6 +1686,7 @@ pub struct Saved {
 pub async fn web_download(app: AppHandle, track: WebTrack) -> Res<Saved> {
     blocking(move || {
         let web = app.state::<WebState>();
+        want_again(&web, std::slice::from_ref(&track));
         let keys = web.keys.lock().unwrap().clone();
         // (here already, under another name or from before Sono was reinstalled: nothing to look up)
         if let Some(path) = twin(&web, &track).filter(|p| !p.starts_with(&web.offline_dir)) {
@@ -1884,6 +1941,7 @@ pub fn web_download_all(app: AppHandle, tracks: Vec<WebTrack>) -> Res<String> {
     let (app2, id) = (app.clone(), job.clone());
     std::thread::spawn(move || {
         let web = app2.state::<WebState>();
+        want_again(&web, &tracks);
         let keys = web.keys.lock().unwrap().clone();
         let batch = Mutex::new(Batch { job: id, total: tracks.len(), running: true, ..Default::default() });
         let _ = app2.emit("sono://downloads", batch.lock().unwrap().clone());
@@ -2020,6 +2078,16 @@ pub fn playlists_get(st: State<'_, AppState>, web: State<'_, WebState>) -> Vec<P
     web.playlists.lock().unwrap().clone()
 }
 
+/// One playlist's songs, for showing them as they're found: without every other playlist and
+/// its pictures.
+#[tauri::command]
+pub fn playlist_songs(st: State<'_, AppState>, web: State<'_, WebState>, id: String) -> Option<Vec<PItem>> {
+    if upgrade_playlists(&st, &web) {
+        let _ = web.save_playlists();
+    }
+    web.playlists.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.items.clone())
+}
+
 /// Playlist songs that were only previews (or not found) play your own file of the song
 /// once it's in your library, or a full free copy a search has found for it since.
 /// Returns whether anything changed.
@@ -2116,6 +2184,7 @@ const LIKED: &str = "liked";
 /// Put songs in Liked songs, or take them out.
 #[tauri::command]
 pub fn songs_like(app: AppHandle, web: State<'_, WebState>, songs: Vec<PItem>, on: bool) -> Res<Vec<Playlist>> {
+    let liked: Vec<WebTrack> = songs.iter().filter_map(|s| s.web.clone()).collect();
     let download = {
         let mut all = web.playlists.lock().unwrap();
         like(&mut all, songs, on);
@@ -2123,6 +2192,7 @@ pub fn songs_like(app: AppHandle, web: State<'_, WebState>, songs: Vec<PItem>, o
     };
     web.save_playlists()?;
     if download {
+        want_again(&web, &liked);
         start_download(&app, LIKED);
     }
     Ok(web.playlists.lock().unwrap().clone())
@@ -2169,6 +2239,7 @@ pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppS
             })
             .collect()
     };
+    let added = tracks.clone();
     new.extend(tracks.into_iter().map(|t| PItem {
         title: t.title.clone(),
         artist: t.artist.clone(),
@@ -2184,6 +2255,7 @@ pub fn playlist_add(app: AppHandle, web: State<'_, WebState>, st: State<'_, AppS
     }
     web.save_playlists()?;
     if web.playlists.lock().unwrap().iter().any(|p| p.id == id && p.offline) {
+        want_again(&web, &added);
         start_download(&app, &id);
     }
     Ok(web.playlists.lock().unwrap().clone())
@@ -2407,7 +2479,7 @@ fn start_download(app: &AppHandle, id: &str) {
             let todo: Vec<WebTrack> = {
                 let all = web.playlists.lock().unwrap();
                 let Some(p) = all.iter().find(|p| p.id == id && p.offline) else { break };
-                web_songs(p).into_iter().filter(|t| !tried.contains(&t.id) && !have_copy(&web, t) && !no_free_copy(&web, t)).collect()
+                web_songs(p).into_iter().filter(|t| !tried.contains(&t.id) && !have_copy(&web, t) && !no_free_copy(&web, t) && !was_let_go(&web, t)).collect()
             };
             if todo.is_empty() {
                 break;
@@ -2457,13 +2529,18 @@ fn start_download(app: &AppHandle, id: &str) {
 
 /// Download a playlist: every online song in it is kept in full, so it plays with no
 /// internet. Runs in the background; "sono://offline" events say how far along it is.
-/// Calling it again for a downloaded playlist fetches whatever's still missing.
+/// Calling it again for a downloaded playlist fetches whatever's still missing. `resume`: Sono
+/// is carrying on by itself, so songs that were deleted stay deleted.
 #[tauri::command]
-pub fn playlist_download(app: AppHandle, web: State<'_, WebState>, id: String) -> Res<Vec<Playlist>> {
-    {
+pub fn playlist_download(app: AppHandle, web: State<'_, WebState>, id: String, resume: Option<bool>) -> Res<Vec<Playlist>> {
+    let songs = {
         let mut all = web.playlists.lock().unwrap();
         let p = all.iter_mut().find(|p| p.id == id).ok_or_else(|| fail("that playlist is gone"))?;
         p.offline = true;
+        web_songs(p)
+    };
+    if !resume.unwrap_or(false) {
+        want_again(&web, &songs);
     }
     web.save_playlists()?;
     if !crate::connection::check(&app) {
@@ -2513,6 +2590,7 @@ pub async fn playlist_count(app: AppHandle, id: String) -> Res<OfflineProgress> 
 pub async fn web_keep(app: AppHandle, track: WebTrack) -> Res<()> {
     blocking(move || {
         let web = app.state::<WebState>();
+        want_again(&web, std::slice::from_ref(&track));
         let _claim = Claim::on(&web, &track);
         keep_song(&web, &track).map_err(|e| crate::connection::explain(&app, e))?;
         crate::lyrics::fetch_later(&app, vec![web_qitem(&web, &track)]);
@@ -2544,6 +2622,206 @@ pub fn web_unkeep(web: State<'_, WebState>, id: String) -> Res<()> {
         let _ = std::fs::remove_dir_all(web.offline_dir.join(library::id_of(&id)));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- deleting songs
+
+/// Files of an online song that Sono saved itself, so they can be deleted. Your own music
+/// isn't among them, even when it's the same song.
+fn own_copies(web: &WebState, own: &Path, t: &WebTrack) -> Vec<PathBuf> {
+    let t = as_full(web, t);
+    let mut all: Vec<PathBuf> = Vec::new();
+    for p in [saved_path(web, &t), web.music_dir.join(online::file_name_for(&t)), offline_path(web, &t)].into_iter().chain(twin(web, &t)) {
+        if !all.contains(&p) && p.is_file() && is_ours(web, own, &p) {
+            all.push(p);
+        }
+    }
+    all
+}
+
+fn is_ours(web: &WebState, own: &Path, p: &Path) -> bool {
+    crate::phone::is_inside(p, own) || crate::phone::is_inside(p, &web.offline_dir)
+}
+
+/// The same for each of these songs, for the menu to know whether there's something to delete.
+#[tauri::command]
+pub async fn web_copies(app: AppHandle, tracks: Vec<WebTrack>) -> Res<Vec<Vec<PathBuf>>> {
+    blocking(move || {
+        let (web, own) = (app.state::<WebState>(), crate::phone::own_music(&app));
+        Ok(tracks.iter().map(|t| own_copies(&web, &own, t)).collect())
+    })
+    .await
+}
+
+/// What's left after deleting songs.
+#[derive(Serialize)]
+pub struct AfterDelete {
+    library: crate::commands::LibraryView,
+    playlists: Vec<Playlist>,
+    kept: Vec<String>,
+    /// Files that couldn't be deleted, and why.
+    failed: Vec<String>,
+}
+
+/// Delete songs Sono saved itself, by their files, for good. They leave the queue (the next one
+/// plays on if one of them was playing) and the library; playlists keep them, and play them
+/// online if they can. Refuses anything Sono didn't save: your other files are never touched.
+#[tauri::command]
+pub async fn songs_delete(app: AppHandle, paths: Vec<PathBuf>) -> Res<AfterDelete> {
+    blocking(move || {
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        let own = crate::phone::own_music(&app);
+        if paths.is_empty() || !paths.iter().all(|p| is_ours(&web, &own, p)) {
+            return Err(fail("Sono only deletes songs it saved itself"));
+        }
+        let songs: Vec<Gone> = {
+            let known = st.library.lock().unwrap().tracks.iter().filter(|t| paths.contains(&t.path)).cloned().collect::<Vec<_>>();
+            let read = |p: &PathBuf| known.iter().find(|t| &t.path == p).cloned().unwrap_or_else(|| library::read_track(p));
+            paths.iter().map(read).map(|t| Gone { title: t.title, artist: t.artist, duration: t.duration }).collect()
+        };
+        let files = with_kept_copies(&web, paths.clone(), &songs);
+        // (first, so a playlist that's downloading now doesn't fetch them right back)
+        let_go(&web, &songs);
+        let play_on = crate::state::leave_files(&app, &files.iter().cloned().collect());
+        let (gone, failed) = delete_files(&web, &own, files);
+        if !failed.is_empty() {
+            let here = |g: &Gone| paths.iter().zip(&songs).any(|(p, s)| s == g && !gone.contains(p));
+            web.let_go.lock().unwrap().retain(|g| !here(g));
+            save_let_go(&web, &web.let_go.lock().unwrap());
+        }
+
+        {
+            let _one = st.scanning.lock().unwrap_or_else(|e| e.into_inner());
+            let mut lib = st.library.lock().unwrap();
+            lib.tracks.retain(|t| !gone.contains(&t.path));
+            lib.save(&st.lib_path).map_err(|e| fail(format!("couldn't save the library: {e}")))?;
+        }
+        note_library(&app);
+        st.covers.lock().unwrap().clear();
+        let lost = leave_playlists(&mut web.playlists.lock().unwrap(), &gone);
+        web.save_playlists()?;
+        find_online(&app, lost);
+        if let Some(at) = play_on {
+            // (opening it can take a while when it's an online one)
+            let app = app.clone();
+            std::thread::spawn(move || crate::state::start(&app, at));
+        }
+        Ok(AfterDelete {
+            library: crate::commands::view(&st),
+            playlists: web.playlists_snapshot(),
+            kept: web.kept.lock().unwrap().clone(),
+            failed,
+        })
+    })
+    .await
+}
+
+/// These files, and the copies of the same songs that are kept inside Sono for a playlist:
+/// with one of those left, a deleted song would still be there.
+fn with_kept_copies(web: &WebState, mut files: Vec<PathBuf>, songs: &[Gone]) -> Vec<PathBuf> {
+    let here = web.here.lock().unwrap();
+    for g in songs {
+        let same = here.get(&sono_core::catalog::recording_key(&g.title)).into_iter().flatten();
+        for h in same.filter(|h| h.path.starts_with(&web.offline_dir) && g.is(&g.title, &h.artist, h.duration) && h.path.is_file()) {
+            if !files.contains(&h.path) {
+                files.push(h.path.clone());
+            }
+        }
+    }
+    files
+}
+
+/// Delete them, and the folders that leaves empty. Returns the ones that are gone, and what
+/// went wrong with the rest.
+fn delete_files(web: &WebState, own: &Path, files: Vec<PathBuf>) -> (HashSet<PathBuf>, Vec<String>) {
+    let (mut gone, mut failed) = (HashSet::new(), Vec::new());
+    for p in files {
+        match std::fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                failed.push(e.to_string());
+                continue;
+            }
+        }
+        // (only ever removes a folder with nothing in it)
+        let root = if p.starts_with(&web.offline_dir) { &web.offline_dir } else { own };
+        for dir in p.ancestors().skip(1).take_while(|d| d.starts_with(root) && *d != root && *d != web.music_dir) {
+            if std::fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+        gone.insert(p);
+    }
+    let mut kept = web.kept.lock().unwrap();
+    let n = kept.len();
+    kept.retain(|k| !gone.iter().any(|p| p.parent() == Some(&web.offline_dir.join(library::id_of(k)))));
+    if kept.len() != n
+        && let Ok(json) = serde_json::to_vec(&*kept)
+    {
+        let _ = write_atomic(&web.kept_path, &json);
+    }
+    (gone, failed)
+}
+
+/// Playlists that had these files: the songs stay in them, as the online song if Sono knows one.
+/// Returns the ones it has to look for.
+fn leave_playlists(all: &mut [Playlist], gone: &HashSet<PathBuf>) -> Vec<online::Wanted> {
+    let ids: HashSet<String> = gone.iter().map(|p| library::id_of(&p.to_string_lossy())).collect();
+    let online: Vec<WebTrack> = all.iter().flat_map(|p| &p.items).filter_map(|i| i.web.clone()).filter(|w| !w.preview && !w.stream.is_empty()).collect();
+    let mut lost: Vec<online::Wanted> = Vec::new();
+    for i in all.iter_mut().flat_map(|p| &mut p.items) {
+        if let Some(w) = &mut i.web
+            && w.mine.as_ref().is_some_and(|m| ids.contains(m))
+        {
+            w.mine = None;
+        }
+        if !i.local.as_ref().is_some_and(|p| gone.contains(p)) {
+            continue;
+        }
+        i.local = None;
+        i.sure = None;
+        if i.web.is_none() {
+            let g = Gone { title: i.title.clone(), artist: i.artist.clone(), duration: i.duration };
+            i.web = online.iter().find(|w| g.is(&w.title, &w.artist, w.duration)).cloned();
+        }
+        if lacking(i) && !lost.iter().any(|w| w.title == i.title && w.artist == i.artist) {
+            lost.push(online::Wanted { title: i.title.clone(), artist: i.artist.clone(), album: i.album.clone(), duration: i.duration, isrc: None });
+        }
+    }
+    lost
+}
+
+/// Look for songs whose file was deleted online, in the background, so playlists can still play
+/// them. ("sono://playlists" says some were found.)
+fn find_online(app: &AppHandle, lost: Vec<online::Wanted>) {
+    if lost.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if !crate::connection::check(&app) {
+            return;
+        }
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        let keys = web.keys_snapshot();
+        let local: Vec<(String, String, PathBuf)> = {
+            let lib = st.library.lock().unwrap();
+            lib.tracks.iter().map(|t| (online::norm(&t.title), online::norm(&t.artist), t.path.clone())).collect()
+        };
+        for want in lost {
+            if sono_core::net::blocked() {
+                break;
+            }
+            let found = match_one(&want, &local, &keys);
+            if found.local.is_none() && found.web.is_none() {
+                continue;
+            }
+            web.playlists.lock().unwrap().iter_mut().for_each(|p| fill_in(&mut p.items, &want, &found));
+            let _ = web.save_playlists();
+            let _ = app.emit("sono://playlists", ());
+        }
+    });
 }
 
 /// What has been downloaded for offline listening, separated by song, album and playlist.
@@ -2592,8 +2870,14 @@ pub fn web_have(web: State<'_, WebState>, track: WebTrack) -> bool {
 #[tauri::command]
 pub async fn web_have_these(app: AppHandle, tracks: Vec<WebTrack>) -> Res<Vec<String>> {
     blocking(move || {
-        let web = app.state::<WebState>();
-        Ok(tracks.iter().filter(|t| have_copy(&web, t)).map(|t| t.id.clone()).collect())
+        let (st, web) = (app.state::<AppState>(), app.state::<WebState>());
+        // (a search from before a song of yours was deleted still says it's yours)
+        let yours: HashSet<String> = st.library.lock().unwrap().tracks.iter().map(|t| t.id.clone()).collect();
+        let now = |mut t: WebTrack| {
+            t.mine = t.mine.filter(|m| yours.contains(m));
+            t
+        };
+        Ok(tracks.into_iter().map(now).filter(|t| have_copy(&web, t)).map(|t| t.id).collect())
     })
     .await
 }
@@ -3018,6 +3302,73 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_deleted_song_stays_deleted_until_its_asked_for() {
+        let dir = std::env::temp_dir().join(format!("sono-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (data, own) = (dir.join("data"), dir.join("Music").join("Sono"));
+        let web = WebState::new(&data, own.clone());
+        let put = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        };
+        let (a, b) = (WebTrack { album: "Kites".into(), ..song("a") }, WebTrack { album: "Kites".into(), ..song("b") });
+        let (file, other, kept) = (saved_path(&web, &a), saved_path(&web, &b), offline_path(&web, &a));
+        for p in [&file, &other, &kept] {
+            put(p);
+        }
+        remember_kept(&web, "a").unwrap();
+        add_here(&mut web.here.lock().unwrap(), &a.title, Here { artist: a.artist.clone(), duration: 0.0, path: kept.clone() });
+
+        // the same song in your own folder is never offered
+        let yours = dir.join("Music").join("mine.mp3");
+        put(&yours);
+        let c = song("c");
+        add_here(&mut web.here.lock().unwrap(), &c.title, Here { artist: c.artist.clone(), duration: 0.0, path: yours.clone() });
+        assert!(have_copy(&web, &c));
+        assert!(own_copies(&web, &own, &c).is_empty() && !is_ours(&web, &own, &yours));
+        assert!(!is_ours(&web, &own, &own.join("..").join("mine.mp3")), "no way out of the folder");
+        assert_eq!(own_copies(&web, &own, &a), [file.clone(), kept.clone()]);
+
+        let gone = [Gone { title: a.title.clone(), artist: a.artist.clone(), duration: 200.0 }];
+        let files = with_kept_copies(&web, vec![file.clone()], &gone);
+        assert_eq!(files, [file.clone(), kept.clone()], "the copy a playlist kept goes too");
+        let_go(&web, &gone);
+        let (deleted, failed) = delete_files(&web, &own, files);
+        assert!(failed.is_empty() && deleted.len() == 2 && !file.exists() && !kept.exists());
+        assert!(other.is_file(), "the rest of the album stays");
+        assert!(web.kept.lock().unwrap().is_empty() && !have_copy(&web, &a));
+        delete_files(&web, &own, vec![other.clone()]);
+        assert!(own.is_dir() && !other.parent().unwrap().parent().unwrap().exists(), "no empty folders left behind");
+
+        // remembered after a restart, and forgotten once it's downloaded by hand
+        let web = WebState::new(&data, own);
+        assert!(was_let_go(&web, &a) && !was_let_go(&web, &b));
+        want_again(&web, std::slice::from_ref(&a));
+        assert!(!was_let_go(&web, &a));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playlists_keep_a_deleted_song() {
+        let file = PathBuf::from("/m/Sono/a.mp3");
+        let mine = |title: &str, p: &str| PItem { title: title.into(), artist: "Mira Vale".into(), local: Some(p.into()), ..Default::default() };
+        let mut streamed = offline_playlist("2", &["a"]);
+        streamed.items[0].web.as_mut().unwrap().mine = Some(library::id_of("/m/Sono/a.mp3"));
+        let mut all = vec![
+            Playlist { id: "1".into(), items: vec![mine("Song a", "/m/Sono/a.mp3"), mine("Song z", "/m/Sono/z.mp3"), mine("Song b", "/m/b.mp3")], ..Default::default() },
+            streamed,
+        ];
+        let lost = leave_playlists(&mut all, &HashSet::from([file, "/m/Sono/z.mp3".into()]));
+        let now = &all[0].items;
+        assert_eq!(now.len(), 3);
+        assert_eq!(now[0].web.as_ref().map(|w| w.id.as_str()), Some("a"), "another playlist knew it online");
+        assert!(now[0].local.is_none() && now[1].local.is_none() && now[1].web.is_none());
+        assert!(now[2].local.is_some(), "not deleted");
+        assert_eq!(lost.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Song z"]);
+        assert!(all[1].items[0].web.as_ref().unwrap().mine.is_none());
     }
 
     #[test]

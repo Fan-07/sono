@@ -6,17 +6,17 @@
 
 <p align="center"><a href="#install"><b>Install</b></a> · <a href="#on-your-phone">On your phone</a> · <a href="#secret-messages">Secret messages</a> · <a href="docs/guide.md">Everything it can do</a></p>
 
-<p align="center"><img src="docs/hero.webp" width="900" alt="Sono on a computer, playing a song with its dot visualizer, next to Sono on a phone showing the album library"></p>
+<p align="center"><img src="docs/hero.webp" width="900" alt="Sono on a computer, playing Let It Happen by Tame Impala with its wave in the cover's colours, next to Sono on a phone showing the album library"></p>
 
 Sono started as a normal music player: your library, albums, playlists, and a visualizer that's honestly the main character. Then it got a second job. Type a message, pick a song, and Sono tucks it into the music as tiny tones way up high where your ears barely care. Send the song to a friend and their Sono finds the message and reads it.
 
 ## See it move
 
 <p align="center">
-  <img src="docs/gifs/listen.gif" width="76%" alt="The dot visualizer dancing along to a song on a computer">
-  <img src="docs/gifs/phone.gif" width="22%" alt="The phone's visualizer: a flowing wave in the colours of the album cover">
+  <img src="docs/gifs/listen.gif" width="76%" alt="The dots visualizer dancing along to Feel Good Inc. by Gorillaz on a computer">
+  <img src="docs/gifs/phone.gif" width="22%" alt="The wave visualizer on a phone, in the colours of the album cover">
 </p>
-<p align="center"><sub>dots on computers, a wave in the cover's colours on phones. like the other one better? swap it in Themes.</sub></p>
+<p align="center"><sub>left: dots. right: the wave, which takes its colours from the album cover. you start with the wave, swap it in Themes.</sub></p>
 
 ## What's in it
 
@@ -28,21 +28,26 @@ Add your music folder once and Sono sorts it into albums. Nothing gets copied or
 
 ### Songs you don't have yet
 
-**Discover** searches free online music while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. Before you search, it has mixes made for you, stations, new releases and playlists picked from what you play. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
+**Discover** starts with mixes made for you, stations, new releases and playlists, picked from what you play.
 
-<p align="center"><img src="docs/search.webp" width="820" alt="Searching for an artist in Discover: the artist on top, their songs next to it, and songs from your own library underneath"></p>
+<p align="center"><img src="docs/discover.webp" width="820" alt="The Discover screen: your playlists and artists on top, then mixes made for Fawn and stations built around artists like Tame Impala, Weezer and Radiohead"></p>
+
+Or just search. It answers while you type, typos and all, and even finds a song from a line of its lyrics. Play a song right away, or download it for later. There's live radio and hours-long mixes too. [Where the music comes from](docs/sources.md).
+
+<p align="center"><img src="docs/search.webp" width="820" alt="Searching for Weezer in Discover: the band on top with a play button, then a Weezer station and playlists, then their songs and albums"></p>
 
 ### Playlists, including the ones you already have
 
 Mix your own files with songs from Discover. Paste a public **Spotify** or **YouTube Music** playlist link and Sono makes the same playlist for you. One tap downloads a playlist so it plays with no internet.
 
-<p align="center"><img src="docs/playlists.webp" width="820" alt="The Playlists tab in Library: buttons to make or import a playlist, your own playlists, and one brought over from Spotify"></p>
+<p align="center"><img src="docs/playlists.webp" width="820" alt="The Playlists tab in Library: buttons to make or import a playlist, your own playlists, and two brought over from Spotify"></p>
 
 ### And the small stuff
 
 - **Lyrics** that follow the song line by line. Tap a line to jump there, or read them in your own language.
 - **Songs run into each other** instead of stopping and starting. Turn it off in Settings → Playback.
 - **Liked songs**: tap the heart and the song is in a playlist of its own.
+- **Your name and picture**, if you like. They stay on your device.
 - **Speed** from 0.1× to 10×, and a **sleep timer** that fades the music out.
 - **Offline mode**: one switch and Sono never touches the internet.
 - Media keys, headphone buttons and your system's own music controls all work.
@@ -54,14 +59,11 @@ The long version is in the [guide](docs/guide.md).
 
 It's the same app, made to fit your hand. Swipe the song to skip it, lock the phone and it keeps playing.
 
-<p align="center"><img src="docs/phone.webp" width="900" alt="Four phone screens: a song playing with the wave, its lyrics, a playlist, and a search in Discover"></p>
+<p align="center"><img src="docs/phone.webp" width="900" alt="Four phone screens: Discover, a song playing with the wave, lyrics lighting up word by word, and a playlist"></p>
 
 There are three home screen widgets, a player, a cover and a black and white player, and Android's own player (in your notifications and on the lock screen) gets the wave too.
 
-<p align="center">
-  <img src="docs/widgets.webp" width="38%" alt="An Android home screen with Sono's player widget and cover widget">
-  <img src="docs/lock-screen.webp" width="46%" alt="Android's own music player showing a song from Sono, with the wave in the cover's colours">
-</p>
+<p align="center"><img src="docs/widgets.webp" width="420" alt="Two of Sono's home screen widgets playing Alive by Pearl Jam: the player in the cover's colours, and the black and white one"></p>
 
 [Get the Android app](#android-phone) · [more about Sono on a phone](docs/phone.md)
 
@@ -204,11 +206,11 @@ Installed Sono again? Songs still in `Music/Sono` are back in your library, mark
 
 | | download | installed |
 |---|---|---|
-| **Linux** | about 10 MB | **about 24 MB** |
-| Linux, as an AppImage | about 86 MB | the same (it carries its own copies of the libraries) |
+| **Linux** | about 11 MB | **about 26 MB** |
+| Linux, as an AppImage | about 87 MB | the same (it carries its own copies of the libraries) |
 | **Windows** | about 8 MB | |
-| **Mac** | about 19 MB | **about 40 MB** (it holds an Apple Silicon and an Intel copy) |
-| **Android** | about 17 MB | |
+| **Mac** | about 20 MB | **about 43 MB** (it holds an Apple Silicon and an Intel copy) |
+| **Android** | about 19 MB | |
 
 Your settings and library list add a few KB. Sono draws its window with your system's web view, which most computers already have. If a Linux doesn't, the installer adds it: about 177 MB on a bare Ubuntu 24.04.
 
@@ -246,4 +248,4 @@ Making installers, how releases work and what's in each folder: [docs/building.m
 
 Fonts are [Doto](https://fonts.google.com/specimen/Doto) and [Inter](https://rsms.me/inter/), both under the SIL Open Font License. Sono itself is MIT, so do whatever, just don't blame me.
 
-<sub>The songs, artists and covers in these pictures are made up.</sub>
+<sub>Album covers and artist pictures belong to the people who made them. They're only here to show what Sono looks like, and none of them are connected to Sono.</sub>

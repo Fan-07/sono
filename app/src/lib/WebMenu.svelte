@@ -24,13 +24,8 @@
     const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     pos = { left: m.x, top: m.y };
     tick().then(() => {
-      if (!el) return;
-      const r = { width: el.offsetWidth, height: el.offsetHeight }; // (its real size: it is still springing open)
-      pos = {
-        left: Math.min(m.x, window.innerWidth - r.width - 8),
-        top: m.y + r.height > window.innerHeight - 8 ? Math.max(8, m.y - r.height) : m.y,
-      };
-      el.querySelector("button")?.focus();
+      place(m);
+      el?.querySelector("button")?.focus();
     });
     return () =>
       setTimeout(() => {
@@ -38,6 +33,35 @@
         const now = document.activeElement;
         if (back?.isConnected && (!now || now === document.body)) back.focus({ preventScroll: true });
       });
+  });
+
+  function place(m: { x: number; y: number }) {
+    if (!el) return;
+    const r = { width: el.offsetWidth, height: el.offsetHeight }; // (its real size: it is still springing open)
+    pos = {
+      left: Math.min(m.x, window.innerWidth - r.width - 8),
+      top: m.y + r.height > window.innerHeight - 8 ? Math.max(8, m.y - r.height) : m.y,
+    };
+  }
+
+  /** What Sono saved itself of the songs the menu is for: how many of them, and their files. */
+  let saved = $state<{ count: number; paths: string[] }>({ count: 0, paths: [] });
+  $effect(() => {
+    const m = web.menu;
+    saved = { count: 0, paths: [] };
+    if (!m) return;
+    const mine = web.ownFiles(m.local ?? []);
+    saved = { count: mine.length, paths: mine };
+    if (!m.tracks.length) return;
+    let live = true;
+    webapi.copies(m.tracks).then(async (all) => {
+      const here = all.filter((c) => c.length);
+      if (!live || !here.length) return;
+      saved = { count: mine.length + here.length, paths: [...new Set([...mine, ...here.flat()])] };
+      await tick();
+      if (live) place(m); // it's taller now
+    }, () => {});
+    return () => (live = false);
   });
 
   $effect(() => {
@@ -98,7 +122,7 @@
       {#if !net.offlineMode}
       {#if isRadio(one)}
         <!-- (live: nothing to save) -->
-      {:else if one.preview || !one.downloadable}
+      {:else if one.preview || one.downloadable}
         <button role="menuitem" disabled={web.has(one) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.has(one) ? "check" : "save"} size={20} />{web.has(one) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
         </button>
@@ -126,6 +150,13 @@
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "reveal"))}><Icon name="eye" size={20} />Reveal a hidden message</button>
       <button role="menuitem" onclick={() => then(() => app.openInCipher({ path: oneFile }, "hide"))}><Icon name="hide" size={20} />Hide a message in it</button>
     {/if}
+    <!-- (one saved by itself for offline has its own way out, above) -->
+    {#if saved.count && !(one && web.kept.has(one.id))}
+      {@const all = tracks.length + local.length}
+      {@const title = all === 1 ? (one?.title ?? app.library.tracks.find((t) => t.id === local[0])?.title) : undefined}
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" class="danger" onclick={() => then(() => web.deleteSongs(saved.paths, saved.count, title))}><Icon name="trash" size={20} />{saved.count === all ? (title ? "Delete song" : `Delete ${all} songs`) : `Delete ${saved.count} downloaded ${saved.count === 1 ? "song" : "songs"}`}</button>
+    {/if}
   </div>
 {/if}
 
@@ -135,6 +166,8 @@
     position: fixed;
     z-index: 61;
     min-width: 240px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     padding: 6px;
     border-radius: var(--r-m);
     background: var(--surface-2);
@@ -169,4 +202,5 @@
     }
     .menu button { padding: 14px 16px; font-size: 16px; }
   }
+  .danger { color: var(--red); }
 </style>

@@ -181,7 +181,17 @@ mockIPC(
       case "phone_take_opened": case "phone_bars": case "phone_immersive": return null;
       case "desktop_take_opened": return [];
       case "storage_info": case "storage_clear_cache": return { songs: 412_000_000, song_count: 12, cache: cmd === "storage_info" ? 187_000_000 : 0 };
-      case "library_delete_own": return library;
+      case "plugin:dialog|message": return Object.values(a.buttons ?? {}).flat()[0] ?? "Ok"; // yes to everything
+      case "own_music_dir": return library.tracks[1]?.path.replace(/\/[^/]+$/, "") ?? "/music/Sono"; // one album's songs are Sono's own
+      case "web_copies": return a.tracks.map((t: { id: string }) => (haveIt.has(t.id) ? [`/music/Sono/${t.id}.mp3`] : []));
+      case "songs_delete": {
+        const gone = library.tracks.filter((t) => a.paths.includes(t.path)).map((t) => t.id);
+        library.tracks = library.tracks.filter((t) => !gone.includes(t.id));
+        library.albums = library.albums.map((x) => ({ ...x, tracks: x.tracks.filter((t) => !gone.includes(t)) })).filter((x) => x.tracks.length);
+        for (const p of a.paths) haveIt.delete(String(p).split("/").pop()!.replace(".mp3", ""));
+        playlists = playlists.map((p) => ({ ...p, items: p.items.map((i: any) => (a.paths.includes(i.local) ? { ...i, local: null } : i)) }));
+        return { library: structuredClone(library), playlists, kept: [], failed: q.get("fail") ? ["Permission denied (os error 13)"] : [] };
+      }
       case "cover": if (q.get("nocovers") || a.albumId === "web:artist:nameless") return null; return String(a.albumId).startsWith("web:") ? art(a.albumId) : art(a.albumId);
       case "cipher_reveal": return { kind: "text", text: "meet me where the river bends. bring the blue umbrella.", found: found[0] };
       case "set_similar": status.similar_from = a.on ? 1 : null; return status;
@@ -342,6 +352,7 @@ mockIPC(
       case "recent_play": return status;
       case "web_keys_get": return { jamendo: null };
       case "playlists_get": return playlists;
+      case "playlist_songs": return playlists.find((x) => x.id === a.id)?.items ?? null;
       case "playlist_save": {
         const p = { ...a.playlist, id: a.playlist.id || `p${Date.now()}` };
         const was = playlists.find((x) => x.id === p.id);
