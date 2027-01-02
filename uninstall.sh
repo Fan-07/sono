@@ -3,7 +3,7 @@
 # the app, the `sono` command, its menu entry and icon, and its saved settings,
 # library list and cache. Your music files and the source code folder are never touched.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/uninstall.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/uninstall.sh | sh
 #
 # Options (after `sh -s --` when piping):
 #   -y, --yes     don't ask before removing
@@ -106,7 +106,7 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 PKG=""
 if has pacman && pacman -Q sono-bin >/dev/null 2>&1; then
   PKG="pacman"; add "the Sono package (pacman: sono-bin), plus libraries only it needed"
-elif has dpkg-query && [ "$(dpkg-query -W -f='${Status} ${Maintainer}' sono 2>/dev/null)" = "install ok installed Fan-07" ]; then
+elif has dpkg-query && dpkg-query -W -f='${Status} ${Maintainer}' sono 2>/dev/null | grep -qxE 'install ok installed (fa-wn|Fan-07)'; then  # older packages say Fan-07
   PKG="apt"; add "the Sono package (apt: sono)"
 elif has rpm; then
   for name in sono Sono; do

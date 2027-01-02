@@ -110,7 +110,7 @@ You get **Sono** in your app menu. Computers also get the [`sono` command](#the-
 Paste this into a terminal and press Enter:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/install.sh | sh
 ```
 
 It works out which Linux you have and installs Sono the normal way for it. It may ask for your password. Needs a 64-bit PC (x86_64).
@@ -149,7 +149,7 @@ Download **[Sono-windows-setup.exe](https://github.com/fa-wn/sono/releases/lates
 Open **Terminal** (press ⌘ Space, type `terminal`, press Enter), paste this and press Enter:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/install.sh | sh
 ```
 
 Sono lands in your Applications folder. No password, nothing to click through, and it works on every Mac, Apple Silicon or Intel.
@@ -189,7 +189,7 @@ Sono tells you when there's a new version. Click **Update now**, on the little c
 **Linux and Mac:** paste this into a terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/uninstall.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/uninstall.sh | sh
 ```
 
 It asks once, then removes the app, the `sono` command, and Sono's settings and cache. It never touches your music. Put `-s -- --keep-data` after `sh` to keep your settings for later.
