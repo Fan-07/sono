@@ -7,9 +7,9 @@
 
 use std::process::Command;
 
-pub const REPO_URL: &str = "https://github.com/Fan-07/sono";
+pub const REPO_URL: &str = "https://github.com/fa-wn/sono";
 /// The installer script; running it again updates Sono in place.
-pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/Fan-07/sono/main/install.sh";
+pub const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/fa-wn/sono/main/install.sh";
 /// What a person types to update on Linux and macOS.
 pub const UPDATE_COMMAND: &str = "sono update";
 /// This build's version.
@@ -235,11 +235,11 @@ mod tests {
 
     #[test]
     fn reads_the_version_out_of_the_redirect() {
-        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/v1.3.0\n").as_deref(), Some("1.3.0"));
-        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/2.0").as_deref(), Some("2.0"));
+        assert_eq!(version_from_url("https://github.com/fa-wn/sono/releases/tag/v1.3.0\n").as_deref(), Some("1.3.0"));
+        assert_eq!(version_from_url("https://github.com/fa-wn/sono/releases/tag/2.0").as_deref(), Some("2.0"));
         // no releases yet: GitHub sends you to the plain releases list
-        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases"), None);
-        assert_eq!(version_from_url("https://github.com/Fan-07/sono/releases/tag/nightly"), None);
+        assert_eq!(version_from_url("https://github.com/fa-wn/sono/releases"), None);
+        assert_eq!(version_from_url("https://github.com/fa-wn/sono/releases/tag/nightly"), None);
     }
 
     #[test]

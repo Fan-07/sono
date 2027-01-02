@@ -233,7 +233,7 @@ mockIPC(
       case "cipher_graph": return graph(a.t0, a.t1, a.width, a.height, a.log);
       case "carrier_open": return a.path ? { ...carrier, path: a.path, name: String(a.path).split("/").pop() } : carrier;
       case "cli_status": return { path: "/usr/bin/sono", version: "1.2.0" };
-      case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/Fan-07/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
+      case "update_check": return { current: "1.2.0", latest: "1.3.0", newer: true, page: "https://github.com/fa-wn/sono/releases/tag/v1.3.0", command: q.get("os") === "windows" ? null : "sono update" };
       case "update_install": return null;
       case "open_github": case "restart_app": return null;
       // ?offline=1: no internet. The online bits fail the way the real backend does.

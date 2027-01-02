@@ -183,9 +183,20 @@ if any(re.fullmatch("Later", n[1], re.I) for n in screen()):
 
 # 1. the widgets, added from Settings
 tap("Settings", "Settings")
+# (the pop-up can also show up just after that look for it, and then this tap only closed it)
+if any(n[1] == "Pull to fill the screen" for n in screen()):
+    if any(re.fullmatch("Later", n[1], re.I) for n in screen()):
+        tap("Later", "the update pop-up closes")
+    tap("Settings", "Settings, once the pop-up is gone")
 for button, name in (("Add player", "player"), ("Add cover", "cover"), ("Add black and white", "mono")):
-    for _ in range(12):  # (it's further down the page)
-        if any(n[1] == button and n[3] < H * 0.7 for n in screen()):
+    for _ in range(14):  # (it's further down the page)
+        seen = screen()
+        later = [n for n in seen if re.fullmatch("Later", n[1], re.I)]
+        if later:  # (the update pop-up, when a release came out a moment ago: it covers the page)
+            adb("input", "tap", str(later[-1][2]), str(later[-1][3]))
+            time.sleep(1.5)
+            continue
+        if any(n[1] == button and n[3] < H * 0.7 for n in seen):
             break
         adb("input", "swipe", str(W // 2), str(H * 65 // 100), str(W // 2), str(H * 35 // 100), "400")
         time.sleep(1)

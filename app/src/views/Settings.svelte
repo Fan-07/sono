@@ -16,7 +16,7 @@
   import { skin } from "../lib/skin.svelte";
 
   /** Always the newest Sono Offline (the phone's browser downloads it, not Sono). */
-  const NEWEST = "https://github.com/Fan-07/sono/releases/latest/download/Sono-Offline-android.apk";
+  const NEWEST = "https://github.com/fa-wn/sono/releases/latest/download/Sono-Offline-android.apk";
 
   let cli = $state<CliStatus | null>(null);
   $effect(() => {
@@ -326,7 +326,7 @@ sono graph song.sono.wav</code></pre>
   <div class="group">
     <h2>About</h2>
     <p>Sono {cli?.version ?? ""}{standalone ? " (the offline app)" : ""}. Free and open source under the MIT license.</p>
-    <p class="faint small">github.com/Fan-07/sono</p>
+    <p class="faint small">github.com/fa-wn/sono</p>
   </div>
 </section>
 

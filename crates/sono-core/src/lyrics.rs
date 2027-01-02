@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::online::enc;
 pub use crate::sources::{Line, Lyrics};
 
-const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
+const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fa-wn/sono)");
 const LRCLIB: &str = "https://lrclib.net/api";
 
 /// Read LRC text ("[01:02.50] a line"): the timed lines, in order. Lines without a time

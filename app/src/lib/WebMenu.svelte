@@ -122,7 +122,7 @@
       {#if !net.offlineMode}
       {#if isRadio(one)}
         <!-- (live: nothing to save) -->
-      {:else if one.downloadable || (one.preview && !one.mine && !one.missing && !web.missing.has(one.id))}
+      {:else if one.preview || one.downloadable}
         <button role="menuitem" disabled={web.has(one) || web.saving.has(one.id)} onclick={() => then(() => web.download(one))}>
           <Icon name={web.has(one) ? "check" : "save"} size={20} />{web.has(one) ? "Saved for offline" : web.saving.has(one.id) ? "Downloading…" : "Download"}
         </button>

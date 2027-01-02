@@ -1,7 +1,7 @@
 **Linux and macOS:** paste this into a terminal. On Linux it picks the right package below for your system and installs it, along with anything it needs. On a Mac it puts Sono in Applications (one app for Apple Silicon and Intel Macs).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fan-07/sono/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fa-wn/sono/main/install.sh | sh
 ```
 
 Already have Sono? Run `sono update` instead.
@@ -14,4 +14,4 @@ Already have Sono? Run `sono update` instead.
 
 Prefer to pick a file yourself? `.deb` for Ubuntu/Debian, `.pkg.tar.zst` for Arch (`sudo pacman -U` it), `.rpm` for Fedora/openSUSE, `.AppImage` for anything else. The `sono-terminal-only-…` archives hold just the `sono` command, without the app.
 
-See the [README](https://github.com/Fan-07/sono#readme) for how to use it, and how to uninstall.
+See the [README](https://github.com/fa-wn/sono#readme) for how to use it, and how to uninstall.

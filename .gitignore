@@ -5,3 +5,6 @@ dist/
 *.local
 app/src-tauri/binaries/
 app/src-tauri/gen/schemas/
+
+# not part of sono
+/project-output/

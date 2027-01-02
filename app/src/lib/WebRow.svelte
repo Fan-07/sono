@@ -29,7 +29,7 @@
   });
   const saving = $derived(web.saving.has(t.id));
   const kept = $derived(web.kept.has(t.id));
-  const unavailable = $derived(!!t.missing || web.missing.has(t.id));
+  const unavailable = $derived(web.missing.has(t.id) && !t.mine);
 </script>
 
 <div class="row" data-song={t.id} class:picked class:current class:gone={unavailable}>
@@ -58,13 +58,11 @@
       <!-- (nothing to save: it never ends) -->
     {:else if t.mine}
       <span class="icon-btn off done" title="Already in your library"><Icon name="check" size={20} /></span>
-    {:else if t.downloadable || (t.preview && !unavailable)}
+    {:else if t.preview || t.downloadable}
       <!-- a catalog entry: Sono looks for a full copy on demand when downloaded, and says if there's none -->
       <button class="icon-btn" class:done={saved} onclick={() => web.download(t)} disabled={saving || saved} aria-label={saved ? "Downloaded" : "Download"} title={saved ? "Downloaded" : saving ? "Downloading…" : t.preview ? "Find and download the full song" : "Download (free)"}>
         {#if saving}<span class="spin"></span>{:else}<Icon name={saved ? "check" : "save"} size={20} />{/if}
       </button>
-    {:else if t.preview}
-      <span class="icon-btn off" title="No full copy was found online for this song"><Icon name="stream" size={20} /></span>
     {:else}
       <!-- the artist allows streaming only: kept inside Sono for offline -->
       <button class="icon-btn" class:done={kept} onclick={() => web.toggleKeep(t)} disabled={saving} aria-label={kept ? "Saved for offline" : "Save for offline"} title={kept ? "Saved for offline inside Sono (click to remove)" : "The artist allows streaming only: save it inside Sono to play offline"}>

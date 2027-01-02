@@ -33,7 +33,7 @@ use crate::search::{AlbumHit, ArtistHit, Query, also_ask, meant, squash};
 /// Sono's shared index (see the `supabase/` folder in the repository).
 pub const SHARED: &str = "https://kjrheuckrmdpugruigon.supabase.co/functions/v1/catalog";
 const DEEZER: &str = "https://api.deezer.com";
-const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Fan-07/sono)");
+const UA: &str = concat!("Sono/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fa-wn/sono)");
 
 /// Previews are fetched fresh when they play: Deezer's preview links stop working after a
 /// while, so songs carry this instead of the link itself.

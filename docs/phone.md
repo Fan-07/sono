@@ -2,7 +2,7 @@
 
 ## Installing it (Android 8 or newer)
 
-1. On your phone, open **[Sono-android.apk](https://github.com/Fan-07/sono/releases/latest/download/Sono-android.apk)**. It downloads.
+1. On your phone, open **[Sono-android.apk](https://github.com/fa-wn/sono/releases/latest/download/Sono-android.apk)**. It downloads.
 2. Tap the download. The first time, Android asks whether your browser may install apps: tap **Settings**, turn on **Allow from this source**, then go back.
 3. Tap **Install**. Sono is in your app list.
 
