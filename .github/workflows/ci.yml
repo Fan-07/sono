@@ -289,6 +289,7 @@ jobs:
           disable-animations: true
           script: |
             bash .github/scripts/android-smoke.sh out/Sono-x86_64.apk
+            python3 .github/scripts/android-night.py out/phone-test/night
             python3 .github/scripts/android-update.py out/phone-test/update
             PKG=io.github.fan07.sono.offline OUT=out/phone-test/offline bash .github/scripts/android-smoke.sh out/Sono-Offline-x86_64.apk
             python3 .github/scripts/android-edit.py out/phone-test/edit

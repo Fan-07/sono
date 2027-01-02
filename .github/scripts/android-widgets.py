@@ -376,7 +376,7 @@ show("lock-0", "end")
 
 crash = run("adb", "logcat", "-d", "-b", "crash")
 check("no crashes with widgets", PKG not in crash, crash[-1500:])
-print("\n".join(l for l in run("adb", "logcat", "-d").splitlines() if re.search(r" Sono *:|RemoteViews.*sono|exceeds maximum bitmap|AppWidget.*fan07", l))[-4000:])
+print("\n".join(l for l in run("adb", "logcat", "-d").splitlines() if re.search(r" Sono *:|sono: |RemoteViews.*sono|exceeds maximum bitmap|AppWidget.*fan07", l))[-4000:])
 adb("am", "force-stop", PKG)
 adb("wm", "size", "reset")
 adb("wm", "density", "reset")

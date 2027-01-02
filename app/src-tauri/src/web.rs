@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -751,20 +752,94 @@ impl std::io::Read for Tee {
     }
 }
 
-/// Fetch the next online song in the queue in the background, so it starts right away.
-pub fn prefetch_next(app: &AppHandle) {
-    let st = app.state::<AppState>();
-    let next = {
-        let q = st.queue.lock().unwrap();
-        q.next_index().and_then(|i| q.order.get(i)).and_then(|&i| q.items.get(i)).cloned()
-    };
-    // (no point trying while offline; it's fetched when it's played, if the internet's back)
-    // (something long isn't downloaded ahead: it plays as it comes, see `state::open_long`)
-    if let Some(item) = next.filter(|i| i.url.is_some() && !crate::state::is_long(i) && !i.path.exists() && crate::connection::is_online()) {
-        std::thread::spawn(move || {
-            let _ = fetch_with_meta(&item.path, item.url.as_deref(), Some(&item.title), Some(&item.artist), item.duration);
-        });
+/// Songs that turned out not to play just now, and when: a listing says a song exists, not
+/// that it can be had. Their turn is skipped, instead of trying (and waiting) all over again.
+static CANT: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
+/// How long that's believed.
+const CANT_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// Note that a song couldn't play (`no`), or that it can after all.
+pub(crate) fn note_cant(path: &Path, no: bool) {
+    let mut cant = CANT.lock().unwrap_or_else(|e| e.into_inner());
+    cant.retain(|(p, at)| p != path && at.elapsed() < CANT_FOR);
+    if no {
+        cant.push((path.to_path_buf(), Instant::now()));
     }
+}
+
+/// Whether a song is known not to play right now: it failed a moment ago, or it's online and
+/// there's no internet.
+pub(crate) fn cant_now(i: &QItem) -> bool {
+    let failed = CANT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(p, at)| *p == i.path && at.elapsed() < CANT_FOR);
+    failed || (i.url.is_some() && !crate::connection::is_online() && !i.path.exists())
+}
+
+/// Songs fetched ahead in vain during one song (its id): ones you queued, and ones Sono chose.
+/// Each costs data and battery, so after this many it's left at that until the song ends. (Few
+/// for Sono's own: when those fail one after another, it isn't the songs.)
+static IN_VAIN: Mutex<(String, u32, u32)> = Mutex::new((String::new(), 0, 0));
+const ENOUGH: u32 = 30;
+const ENOUGH_SIMILAR: u32 = 3;
+
+/// Count one more in vain during song `now`, or none yet (`None`). Says whether that's enough.
+fn in_vain(now: &str, similar: Option<bool>) -> bool {
+    let mut vain = IN_VAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if vain.0 != now {
+        *vain = (now.to_string(), 0, 0);
+    }
+    match similar {
+        Some(true) => vain.2 += 1,
+        Some(false) => vain.1 += 1,
+        None => {}
+    }
+    vain.1 >= ENOUGH || vain.2 >= ENOUGH_SIMILAR
+}
+
+/// Fetch the next online song in the queue in the background, so it starts right away. One that
+/// can't be had is found out now, while there's time, and not when it should be playing: a song
+/// Sono chose makes way for another, one you queued is passed over when its turn comes, and
+/// either way the one after it is fetched instead.
+pub fn prefetch_next(app: &AppHandle) {
+    // (no point trying while offline; it's fetched when it's played, if the internet's back)
+    if !crate::connection::is_online() || to_fetch(app).is_none() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while let Some((now, item)) = to_fetch(&app) {
+            if in_vain(&now, None) {
+                return;
+            }
+            if fetch_with_meta(&item.path, item.url.as_deref(), Some(&item.title), Some(&item.artist), item.duration).is_ok() {
+                note_cant(&item.path, false);
+                return;
+            }
+            // (was it the connection? Then it says nothing about the song)
+            if !crate::connection::check(&app) {
+                return;
+            }
+            note_cant(&item.path, true);
+            eprintln!("sono: {} can't be had, on to another", item.title);
+            let st = app.state::<AppState>();
+            let similar = st.queue.lock().unwrap().drop_similar_one(&item.id);
+            if similar {
+                let _ = app.emit("sono://status", crate::state::status(&st));
+            }
+            if in_vain(&now, Some(similar)) {
+                return;
+            }
+            crate::similar::top_up(&app);
+        }
+    });
+}
+
+/// The song playing (its id), and the one after it if that still has to be fetched.
+/// (Something long isn't fetched ahead: it plays as it comes, see `state::open_long`.)
+fn to_fetch(app: &AppHandle) -> Option<(String, QItem)> {
+    let st = app.state::<AppState>();
+    let q = st.queue.lock().unwrap();
+    let next = q.next_that(|i| !cant_now(i)).filter(|i| i.url.is_some() && !crate::state::is_long(i) && !i.path.exists())?;
+    Some((q.current()?.id.clone(), next.clone()))
 }
 
 /// How long until a picture that couldn't be had is asked for again.
@@ -3302,6 +3377,15 @@ mod tests {
     fn offline_playlist(id: &str, songs: &[&str]) -> Playlist {
         let items = songs.iter().map(|s| PItem { title: s.to_string(), web: Some(song(s)), ..Default::default() }).collect();
         Playlist { id: id.into(), items, offline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn looking_ahead_in_vain_ends_until_the_next_song() {
+        assert!(!in_vain("a", None));
+        assert!(!in_vain("a", Some(true)) && !in_vain("a", Some(true)));
+        assert!(!in_vain("a", Some(false)), "your own songs get more tries");
+        assert!(in_vain("a", Some(true)) && in_vain("a", None));
+        assert!(!in_vain("b", None), "another song, another go");
     }
 
     #[test]
